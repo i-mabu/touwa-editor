@@ -1,0 +1,714 @@
+// 🔌 IPC registration.
+//
+// One handler per channel. Every argument is validated at runtime
+// in Main — the renderer's types are never trusted — and every
+// workspace operation is scoped to the workspace that the sending
+// window opened. Terminals and the debug session are owned by the
+// window that started them and are torn down when it goes away.
+
+import { app, BrowserWindow, dialog, ipcMain, type WebContents } from "electron";
+import path from "node:path";
+import {
+  adapterForPath,
+  loadDebugConfig,
+} from "../debug/debug-config.ts";
+import { dapDebugService } from "../debug/dap-debug-service.ts";
+import {
+  debugService,
+  isDebuggablePath,
+  type DebugBreakpoint,
+  type DebugHandlers,
+} from "../debug/debug-service.ts";
+import { runDiagnostics } from "../diagnostics/diagnostics-service.ts";
+import { scanExtensions } from "../extensions/extensions-service.ts";
+import {
+  commitChanges,
+  discardChanges,
+  fetchRemote,
+  getGitLog,
+  getGitStatus,
+  pullChanges,
+  pushChanges,
+  stageFiles,
+  unstageFiles,
+} from "../git/git-service.ts";
+import { lspService } from "../lsp/lsp-service.ts";
+import {
+  getEffectiveSettings,
+  setUserSetting,
+} from "../settings/settings-service.ts";
+import { loadTasks, runTask } from "../tasks/tasks-service.ts";
+import { terminalService } from "../terminal/terminal-service.ts";
+import {
+  createWorkspaceEntry,
+  deleteWorkspaceEntry,
+  listDirectory,
+  listWorkspace,
+  listWorkspaceFiles,
+  readWorkspaceFile,
+  renameWorkspaceEntry,
+  replaceInWorkspace,
+  searchWorkspace,
+  statWorkspaceFile,
+  writeWorkspaceFile,
+  type SearchOptions,
+} from "../workspace/workspace-service.ts";
+import {
+  createWorkspaceWatcher,
+  type WorkspaceChange,
+} from "../workspace/watcher.ts";
+
+const MAX_MUTATION_PATHS = 200;
+const MAX_LOG_LIMIT = 100;
+const MAX_BREAKPOINTS = 500;
+const MAX_LINE = 1_000_000;
+const MAX_COLUMN = 100_000;
+const MAX_DOCUMENT_CHARS = 2_000_000;
+const MAX_COMMIT_MESSAGE = 4000;
+
+type SenderState = {
+  root: string | null;
+  watcher: { close: () => void } | null;
+};
+
+export function registerIpc(options: { userDataPath: string }): void {
+  const userSettingsPath = path.join(options.userDataPath, "settings.json");
+  const userExtensionsDir = path.join(options.userDataPath, "extensions");
+
+  const senders = new Map<number, SenderState>();
+  const terminalOwners = new Map<string, number>();
+  const lspDocOwners = new Map<string, Set<number>>();
+  let debugOwner: number | null = null;
+  let debugBackend: "builtin" | "dap" | null = null;
+
+  function stateFor(sender: WebContents): SenderState {
+    let state = senders.get(sender.id);
+    if (state) return state;
+    state = { root: null, watcher: null };
+    senders.set(sender.id, state);
+    const senderId = sender.id;
+    sender.once("destroyed", () => {
+      const current = senders.get(senderId);
+      if (current) {
+        current.watcher?.close();
+        senders.delete(senderId);
+      }
+      for (const [terminalId, owner] of [...terminalOwners]) {
+        if (owner === senderId) {
+          terminalService.kill(terminalId);
+          terminalOwners.delete(terminalId);
+        }
+      }
+      for (const [relativePath, owners] of [...lspDocOwners]) {
+        if (owners.delete(senderId) && owners.size === 0) {
+          lspDocOwners.delete(relativePath);
+          if (current?.root) {
+            void lspService.closeDocument(current.root, relativePath);
+          }
+        }
+      }
+      if (debugOwner === senderId) {
+        debugOwner = null;
+        if (debugBackend === "dap") void dapDebugService.stop();
+        else void debugService.stop();
+        debugBackend = null;
+      }
+    });
+    return state;
+  }
+
+  function requireRoot(sender: WebContents): string {
+    const state = stateFor(sender);
+    if (state.root === null) throw new Error("No workspace is open.");
+    return state.root;
+  }
+
+  function sendTo(senderId: number, channel: string, payload: unknown): void {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.webContents.id === senderId && !window.isDestroyed()) {
+        window.webContents.send(channel, payload);
+      }
+    }
+  }
+
+  // ==========================================
+  // ✅ Argument validation helpers
+  // ==========================================
+
+  function asPath(value: unknown): string {
+    if (typeof value !== "string") throw new Error("Invalid path.");
+    return value;
+  }
+
+  function asSearchOptions(value: unknown): SearchOptions {
+    if (typeof value !== "object" || value === null) {
+      return { caseSensitive: false, regex: false };
+    }
+    const record = value as Record<string, unknown>;
+    return {
+      caseSensitive: record.caseSensitive === true,
+      regex: record.regex === true,
+    };
+  }
+
+  function asPathList(value: unknown): string[] {
+    if (
+      !Array.isArray(value) ||
+      value.length > MAX_MUTATION_PATHS ||
+      value.some((entry) => typeof entry !== "string")
+    ) {
+      throw new Error("Invalid path list.");
+    }
+    return value as string[];
+  }
+
+  function asLogLimit(value: unknown): number {
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value) ||
+      value < 1 ||
+      value > MAX_LOG_LIMIT
+    ) {
+      throw new Error("Invalid log limit.");
+    }
+    return value;
+  }
+
+  function asPosition(
+    line: unknown,
+    column: unknown,
+  ): { line: number; column: number } {
+    if (
+      typeof line !== "number" ||
+      !Number.isInteger(line) ||
+      line < 1 ||
+      line > MAX_LINE ||
+      typeof column !== "number" ||
+      !Number.isInteger(column) ||
+      column < 1 ||
+      column > MAX_COLUMN
+    ) {
+      throw new Error("Invalid position.");
+    }
+    return { line, column };
+  }
+
+  function asBreakpoints(value: unknown): DebugBreakpoint[] {
+    if (!Array.isArray(value) || value.length > MAX_BREAKPOINTS) {
+      throw new Error("Invalid breakpoints.");
+    }
+    return value.map((entry) => {
+      if (typeof entry !== "object" || entry === null) {
+        throw new Error("Invalid breakpoints.");
+      }
+      const record = entry as Record<string, unknown>;
+      if (
+        typeof record.relativePath !== "string" ||
+        typeof record.line !== "number" ||
+        !Number.isInteger(record.line) ||
+        record.line < 1 ||
+        record.line > MAX_LINE
+      ) {
+        throw new Error("Invalid breakpoints.");
+      }
+      return { relativePath: record.relativePath, line: record.line };
+    });
+  }
+
+  function asLines(value: unknown): number[] {
+    if (
+      !Array.isArray(value) ||
+      value.length > MAX_BREAKPOINTS ||
+      value.some(
+        (entry) =>
+          typeof entry !== "number" ||
+          !Number.isInteger(entry) ||
+          entry < 1 ||
+          entry > MAX_LINE,
+      )
+    ) {
+      throw new Error("Invalid breakpoints.");
+    }
+    return value as number[];
+  }
+
+  function asDocumentText(value: unknown): string {
+    if (typeof value !== "string" || value.length > MAX_DOCUMENT_CHARS) {
+      throw new Error("Invalid document text.");
+    }
+    return value;
+  }
+
+  // ==========================================
+  // 📂 Workspace and files
+  // ==========================================
+
+  ipcMain.handle("workspace:open", async (event) => {
+    const state = stateFor(event.sender);
+    const result = await dialog.showOpenDialog({
+      properties: ["openDirectory"],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const root = result.filePaths[0];
+    // List first, then swap the watcher, so a folder that cannot be
+    // read never replaces a working workspace.
+    const entries = await listWorkspace(root);
+    state.watcher?.close();
+    state.root = root;
+    const sender = event.sender;
+    state.watcher = createWorkspaceWatcher(root, (change: WorkspaceChange) => {
+      if (!sender.isDestroyed()) sender.send("workspace:changed", change);
+    });
+    return { root, entries };
+  });
+
+  ipcMain.handle("workspace:list", async (event) =>
+    listWorkspace(requireRoot(event.sender)),
+  );
+
+  ipcMain.handle("workspace:listDir", async (event, relativeDir: unknown) =>
+    listDirectory(requireRoot(event.sender), asPath(relativeDir)),
+  );
+
+  ipcMain.handle(
+    "workspace:search",
+    async (event, query: unknown, options: unknown) => {
+      if (typeof query !== "string") throw new Error("Invalid query.");
+      return searchWorkspace(
+        requireRoot(event.sender),
+        query,
+        asSearchOptions(options),
+      );
+    },
+  );
+
+  ipcMain.handle(
+    "workspace:replace",
+    async (event, query: unknown, replacement: unknown, options: unknown) => {
+      if (typeof query !== "string" || typeof replacement !== "string") {
+        throw new Error("Invalid query.");
+      }
+      return replaceInWorkspace(
+        requireRoot(event.sender),
+        query,
+        replacement,
+        asSearchOptions(options),
+      );
+    },
+  );
+
+  ipcMain.handle("workspace:files", async (event) =>
+    listWorkspaceFiles(requireRoot(event.sender)),
+  );
+
+  ipcMain.handle(
+    "workspace:create",
+    async (event, relativePath: unknown, kind: unknown) => {
+      if (kind !== "file" && kind !== "directory") {
+        throw new Error("Invalid entry kind.");
+      }
+      return createWorkspaceEntry(
+        requireRoot(event.sender),
+        asPath(relativePath),
+        kind,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    "workspace:rename",
+    async (event, relativePath: unknown, newRelativePath: unknown) =>
+      renameWorkspaceEntry(
+        requireRoot(event.sender),
+        asPath(relativePath),
+        asPath(newRelativePath),
+      ),
+  );
+
+  ipcMain.handle("workspace:delete", async (event, relativePath: unknown) => {
+    await deleteWorkspaceEntry(
+      requireRoot(event.sender),
+      asPath(relativePath),
+    );
+  });
+
+  ipcMain.handle("file:read", async (event, relativePath: unknown) =>
+    readWorkspaceFile(requireRoot(event.sender), asPath(relativePath)),
+  );
+
+  ipcMain.handle("file:stat", async (event, relativePath: unknown) =>
+    statWorkspaceFile(requireRoot(event.sender), asPath(relativePath)),
+  );
+
+  ipcMain.handle(
+    "file:write",
+    async (event, relativePath: unknown, content: unknown, expected: unknown) => {
+      if (typeof content !== "string") {
+        throw new Error("Invalid file content.");
+      }
+      let expectedMtimeMs: number | undefined;
+      if (typeof expected === "number") expectedMtimeMs = expected;
+      else if (expected !== null && expected !== undefined) {
+        throw new Error("Invalid expected mtime.");
+      }
+      return writeWorkspaceFile(
+        requireRoot(event.sender),
+        asPath(relativePath),
+        content,
+        expectedMtimeMs,
+      );
+    },
+  );
+
+  // ==========================================
+  // 🌿 Git
+  // ==========================================
+
+  ipcMain.handle("git:status", async (event) =>
+    getGitStatus(requireRoot(event.sender)),
+  );
+
+  ipcMain.handle("git:log", async (event, limit: unknown) =>
+    getGitLog(requireRoot(event.sender), asLogLimit(limit)),
+  );
+
+  ipcMain.handle("git:stage", async (event, paths: unknown) =>
+    stageFiles(requireRoot(event.sender), asPathList(paths)),
+  );
+
+  ipcMain.handle("git:unstage", async (event, paths: unknown) =>
+    unstageFiles(requireRoot(event.sender), asPathList(paths)),
+  );
+
+  ipcMain.handle("git:discard", async (event, paths: unknown) =>
+    discardChanges(requireRoot(event.sender), asPathList(paths)),
+  );
+
+  ipcMain.handle("git:commit", async (event, message: unknown) => {
+    if (typeof message !== "string" || message.length > MAX_COMMIT_MESSAGE) {
+      throw new Error("Invalid commit message.");
+    }
+    return commitChanges(requireRoot(event.sender), message);
+  });
+
+  ipcMain.handle("git:fetch", async (event) =>
+    fetchRemote(requireRoot(event.sender)),
+  );
+
+  ipcMain.handle("git:pull", async (event) =>
+    pullChanges(requireRoot(event.sender)),
+  );
+
+  ipcMain.handle("git:push", async (event) =>
+    pushChanges(requireRoot(event.sender)),
+  );
+
+  // ==========================================
+  // 🩺 Diagnostics, tasks, extensions, settings
+  // ==========================================
+
+  ipcMain.handle("diagnostics:run", async (event) =>
+    runDiagnostics(requireRoot(event.sender)),
+  );
+
+  ipcMain.handle("tasks:list", async (event) =>
+    loadTasks(requireRoot(event.sender)),
+  );
+
+  ipcMain.handle("tasks:run", async (event, label: unknown) => {
+    if (typeof label !== "string") throw new Error("Invalid task label.");
+    return runTask(requireRoot(event.sender), label);
+  });
+
+  ipcMain.handle("extensions:list", async (event) => {
+    const state = stateFor(event.sender);
+    const locations: { scope: "user" | "workspace"; dir: string }[] = [
+      { scope: "user", dir: userExtensionsDir },
+    ];
+    if (state.root !== null) {
+      locations.push({
+        scope: "workspace" as const,
+        dir: path.join(state.root, ".touwa", "extensions"),
+      });
+    }
+    return scanExtensions(locations, app.getVersion());
+  });
+
+  ipcMain.handle("settings:get", async (event) =>
+    getEffectiveSettings(userSettingsPath, stateFor(event.sender).root),
+  );
+
+  ipcMain.handle(
+    "settings:set",
+    async (event, key: unknown, value: unknown) => {
+      if (typeof key !== "string") throw new Error("Invalid setting key.");
+      if (
+        typeof value !== "boolean" &&
+        typeof value !== "number" &&
+        typeof value !== "string"
+      ) {
+        throw new Error("Invalid setting value.");
+      }
+      return setUserSetting(
+        userSettingsPath,
+        stateFor(event.sender).root,
+        key,
+        value,
+      );
+    },
+  );
+
+  // ==========================================
+  // ⌨️ Terminal
+  // ==========================================
+
+  ipcMain.handle("terminal:start", async (event) => {
+    const root = requireRoot(event.sender);
+    const sender = event.sender;
+    const senderId = sender.id;
+    const result = await terminalService.start(root, {
+      onData: (dataEvent) => {
+        if (!sender.isDestroyed()) sender.send("terminal:data", dataEvent);
+      },
+      onExit: (exitEvent) => {
+        terminalOwners.delete(exitEvent.id);
+        if (!sender.isDestroyed()) sender.send("terminal:exit", exitEvent);
+      },
+    });
+    terminalOwners.set(result.id, senderId);
+    return result;
+  });
+
+  ipcMain.handle("terminal:write", async (event, id: unknown, data: unknown) => {
+    if (typeof id !== "string" || typeof data !== "string") return false;
+    if (terminalOwners.get(id) !== event.sender.id) return false;
+    return terminalService.write(id, data);
+  });
+
+  ipcMain.handle("terminal:kill", async (event, id: unknown) => {
+    if (typeof id !== "string") return false;
+    if (terminalOwners.get(id) !== event.sender.id) return false;
+    return terminalService.kill(id);
+  });
+
+  // ==========================================
+  // 🔤 Language server
+  // ==========================================
+
+  lspService.onDiagnostics((relativePath, diagnostics) => {
+    const owners = lspDocOwners.get(relativePath);
+    if (!owners) return;
+    for (const senderId of owners) {
+      sendTo(senderId, "lsp:diagnostics", { relativePath, diagnostics });
+    }
+  });
+
+  function trackLspDoc(senderId: number, relativePath: string): void {
+    let owners = lspDocOwners.get(relativePath);
+    if (!owners) {
+      owners = new Set();
+      lspDocOwners.set(relativePath, owners);
+    }
+    owners.add(senderId);
+  }
+
+  ipcMain.handle(
+    "lsp:open",
+    async (event, relativePath: unknown, text: unknown) => {
+      const root = requireRoot(event.sender);
+      const validPath = asPath(relativePath);
+      trackLspDoc(event.sender.id, validPath);
+      await lspService.openDocument(root, validPath, asDocumentText(text));
+    },
+  );
+
+  ipcMain.handle(
+    "lsp:change",
+    async (event, relativePath: unknown, text: unknown) => {
+      const root = requireRoot(event.sender);
+      await lspService.changeDocument(
+        root,
+        asPath(relativePath),
+        asDocumentText(text),
+      );
+    },
+  );
+
+  ipcMain.handle("lsp:close", async (event, relativePath: unknown) => {
+    const root = requireRoot(event.sender);
+    const validPath = asPath(relativePath);
+    const owners = lspDocOwners.get(validPath);
+    if (owners) {
+      owners.delete(event.sender.id);
+      if (owners.size === 0) lspDocOwners.delete(validPath);
+    }
+    await lspService.closeDocument(root, validPath);
+  });
+
+  ipcMain.handle(
+    "lsp:completion",
+    async (event, relativePath: unknown, line: unknown, column: unknown) => {
+      const root = requireRoot(event.sender);
+      const position = asPosition(line, column);
+      return lspService.completion(
+        root,
+        asPath(relativePath),
+        position.line,
+        position.column,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    "lsp:hover",
+    async (event, relativePath: unknown, line: unknown, column: unknown) => {
+      const root = requireRoot(event.sender);
+      const position = asPosition(line, column);
+      return lspService.hover(
+        root,
+        asPath(relativePath),
+        position.line,
+        position.column,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    "lsp:signatureHelp",
+    async (event, relativePath: unknown, line: unknown, column: unknown) => {
+      const root = requireRoot(event.sender);
+      const position = asPosition(line, column);
+      return lspService.signatureHelp(
+        root,
+        asPath(relativePath),
+        position.line,
+        position.column,
+      );
+    },
+  );
+
+  // ==========================================
+  // 🐛 Debugger
+  // ==========================================
+
+  function activeDebugService(): typeof debugService | typeof dapDebugService {
+    return debugBackend === "dap" ? dapDebugService : debugService;
+  }
+
+  function requireDebugOwner(sender: WebContents): void {
+    if (debugOwner !== sender.id || debugBackend === null) {
+      throw new Error("Invalid debug session.");
+    }
+  }
+
+  ipcMain.handle(
+    "debug:start",
+    async (event, relativePath: unknown, breakpoints: unknown) => {
+      const root = requireRoot(event.sender);
+      if (debugService.running || dapDebugService.running) {
+        throw new Error("Invalid debug session.");
+      }
+      const script = asPath(relativePath);
+      const validBreakpoints = asBreakpoints(breakpoints);
+      const sender = event.sender;
+      const handlers: DebugHandlers = {
+        onState: (state) => {
+          if (!sender.isDestroyed()) sender.send("debug:state", state);
+        },
+        onOutput: (stream, text) => {
+          if (!sender.isDestroyed()) {
+            sender.send("debug:output", { stream, text });
+          }
+        },
+      };
+      const config = await loadDebugConfig(root);
+      if (config.error !== null) throw new Error(config.error);
+      const adapter = adapterForPath(config.adapters, script);
+      if (adapter !== null) {
+        await dapDebugService.start(
+          root,
+          adapter,
+          script,
+          validBreakpoints,
+          handlers,
+        );
+        debugBackend = "dap";
+      } else if (isDebuggablePath(script)) {
+        await debugService.start(root, script, validBreakpoints, handlers);
+        debugBackend = "builtin";
+      } else {
+        throw new Error(
+          "No debugger is available for this file type.",
+        );
+      }
+      debugOwner = event.sender.id;
+    },
+  );
+
+  ipcMain.handle("debug:stop", async (event) => {
+    requireDebugOwner(event.sender);
+    await activeDebugService().stop();
+    debugOwner = null;
+    debugBackend = null;
+  });
+
+  ipcMain.handle("debug:resume", async (event) => {
+    requireDebugOwner(event.sender);
+    await activeDebugService().resume();
+  });
+
+  ipcMain.handle("debug:stepOver", async (event) => {
+    requireDebugOwner(event.sender);
+    await activeDebugService().stepOver();
+  });
+
+  ipcMain.handle("debug:stepInto", async (event) => {
+    requireDebugOwner(event.sender);
+    await activeDebugService().stepInto();
+  });
+
+  ipcMain.handle("debug:stepOut", async (event) => {
+    requireDebugOwner(event.sender);
+    await activeDebugService().stepOut();
+  });
+
+  ipcMain.handle("debug:pause", async (event) => {
+    requireDebugOwner(event.sender);
+    await activeDebugService().pause();
+  });
+
+  ipcMain.handle(
+    "debug:setBreakpoints",
+    async (event, relativePath: unknown, lines: unknown) => {
+      requireDebugOwner(event.sender);
+      await activeDebugService().setBreakpoints(
+        asPath(relativePath),
+        asLines(lines),
+      );
+    },
+  );
+
+  ipcMain.handle("debug:frameVariables", async (event, frameIndex: unknown) => {
+    requireDebugOwner(event.sender);
+    if (
+      typeof frameIndex !== "number" ||
+      !Number.isInteger(frameIndex) ||
+      frameIndex < 0
+    ) {
+      throw new Error("Invalid frame index.");
+    }
+    return activeDebugService().frameVariables(frameIndex);
+  });
+
+  ipcMain.handle("debug:variables", async (event, reference: unknown) => {
+    requireDebugOwner(event.sender);
+    if (
+      typeof reference !== "number" ||
+      !Number.isInteger(reference) ||
+      reference < 0
+    ) {
+      throw new Error("Invalid variables reference.");
+    }
+    return activeDebugService().variables(reference);
+  });
+}

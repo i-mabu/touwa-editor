@@ -1,0 +1,1445 @@
+// 🖥️ Touwa Editor workbench.
+//
+// Layout: title bar, activity bar, one sidebar pane at a time
+// (explorer / search / source control / problems / tasks /
+// terminal / debug / extensions / settings), up to two editor
+// groups, and a status bar. All file, git, process and debug work
+// goes through the preload bridge; this component owns only UI
+// state — tabs, panes, breakpoints and settings application.
+
+import { Editor, type OnMount } from "@monaco-editor/react";
+import type * as Monaco from "monaco-editor";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  CommandPalette,
+  type PaletteCommand,
+} from "./components/CommandPalette.tsx";
+import { DebugPanel } from "./components/DebugPanel.tsx";
+import { Explorer } from "./components/Explorer.tsx";
+import { ExtensionsPanel } from "./components/ExtensionsPanel.tsx";
+import { GitPanel } from "./components/GitPanel.tsx";
+import { ProblemsPanel } from "./components/ProblemsPanel.tsx";
+import { QuickOpen } from "./components/QuickOpen.tsx";
+import { SearchPanel } from "./components/SearchPanel.tsx";
+import { SettingsPanel } from "./components/SettingsPanel.tsx";
+import { TasksPanel } from "./components/TasksPanel.tsx";
+import { TerminalPanel } from "./components/TerminalPanel.tsx";
+import {
+  isDebuggablePath,
+  isLspLanguagePath,
+  languageForPath,
+  monacoCompletionKind,
+  type DebugBreakpoint,
+  type Diagnostic,
+  type FileEntry,
+  type SettingsLoadResult,
+} from "./components/types.ts";
+import {
+  activateNextTab,
+  activateTab,
+  activeGroup,
+  activeTab,
+  closeGroup,
+  closeTab,
+  closeTabsForPath,
+  createTab,
+  emptyGroups,
+  findTab,
+  isDirty,
+  markTabExternalChanged,
+  markTabSaved,
+  openTabInGroup,
+  reloadTab,
+  renameTabs,
+  splitActiveTabRight,
+  updateTabContent,
+  type GroupsState,
+  type TabState,
+} from "./state/tabs.ts";
+
+type PaneId =
+  | "explorer"
+  | "search"
+  | "git"
+  | "problems"
+  | "tasks"
+  | "terminal"
+  | "debug"
+  | "extensions"
+  | "settings";
+
+type EditorInstance = Parameters<OnMount>[0];
+type MonacoApi = Parameters<OnMount>[1];
+
+type PendingJump = {
+  relativePath: string;
+  line: number;
+  column: number;
+  nonce: number;
+};
+
+const ACTIVITY: { id: PaneId; icon: string; title: string }[] = [
+  { id: "explorer", icon: "EX", title: "Explorer (Ctrl+Shift+E)" },
+  { id: "search", icon: "SC", title: "Search (Ctrl+Shift+F)" },
+  { id: "git", icon: "GT", title: "Source Control (Ctrl+Shift+G)" },
+  { id: "problems", icon: "PR", title: "Problems (Ctrl+Shift+M)" },
+  { id: "tasks", icon: "TK", title: "Tasks" },
+  { id: "terminal", icon: "TM", title: "Terminal (Ctrl+`)" },
+  { id: "debug", icon: "DB", title: "Run and Debug (Ctrl+Shift+D)" },
+  { id: "extensions", icon: "EX", title: "Extensions (Ctrl+Shift+X)" },
+  { id: "settings", icon: "ST", title: "Settings (Ctrl+,)" },
+];
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function baseNameOf(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] ?? path;
+}
+
+function joinPath(dir: string, name: string): string {
+  return dir === "" ? name : `${dir}/${name}`;
+}
+
+function dirNameOf(relativePath: string): string {
+  const slash = relativePath.lastIndexOf("/");
+  return slash === -1 ? "" : relativePath.slice(0, slash);
+}
+
+function validEntryName(name: string | null): name is string {
+  return (
+    name !== null &&
+    name !== "" &&
+    name !== "." &&
+    name !== ".." &&
+    !name.includes("/") &&
+    !name.includes("\\")
+  );
+}
+
+export default function App() {
+  const [root, setRoot] = useState<string | null>(null);
+  const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [groups, setGroups] = useState<GroupsState>(() => emptyGroups());
+  const [pane, setPane] = useState<PaneId>("explorer");
+  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
+  const [quickOpenFiles, setQuickOpenFiles] = useState<string[]>([]);
+  const [status, setStatus] = useState("Ready");
+  const [cursor, setCursor] = useState("Ln 1, Col 1");
+  const [explorerKey, setExplorerKey] = useState(0);
+  const [settings, setSettings] = useState<SettingsLoadResult | null>(null);
+  const [lspDiagnostics, setLspDiagnostics] = useState<
+    Map<string, Diagnostic[]>
+  >(new Map());
+  const [breakpoints, setBreakpoints] = useState<Map<string, number[]>>(
+    new Map(),
+  );
+  const [pausedLocation, setPausedLocation] = useState<{
+    relativePath: string;
+    line: number;
+  } | null>(null);
+  const [pendingJump, setPendingJump] = useState<PendingJump | null>(null);
+
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const breakpointsRef = useRef(breakpoints);
+  breakpointsRef.current = breakpoints;
+  const pausedLocationRef = useRef(pausedLocation);
+  pausedLocationRef.current = pausedLocation;
+  const pendingJumpRef = useRef(pendingJump);
+  pendingJumpRef.current = pendingJump;
+  const paletteOpenRef = useRef(paletteOpen);
+  paletteOpenRef.current = paletteOpen;
+  const quickOpenOpenRef = useRef(quickOpenOpen);
+  quickOpenOpenRef.current = quickOpenOpen;
+
+  const editorsRef = useRef(new Map<string, EditorInstance>());
+  const monacoRef = useRef<MonacoApi | null>(null);
+  const breakpointCollectionsRef = useRef(
+    new Map<string, Monaco.editor.IEditorDecorationsCollection>(),
+  );
+  const pausedCollectionsRef = useRef(
+    new Map<string, Monaco.editor.IEditorDecorationsCollection>(),
+  );
+  const savingTabsRef = useRef(new Set<string>());
+  const debugActiveRef = useRef(false);
+  const lspTimersRef = useRef(
+    new Map<string, ReturnType<typeof setTimeout>>(),
+  );
+  const lspProvidersRegisteredRef = useRef(false);
+
+  const currentTab = activeTab(groups);
+  const unsavedCount = groups.groups
+    .flatMap((group) => group.tabs)
+    .filter((tab) => isDirty(tab)).length;
+
+  // ==========================================
+  // 📂 Files and tabs
+  // ==========================================
+
+  const refreshRootEntries = useCallback(async (): Promise<void> => {
+    try {
+      setEntries(await window.touwa.workspace.list());
+    } catch {
+      // The workspace may have been closed; keep the old listing.
+    }
+  }, []);
+
+  const openFile = useCallback(
+    async (
+      relativePath: string,
+      line?: number,
+      column?: number,
+    ): Promise<void> => {
+      const existing = findTab(groupsRef.current, relativePath);
+      if (existing) {
+        setGroups((state) =>
+          activateTab(state, existing.group.id, existing.tab.id),
+        );
+      } else {
+        try {
+          const snapshot = await window.touwa.file.read(relativePath);
+          const tab = createTab(relativePath, snapshot.content, snapshot);
+          setGroups((state) =>
+            openTabInGroup(state, state.activeGroupId, tab),
+          );
+          if (isLspLanguagePath(relativePath)) {
+            void window.touwa.lsp
+              .open(relativePath, snapshot.content)
+              .catch(() => undefined);
+          }
+        } catch (error) {
+          setStatus(errorMessage(error));
+          return;
+        }
+      }
+      if (line !== undefined) {
+        setPendingJump({
+          relativePath,
+          line,
+          column: column ?? 1,
+          nonce: Date.now(),
+        });
+      }
+    },
+    [],
+  );
+
+  const openWorkspace = useCallback(async (): Promise<void> => {
+    try {
+      const result = await window.touwa.workspace.open();
+      if (result === null) return;
+      setRoot(result.root);
+      setEntries(result.entries);
+      setGroups(emptyGroups());
+      setLspDiagnostics(new Map());
+      setBreakpoints(new Map());
+      setPausedLocation(null);
+      setExplorerKey((key) => key + 1);
+      setStatus(`Opened ${result.root}`);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    }
+  }, []);
+
+  const saveTab = useCallback(
+    async (tab: TabState, force = false): Promise<boolean> => {
+      if (savingTabsRef.current.has(tab.id)) return false;
+      savingTabsRef.current.add(tab.id);
+      try {
+        const snapshot = await window.touwa.file.write(
+          tab.relativePath,
+          tab.content,
+          force ? undefined : (tab.savedMtimeMs ?? undefined),
+        );
+        setGroups((state) =>
+          markTabSaved(state, tab.id, snapshot, tab.content),
+        );
+        setStatus(`Saved ${tab.relativePath}`);
+        return true;
+      } catch (error) {
+        const message = errorMessage(error);
+        if (message.includes("changed on disk")) {
+          setGroups((state) => markTabExternalChanged(state, tab.id));
+          setStatus(
+            `Conflict: ${tab.relativePath} changed on disk. Reload or overwrite.`,
+          );
+        } else {
+          setStatus(message);
+        }
+        return false;
+      } finally {
+        savingTabsRef.current.delete(tab.id);
+      }
+    },
+    [],
+  );
+
+  const saveActive = useCallback(async (): Promise<void> => {
+    const tab = activeTab(groupsRef.current);
+    if (!tab) return;
+    if (tab.externalChanged) {
+      setStatus("Reload or overwrite before saving.");
+      return;
+    }
+    await saveTab(tab);
+  }, [saveTab]);
+
+  const saveAll = useCallback(async (): Promise<void> => {
+    const tabs = groupsRef.current.groups.flatMap((group) => group.tabs);
+    let saved = 0;
+    for (const tab of tabs) {
+      if (isDirty(tab) && !tab.externalChanged) {
+        if (await saveTab(tab)) saved += 1;
+      }
+    }
+    setStatus(`Saved ${saved} file(s)`);
+  }, [saveTab]);
+
+  const reloadActive = useCallback(async (): Promise<void> => {
+    const tab = activeTab(groupsRef.current);
+    if (!tab) return;
+    if (
+      isDirty(tab) &&
+      !window.confirm(
+        "未保存の変更を破棄してディスクの内容で再読込しますか？",
+      )
+    ) {
+      return;
+    }
+    try {
+      const snapshot = await window.touwa.file.read(tab.relativePath);
+      setGroups((state) =>
+        reloadTab(state, tab.id, snapshot.content, snapshot),
+      );
+      if (isLspLanguagePath(tab.relativePath)) {
+        void window.touwa.lsp
+          .change(tab.relativePath, snapshot.content)
+          .catch(() => undefined);
+      }
+      setStatus(`Reloaded ${tab.relativePath}`);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    }
+  }, []);
+
+  const overwriteActive = useCallback(async (): Promise<void> => {
+    const tab = activeTab(groupsRef.current);
+    if (!tab) return;
+    if (!window.confirm("ディスク上の変更を上書きして保存しますか？")) return;
+    await saveTab(tab, true);
+  }, [saveTab]);
+
+  const closeTabById = useCallback((groupId: string, tabId: string): void => {
+    const state = groupsRef.current;
+    const group = state.groups.find((entry) => entry.id === groupId);
+    const tab = group?.tabs.find((entry) => entry.id === tabId);
+    if (!tab) return;
+    if (
+      isDirty(tab) &&
+      !window.confirm(`「${tab.name}」には未保存の変更があります。閉じますか？`)
+    ) {
+      return;
+    }
+    const stillOpen = state.groups.some(
+      (entry) =>
+        entry.id !== groupId &&
+        entry.tabs.some((other) => other.relativePath === tab.relativePath),
+    );
+    setGroups((current) => closeTab(current, groupId, tabId));
+    if (!stillOpen && isLspLanguagePath(tab.relativePath)) {
+      void window.touwa.lsp.close(tab.relativePath).catch(() => undefined);
+    }
+  }, []);
+
+  const closeActiveTab = useCallback((): void => {
+    const state = groupsRef.current;
+    const group = activeGroup(state);
+    const tab = activeTab(state);
+    if (group && tab) closeTabById(group.id, tab.id);
+  }, [closeTabById]);
+
+  // ==========================================
+  // 🧭 Explorer mutations
+  // ==========================================
+
+  const afterExplorerChange = useCallback(async (): Promise<void> => {
+    await refreshRootEntries();
+    setExplorerKey((key) => key + 1);
+  }, [refreshRootEntries]);
+
+  const createEntry = useCallback(
+    (dir: string, kind: "file" | "directory"): void => {
+      const name = window.prompt(
+        kind === "file" ? "New file name" : "New folder name",
+      );
+      if (!validEntryName(name)) {
+        if (name !== null) setStatus("Enter a single file or folder name.");
+        return;
+      }
+      const relativePath = joinPath(dir, name);
+      void window.touwa.workspace
+        .create(relativePath, kind)
+        .then(async () => {
+          await afterExplorerChange();
+          if (kind === "file") await openFile(relativePath);
+        })
+        .catch((error: unknown) => setStatus(errorMessage(error)));
+    },
+    [afterExplorerChange, openFile],
+  );
+
+  const renameEntry = useCallback(
+    (entry: FileEntry): void => {
+      const name = window.prompt("Rename to", entry.name);
+      if (!validEntryName(name)) {
+        if (name !== null) setStatus("Enter a single file or folder name.");
+        return;
+      }
+      const newPath = joinPath(dirNameOf(entry.relativePath), name);
+      void window.touwa.workspace
+        .rename(entry.relativePath, newPath)
+        .then(async () => {
+          setGroups((state) => renameTabs(state, entry.relativePath, newPath));
+          setBreakpoints((current) => {
+            const next = new Map<string, number[]>();
+            for (const [path, lines] of current) {
+              const renamed =
+                path === entry.relativePath
+                  ? newPath
+                  : path.startsWith(`${entry.relativePath}/`)
+                    ? newPath + path.slice(entry.relativePath.length)
+                    : path;
+              next.set(renamed, lines);
+            }
+            return next;
+          });
+          if (isLspLanguagePath(entry.relativePath)) {
+            void window.touwa.lsp
+              .close(entry.relativePath)
+              .catch(() => undefined);
+            const moved = findTab(groupsRef.current, newPath);
+            if (moved && isLspLanguagePath(newPath)) {
+              void window.touwa.lsp
+                .open(newPath, moved.tab.content)
+                .catch(() => undefined);
+            }
+          }
+          await afterExplorerChange();
+        })
+        .catch((error: unknown) => setStatus(errorMessage(error)));
+    },
+    [afterExplorerChange],
+  );
+
+  const deleteEntry = useCallback(
+    (entry: FileEntry): void => {
+      const message =
+        entry.kind === "directory"
+          ? `「${entry.relativePath}」と中身をすべて削除しますか？`
+          : `「${entry.relativePath}」を削除しますか？`;
+      if (!window.confirm(message)) return;
+      void window.touwa.workspace
+        .delete(entry.relativePath)
+        .then(async () => {
+          setGroups((state) => closeTabsForPath(state, entry.relativePath));
+          await afterExplorerChange();
+        })
+        .catch((error: unknown) => setStatus(errorMessage(error)));
+    },
+    [afterExplorerChange],
+  );
+
+  // ==========================================
+  // 🔤 Language server sync and providers
+  // ==========================================
+
+  const lspSyncChange = useCallback(
+    (relativePath: string, text: string): void => {
+      if (!isLspLanguagePath(relativePath)) return;
+      const existing = lspTimersRef.current.get(relativePath);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        lspTimersRef.current.delete(relativePath);
+        void window.touwa.lsp
+          .change(relativePath, text)
+          .catch(() => undefined);
+      }, 400);
+      lspTimersRef.current.set(relativePath, timer);
+    },
+    [],
+  );
+
+  const lspSyncNow = useCallback(
+    async (relativePath: string, text: string): Promise<void> => {
+      if (!isLspLanguagePath(relativePath)) return;
+      const existing = lspTimersRef.current.get(relativePath);
+      if (existing) {
+        clearTimeout(existing);
+        lspTimersRef.current.delete(relativePath);
+      }
+      await window.touwa.lsp.change(relativePath, text).catch(() => undefined);
+    },
+    [],
+  );
+
+  const pathForModel = useCallback(
+    (model: Monaco.editor.ITextModel): string | null => {
+      for (const group of groupsRef.current.groups) {
+        const editor = editorsRef.current.get(group.id);
+        if (editor && editor.getModel() === model) {
+          const tab = group.tabs.find(
+            (entry) => entry.id === group.activeTabId,
+          );
+          if (tab) return tab.relativePath;
+        }
+      }
+      return null;
+    },
+    [],
+  );
+
+  const registerLspProviders = useCallback(
+    (monaco: MonacoApi): void => {
+      if (lspProvidersRegisteredRef.current) return;
+      lspProvidersRegisteredRef.current = true;
+
+      // Monaco's built-in TypeScript/JavaScript intelligence is
+      // turned off so the workspace language server is the single
+      // source of completions, hovers and signature help.
+      const ts = (
+        monaco.languages as unknown as {
+          typescript?: {
+            typescriptDefaults: {
+              setModeConfiguration: (config: Record<string, boolean>) => void;
+            };
+            javascriptDefaults: {
+              setModeConfiguration: (config: Record<string, boolean>) => void;
+            };
+          };
+        }
+      ).typescript;
+      if (ts) {
+        const configuration: Record<string, boolean> = {
+          completionItems: false,
+          hovers: false,
+          signatureHelp: false,
+          definitions: true,
+          references: true,
+          documentHighlights: true,
+          documentSymbols: true,
+          rename: true,
+          linkedEditing: true,
+          occurrences: true,
+          codeActions: true,
+          inlayHints: true,
+          diagnostics: false,
+          documentRangeFormattingEdits: true,
+          documentFormattingEdits: true,
+          onTypeFormattingEdits: true,
+          selectionRanges: true,
+          colors: true,
+          foldingRanges: true,
+          suggestionActions: true,
+          tokens: true,
+          implementations: true,
+        };
+        ts.typescriptDefaults.setModeConfiguration(configuration);
+        ts.javascriptDefaults.setModeConfiguration(configuration);
+      }
+
+      const languages = [
+        "typescript",
+        "javascript",
+        "typescriptreact",
+        "javascriptreact",
+      ];
+      for (const language of languages) {
+        monaco.languages.registerCompletionItemProvider(language, {
+          triggerCharacters: [".", "\"", "'"],
+          provideCompletionItems: async (model, position) => {
+            const relativePath = pathForModel(model);
+            if (relativePath === null) return { suggestions: [] };
+            await lspSyncNow(relativePath, model.getValue());
+            const items = await window.touwa.lsp
+              .completion(relativePath, position.lineNumber, position.column)
+              .catch(() => []);
+            const word = model.getWordUntilPosition(position);
+            const fallbackRange = {
+              startLineNumber: position.lineNumber,
+              startColumn: word.startColumn,
+              endLineNumber: position.lineNumber,
+              endColumn: word.endColumn,
+            };
+            return {
+              suggestions: items.map((item) => ({
+                label: item.label,
+                kind: monacoCompletionKind(
+                  item.kind,
+                ) as Monaco.languages.CompletionItemKind,
+                detail: item.detail,
+                documentation: item.documentation,
+                insertText: item.insertText,
+                range: item.range
+                  ? {
+                      startLineNumber: item.range.startLine,
+                      startColumn: item.range.startColumn,
+                      endLineNumber: item.range.endLine,
+                      endColumn: item.range.endColumn,
+                    }
+                  : fallbackRange,
+              })),
+              incomplete: true,
+            };
+          },
+        });
+        monaco.languages.registerHoverProvider(language, {
+          provideHover: async (model, position) => {
+            const relativePath = pathForModel(model);
+            if (relativePath === null) return null;
+            await lspSyncNow(relativePath, model.getValue());
+            const hover = await window.touwa.lsp
+              .hover(relativePath, position.lineNumber, position.column)
+              .catch(() => null);
+            if (hover === null || hover.contents === "") return null;
+            return {
+              contents: [{ value: hover.contents }],
+              range: hover.range
+                ? new monaco.Range(
+                    hover.range.startLine,
+                    hover.range.startColumn,
+                    hover.range.endLine,
+                    hover.range.endColumn,
+                  )
+                : undefined,
+            };
+          },
+        });
+        monaco.languages.registerSignatureHelpProvider(language, {
+          signatureHelpTriggerCharacters: ["(", ","],
+          provideSignatureHelp: async (model, position) => {
+            const relativePath = pathForModel(model);
+            if (relativePath === null) return null;
+            await lspSyncNow(relativePath, model.getValue());
+            const help = await window.touwa.lsp
+              .signatureHelp(
+                relativePath,
+                position.lineNumber,
+                position.column,
+              )
+              .catch(() => null);
+            if (help === null) return null;
+            return {
+              value: {
+                signatures: help.signatures.map((signature) => ({
+                  label: signature.label,
+                  documentation: signature.documentation,
+                  parameters: signature.parameters.map((parameter) => ({
+                    label: parameter.label,
+                    documentation: parameter.documentation,
+                  })),
+                })),
+                activeSignature: help.activeSignature,
+                activeParameter: help.activeParameter,
+              },
+              dispose: () => undefined,
+            };
+          },
+        });
+      }
+    },
+    [lspSyncNow, pathForModel],
+  );
+
+  // ==========================================
+  // 🐛 Breakpoints and decorations
+  // ==========================================
+
+  const toggleBreakpoint = useCallback(
+    (relativePath: string, line: number): void => {
+      setBreakpoints((current) => {
+        const next = new Map(current);
+        const lines = next.get(relativePath) ?? [];
+        const updated = lines.includes(line)
+          ? lines.filter((entry) => entry !== line)
+          : [...lines, line].sort((a, b) => a - b);
+        if (updated.length === 0) next.delete(relativePath);
+        else next.set(relativePath, updated);
+        if (debugActiveRef.current) {
+          void window.touwa.debug
+            .setBreakpoints(relativePath, updated)
+            .catch(() => undefined);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const refreshDecorations = useCallback((): void => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    for (const group of groupsRef.current.groups) {
+      const editor = editorsRef.current.get(group.id);
+      if (!editor) continue;
+      const tab = group.tabs.find((entry) => entry.id === group.activeTabId);
+      if (!tab) continue;
+      let collection = breakpointCollectionsRef.current.get(group.id);
+      if (!collection) {
+        collection = editor.createDecorationsCollection();
+        breakpointCollectionsRef.current.set(group.id, collection);
+      }
+      const lines = breakpointsRef.current.get(tab.relativePath) ?? [];
+      collection.set(
+        lines.map((line) => ({
+          range: new monaco.Range(line, 1, line, 1),
+          options: {
+            glyphMarginClassName: "touwa-breakpoint",
+            glyphMarginHoverMessage: { value: "ブレークポイント" },
+          },
+        })),
+      );
+      let paused = pausedCollectionsRef.current.get(group.id);
+      if (!paused) {
+        paused = editor.createDecorationsCollection();
+        pausedCollectionsRef.current.set(group.id, paused);
+      }
+      const pausedHere = pausedLocationRef.current;
+      paused.set(
+        pausedHere && pausedHere.relativePath === tab.relativePath
+          ? [
+              {
+                range: new monaco.Range(pausedHere.line, 1, pausedHere.line, 1),
+                options: { isWholeLine: true, className: "touwa-paused-line" },
+              },
+            ]
+          : [],
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshDecorations();
+  }, [breakpoints, pausedLocation, groups, refreshDecorations]);
+
+  // ==========================================
+  // 🖱️ Editor wiring
+  // ==========================================
+
+  const applyPendingJump = useCallback((groupId: string): void => {
+    const jump = pendingJumpRef.current;
+    if (!jump) return;
+    const group = groupsRef.current.groups.find(
+      (entry) => entry.id === groupId,
+    );
+    const tab = group?.tabs.find(
+      (entry) => entry.id === group.activeTabId,
+    );
+    if (!tab || tab.relativePath !== jump.relativePath) return;
+    const editor = editorsRef.current.get(groupId);
+    if (!editor) return;
+    editor.revealLineInCenter(jump.line);
+    editor.setPosition({ lineNumber: jump.line, column: jump.column });
+    editor.focus();
+    setPendingJump(null);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingJump) return;
+    const found = findTab(groupsRef.current, pendingJump.relativePath);
+    if (found) applyPendingJump(found.group.id);
+  }, [pendingJump, groups, applyPendingJump]);
+
+  const handleEditorMount = useCallback(
+    (groupId: string): OnMount =>
+      (editor, monaco) => {
+        editorsRef.current.set(groupId, editor);
+        monacoRef.current = monaco;
+        registerLspProviders(monaco);
+        editor.onDidChangeCursorPosition((event) => {
+          setCursor(
+            `Ln ${event.position.lineNumber}, Col ${event.position.column}`,
+          );
+        });
+        editor.onMouseDown((event) => {
+          if (
+            event.target.type ===
+            monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN
+          ) {
+            const line = event.target.position?.lineNumber;
+            const group = groupsRef.current.groups.find(
+              (entry) => entry.id === groupId,
+            );
+            const tab = group?.tabs.find(
+              (entry) => entry.id === group.activeTabId,
+            );
+            if (line !== undefined && tab) {
+              toggleBreakpoint(tab.relativePath, line);
+            }
+          }
+        });
+        editor.onDidDispose(() => {
+          editorsRef.current.delete(groupId);
+          breakpointCollectionsRef.current.delete(groupId);
+          pausedCollectionsRef.current.delete(groupId);
+        });
+        refreshDecorations();
+        applyPendingJump(groupId);
+      },
+    [registerLspProviders, toggleBreakpoint, refreshDecorations, applyPendingJump],
+  );
+
+  const handleEditorChange = useCallback(
+    (groupId: string) =>
+      (value: string | undefined): void => {
+        if (value === undefined) return;
+        const group = groupsRef.current.groups.find(
+          (entry) => entry.id === groupId,
+        );
+        const tab = group?.tabs.find(
+          (entry) => entry.id === group.activeTabId,
+        );
+        if (!tab || value === tab.content) return;
+        setGroups((state) => updateTabContent(state, tab.id, value));
+        lspSyncChange(tab.relativePath, value);
+      },
+    [lspSyncChange],
+  );
+
+  // ==========================================
+  // 📡 Subscriptions: watcher, polling, LSP, debug
+  // ==========================================
+
+  const checkExternal = useCallback(async (tab: TabState): Promise<void> => {
+    const snapshot = await window.touwa.file
+      .stat(tab.relativePath)
+      .catch(() => null);
+    if (snapshot === null) return;
+    const current = findTab(groupsRef.current, tab.relativePath)?.tab;
+    if (!current) return;
+    if (
+      snapshot.mtimeMs === current.savedMtimeMs &&
+      snapshot.hash === current.savedHash
+    ) {
+      return;
+    }
+    if (isDirty(current)) {
+      setGroups((state) => markTabExternalChanged(state, current.id));
+    } else {
+      setGroups((state) =>
+        reloadTab(state, current.id, snapshot.content, snapshot),
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    const offChanged = window.touwa.workspace.onChanged(({ relativePath }) => {
+      void refreshRootEntries();
+      const found = findTab(groupsRef.current, relativePath);
+      if (found) void checkExternal(found.tab);
+    });
+    const offDiagnostics = window.touwa.lsp.onDiagnostics((event) => {
+      setLspDiagnostics((current) => {
+        const next = new Map(current);
+        next.set(event.relativePath, event.diagnostics);
+        return next;
+      });
+    });
+    const offDebugState = window.touwa.debug.onState((event) => {
+      debugActiveRef.current = event.status !== "terminated";
+      if (event.status === "paused" && event.frames && event.frames.length > 0) {
+        const frame = event.frames[0];
+        if (frame.relativePath !== "") {
+          setPausedLocation({
+            relativePath: frame.relativePath,
+            line: frame.line,
+          });
+          void openFile(frame.relativePath, frame.line, frame.column);
+        }
+      } else if (event.status !== "paused") {
+        setPausedLocation(null);
+      }
+    });
+    const interval = setInterval(() => {
+      for (const tab of groupsRef.current.groups.flatMap(
+        (group) => group.tabs,
+      )) {
+        void checkExternal(tab);
+      }
+    }, 5000);
+    return () => {
+      offChanged();
+      offDiagnostics();
+      offDebugState();
+      clearInterval(interval);
+    };
+  }, [checkExternal, openFile, refreshRootEntries]);
+
+  // ==========================================
+  // ⚙️ Settings
+  // ==========================================
+
+  useEffect(() => {
+    if (root === null) {
+      setSettings(null);
+      return;
+    }
+    void window.touwa.settings
+      .get()
+      .then(setSettings)
+      .catch(() => setSettings(null));
+  }, [root]);
+
+  const effective = settings?.effective ?? {};
+  const fontSizeValue = effective["editor.fontSize"];
+  const fontSize = typeof fontSizeValue === "number" ? fontSizeValue : 14;
+  const tabSizeValue = effective["editor.tabSize"];
+  const tabSize = typeof tabSizeValue === "number" ? tabSizeValue : 2;
+  const fontFamilyValue = effective["editor.fontFamily"];
+  const fontFamily =
+    typeof fontFamilyValue === "string" && fontFamilyValue !== ""
+      ? fontFamilyValue
+      : undefined;
+  const wordWrap: "on" | "off" =
+    effective["editor.wordWrap"] === "on" ? "on" : "off";
+  const minimapEnabled = effective["editor.minimap.enabled"] === true;
+
+  // ==========================================
+  // 🎛️ Commands and keyboard
+  // ==========================================
+
+  const showPane = useCallback((id: PaneId): void => {
+    setPane(id);
+    setSidebarVisible(true);
+  }, []);
+
+  const openQuickOpen = useCallback(async (): Promise<void> => {
+    if (root === null) {
+      setStatus("Open a folder first");
+      return;
+    }
+    try {
+      setQuickOpenFiles(await window.touwa.workspace.files());
+      setQuickOpenOpen(true);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    }
+  }, [root]);
+
+  const goToLine = useCallback((): void => {
+    const group = activeGroup(groupsRef.current);
+    if (!group) return;
+    const editor = editorsRef.current.get(group.id);
+    if (!editor) return;
+    editor.focus();
+    void editor.getAction("editor.action.gotoLine")?.run();
+  }, []);
+
+  const commands = useMemo<PaletteCommand[]>(
+    () => [
+      {
+        id: "open-folder",
+        title: "File: Open Folder",
+        run: () => void openWorkspace(),
+      },
+      {
+        id: "quick-open",
+        title: "Go to File...",
+        shortcut: "Ctrl+P",
+        run: () => void openQuickOpen(),
+      },
+      {
+        id: "go-to-line",
+        title: "Go to Line...",
+        shortcut: "Ctrl+G",
+        run: goToLine,
+      },
+      { id: "save", title: "File: Save", shortcut: "Ctrl+S", run: () => void saveActive() },
+      {
+        id: "save-all",
+        title: "File: Save All",
+        shortcut: "Ctrl+Shift+S",
+        run: () => void saveAll(),
+      },
+      {
+        id: "close-tab",
+        title: "View: Close Editor",
+        shortcut: "Ctrl+W",
+        run: closeActiveTab,
+      },
+      {
+        id: "split-right",
+        title: "View: Split Editor Right",
+        run: () => setGroups((state) => splitActiveTabRight(state)),
+      },
+      {
+        id: "toggle-sidebar",
+        title: "View: Toggle Sidebar",
+        shortcut: "Ctrl+B",
+        run: () => setSidebarVisible((visible) => !visible),
+      },
+      {
+        id: "show-explorer",
+        title: "View: Show Explorer",
+        shortcut: "Ctrl+Shift+E",
+        run: () => showPane("explorer"),
+      },
+      {
+        id: "show-search",
+        title: "View: Show Search",
+        shortcut: "Ctrl+Shift+F",
+        run: () => showPane("search"),
+      },
+      {
+        id: "show-git",
+        title: "View: Show Source Control",
+        shortcut: "Ctrl+Shift+G",
+        run: () => showPane("git"),
+      },
+      {
+        id: "show-problems",
+        title: "View: Show Problems",
+        shortcut: "Ctrl+Shift+M",
+        run: () => showPane("problems"),
+      },
+      {
+        id: "show-tasks",
+        title: "View: Show Tasks",
+        run: () => showPane("tasks"),
+      },
+      {
+        id: "show-terminal",
+        title: "View: Show Terminal",
+        shortcut: "Ctrl+`",
+        run: () => showPane("terminal"),
+      },
+      {
+        id: "show-debug",
+        title: "View: Show Debug",
+        shortcut: "Ctrl+Shift+D",
+        run: () => showPane("debug"),
+      },
+      {
+        id: "show-extensions",
+        title: "View: Show Extensions",
+        shortcut: "Ctrl+Shift+X",
+        run: () => showPane("extensions"),
+      },
+      {
+        id: "show-settings",
+        title: "Preferences: Open Settings",
+        shortcut: "Ctrl+,",
+        run: () => showPane("settings"),
+      },
+      {
+        id: "reload",
+        title: "File: Reload from Disk",
+        run: () => void reloadActive(),
+      },
+    ],
+    [
+      openWorkspace,
+      openQuickOpen,
+      goToLine,
+      saveActive,
+      saveAll,
+      closeActiveTab,
+      showPane,
+      reloadActive,
+    ],
+  );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (paletteOpenRef.current || quickOpenOpenRef.current) return;
+      if (event.key === "F1") {
+        event.preventDefault();
+        setPaletteOpen(true);
+        return;
+      }
+      if (!event.ctrlKey && !event.metaKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "p" && !event.shiftKey) {
+        event.preventDefault();
+        void openQuickOpen();
+      } else if (key === "s" && event.shiftKey) {
+        event.preventDefault();
+        void saveAll();
+      } else if (key === "s") {
+        event.preventDefault();
+        void saveActive();
+      } else if (key === "w") {
+        event.preventDefault();
+        closeActiveTab();
+      } else if (key === "b") {
+        event.preventDefault();
+        setSidebarVisible((visible) => !visible);
+      } else if (key === "tab") {
+        event.preventDefault();
+        setGroups((state) =>
+          activateNextTab(state, event.shiftKey ? -1 : 1),
+        );
+      } else if (key === "e" && event.shiftKey) {
+        event.preventDefault();
+        showPane("explorer");
+      } else if (key === "f" && event.shiftKey) {
+        event.preventDefault();
+        showPane("search");
+      } else if (key === "g" && event.shiftKey) {
+        event.preventDefault();
+        showPane("git");
+      } else if (key === "m" && event.shiftKey) {
+        event.preventDefault();
+        showPane("problems");
+      } else if (key === "g") {
+        event.preventDefault();
+        goToLine();
+      } else if (key === "d" && event.shiftKey) {
+        event.preventDefault();
+        showPane("debug");
+      } else if (key === "x" && event.shiftKey) {
+        event.preventDefault();
+        showPane("extensions");
+      } else if (key === ",") {
+        event.preventDefault();
+        showPane("settings");
+      } else if (key === "`") {
+        event.preventDefault();
+        showPane("terminal");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    openQuickOpen,
+    saveAll,
+    saveActive,
+    closeActiveTab,
+    showPane,
+    goToLine,
+  ]);
+
+  // ==========================================
+  // 🎨 Layout
+  // ==========================================
+
+  const allBreakpoints = (): DebugBreakpoint[] =>
+    [...breakpointsRef.current.entries()].flatMap(([relativePath, lines]) =>
+      lines.map((line) => ({ relativePath, line })),
+    );
+
+  return (
+    <div className="app">
+      <header className="titlebar">
+        <span className="app-title">Touwa Editor</span>
+        <span className="workspace-label">
+          {root !== null ? `${baseNameOf(root)} — ${root}` : "No workspace"}
+        </span>
+        <div className="titlebar-actions">
+          <button onClick={() => void openWorkspace()}>Open Folder</button>
+          <button onClick={() => void saveActive()} disabled={!currentTab}>
+            Save
+          </button>
+          <button onClick={() => void saveAll()}>Save All</button>
+          <button
+            onClick={() => setGroups((state) => splitActiveTabRight(state))}
+          >
+            Split Right
+          </button>
+          <button onClick={() => setPaletteOpen(true)}>Command Palette</button>
+        </div>
+      </header>
+      <div className="workbench">
+        <nav className="activity">
+          {ACTIVITY.map((item) => (
+            <button
+              key={item.id + item.title}
+              title={item.title}
+              className={
+                pane === item.id && sidebarVisible
+                  ? "activity-button active"
+                  : "activity-button"
+              }
+              onClick={() => {
+                if (pane === item.id && sidebarVisible) {
+                  setSidebarVisible(false);
+                } else {
+                  showPane(item.id);
+                }
+              }}
+            >
+              {item.icon}
+            </button>
+          ))}
+        </nav>
+        {sidebarVisible && (
+          <aside className="sidebar">
+            {pane === "explorer" &&
+              (root !== null ? (
+                <Explorer
+                  key={explorerKey}
+                  entries={entries}
+                  activePath={currentTab?.relativePath ?? null}
+                  onOpenFile={(entry) => void openFile(entry.relativePath)}
+                  onListDir={(dir) => window.touwa.workspace.listDir(dir)}
+                  onCreateFile={(dir) => createEntry(dir, "file")}
+                  onCreateDir={(dir) => createEntry(dir, "directory")}
+                  onRename={renameEntry}
+                  onDelete={deleteEntry}
+                />
+              ) : (
+                <div>
+                  <div className="pane-header">
+                    <span>EXPLORER</span>
+                  </div>
+                  <p className="empty-note">No workspace</p>
+                </div>
+              ))}
+            {pane === "search" && (
+              <SearchPanel
+                onSearch={(query, options) =>
+                  window.touwa.workspace.search(query, options)
+                }
+                onReplaceAll={(query, replacement, options) =>
+                  window.touwa.workspace.replace(query, replacement, options)
+                }
+                onOpenMatch={(match) =>
+                  void openFile(match.relativePath, match.line, match.column)
+                }
+              />
+            )}
+            {pane === "git" && (
+              <GitPanel
+                onLoadStatus={() => window.touwa.git.status()}
+                onLoadLog={(limit) => window.touwa.git.log(limit)}
+                onOpenFile={(path) => void openFile(path)}
+                onStage={(paths) => window.touwa.git.stage(paths)}
+                onUnstage={(paths) => window.touwa.git.unstage(paths)}
+                onDiscard={(paths) => window.touwa.git.discard(paths)}
+                onCommit={(message) => window.touwa.git.commit(message)}
+                onFetch={() => window.touwa.git.fetch()}
+                onPull={() => window.touwa.git.pull()}
+                onPush={() => window.touwa.git.push()}
+              />
+            )}
+            {pane === "problems" && (
+              <ProblemsPanel
+                lspDiagnostics={lspDiagnostics}
+                onRunDiagnostics={() => window.touwa.diagnostics.run()}
+                onJumpTo={(path, line, column) =>
+                  void openFile(path, line, column)
+                }
+              />
+            )}
+            {pane === "tasks" && (
+              <TasksPanel
+                onListTasks={() => window.touwa.tasks.list()}
+                onRunTask={(label) => window.touwa.tasks.run(label)}
+              />
+            )}
+            {pane === "terminal" && (
+              <TerminalPanel
+                onStart={() => window.touwa.terminal.start()}
+                onWrite={(id, data) => window.touwa.terminal.write(id, data)}
+                onKill={(id) => window.touwa.terminal.kill(id)}
+                onData={(callback) => window.touwa.terminal.onData(callback)}
+                onExit={(callback) => window.touwa.terminal.onExit(callback)}
+              />
+            )}
+            {pane === "debug" && (
+              <DebugPanel
+                activePath={currentTab?.relativePath ?? null}
+                onStart={async (script) => {
+                  await window.touwa.debug.start(script, allBreakpoints());
+                }}
+                onStop={() => window.touwa.debug.stop()}
+                onResume={() => window.touwa.debug.resume()}
+                onStepOver={() => window.touwa.debug.stepOver()}
+                onStepInto={() => window.touwa.debug.stepInto()}
+                onStepOut={() => window.touwa.debug.stepOut()}
+                onPause={() => window.touwa.debug.pause()}
+                onState={(callback) => window.touwa.debug.onState(callback)}
+                onOutput={(callback) => window.touwa.debug.onOutput(callback)}
+                onFrameVariables={(frameIndex) =>
+                  window.touwa.debug.frameVariables(frameIndex)
+                }
+                onVariables={(reference) =>
+                  window.touwa.debug.variables(reference)
+                }
+                breakpoints={breakpoints}
+                onOpenFile={(path, line) => void openFile(path, line)}
+              />
+            )}
+            {pane === "extensions" && (
+              <ExtensionsPanel
+                onList={() => window.touwa.extensions.list()}
+              />
+            )}
+            {pane === "settings" && (
+              <SettingsPanel
+                result={settings}
+                onSet={async (key, value) => {
+                  setSettings(await window.touwa.settings.set(key, value));
+                }}
+                onReload={async () => {
+                  setSettings(await window.touwa.settings.get());
+                }}
+              />
+            )}
+          </aside>
+        )}
+        <main className="editor-area">
+          {groups.groups.map((group) => {
+            const groupTab =
+              group.tabs.find((tab) => tab.id === group.activeTabId) ?? null;
+            return (
+              <section
+                key={group.id}
+                className={
+                  "editor-group" +
+                  (group.id === groups.activeGroupId ? " active" : "")
+                }
+                onMouseDown={() =>
+                  setGroups((state) =>
+                    state.activeGroupId === group.id
+                      ? state
+                      : { ...state, activeGroupId: group.id },
+                  )
+                }
+              >
+                <div className="tabs">
+                  {group.tabs.map((tab) => (
+                    <div
+                      key={tab.id}
+                      className={
+                        "tab" + (tab.id === group.activeTabId ? " active" : "")
+                      }
+                      onClick={() =>
+                        setGroups((state) =>
+                          activateTab(state, group.id, tab.id),
+                        )
+                      }
+                      onMouseDown={(event) => {
+                        if (event.button === 1) {
+                          event.preventDefault();
+                          closeTabById(group.id, tab.id);
+                        }
+                      }}
+                    >
+                      <span className="tab-name">{tab.name}</span>
+                      {tab.externalChanged && (
+                        <span className="tab-conflict">⚠</span>
+                      )}
+                      {isDirty(tab) && <span className="tab-dirty">●</span>}
+                      <button
+                        className="tab-close"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          closeTabById(group.id, tab.id);
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {groups.groups.length > 1 && (
+                    <button
+                      className="group-close"
+                      title="Close Group"
+                      onClick={() =>
+                        setGroups((state) => closeGroup(state, group.id))
+                      }
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                {groupTab?.externalChanged && (
+                  <div className="conflict-banner">
+                    <span>
+                      このファイルは外部で変更されました。未保存の変更があります。
+                    </span>
+                    <button onClick={() => void reloadActive()}>再読込</button>
+                    <button onClick={() => void overwriteActive()}>
+                      上書き保存
+                    </button>
+                  </div>
+                )}
+                {groupTab ? (
+                  <Editor
+                    path={groupTab.relativePath}
+                    language={languageForPath(groupTab.relativePath)}
+                    value={groupTab.content}
+                    theme="vs-dark"
+                    onChange={handleEditorChange(group.id)}
+                    onMount={handleEditorMount(group.id)}
+                    options={{
+                      fontSize,
+                      fontFamily,
+                      tabSize,
+                      wordWrap,
+                      minimap: { enabled: minimapEnabled },
+                      glyphMargin: true,
+                      automaticLayout: true,
+                      multiCursorModifier: "ctrlCmd",
+                      find: {
+                        addExtraSpaceOnTop: false,
+                        autoFindInSelection: "never",
+                        seedSearchStringFromSelection: "selection",
+                      },
+                    }}
+                  />
+                ) : (
+                  <div className="welcome">
+                    <h1>Touwa Editor</h1>
+                    <p>Open a folder and a file to start coding.</p>
+                    <ul className="welcome-hints">
+                      <li>Ctrl+P — Go to File</li>
+                      <li>F1 — Command Palette</li>
+                      <li>Ctrl+Shift+F — Search</li>
+                      <li>Ctrl+Shift+G — Source Control</li>
+                      <li>Ctrl+, — Settings</li>
+                    </ul>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </main>
+      </div>
+      <footer className="statusbar">
+        <span className="status-message">{status}</span>
+        <span>{unsavedCount > 0 ? `${unsavedCount} unsaved` : "Saved"}</span>
+        <span>UTF-8</span>
+        <span>
+          {currentTab ? languageForPath(currentTab.relativePath) : ""}
+        </span>
+        <span>{cursor}</span>
+        <button onClick={closeActiveTab}>Close Tab</button>
+      </footer>
+      {paletteOpen && (
+        <CommandPalette
+          commands={commands}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
+      {quickOpenOpen && (
+        <QuickOpen
+          files={quickOpenFiles}
+          onOpen={(path) => void openFile(path)}
+          onClose={() => setQuickOpenOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

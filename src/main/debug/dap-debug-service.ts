@@ -81,7 +81,7 @@ export class DapDebugService {
   }
 
   get running(): boolean {
-    return this.client !== null;
+    return this.client !== null && !this.terminated;
   }
 
   async start(
@@ -92,7 +92,12 @@ export class DapDebugService {
     handlers: DebugHandlers,
   ): Promise<void> {
     if (this.client !== null) {
-      throw new Error("A debug session is already running.");
+      if (!this.terminated) {
+        throw new Error("A debug session is already running.");
+      }
+      // A terminated session that was never stopped is cleaned up
+      // before the new one starts.
+      await this.stop();
     }
     const absolute = await assertExistingWorkspacePath(root, relativePath);
     this.root = root;

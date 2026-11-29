@@ -1,0 +1,407 @@
+// 🌉 Preload bridge.
+//
+// Exposes exactly one global, `window.touwa`, with a typed function
+// per IPC channel. No raw ipcRenderer, no Node.js APIs and no
+// generic channel access ever reach the renderer.
+
+import { contextBridge, ipcRenderer } from "electron";
+
+// ==========================================
+// 📐 Shared types (the IPC contract)
+// ==========================================
+
+export type FileEntry = {
+  name: string;
+  relativePath: string;
+  kind: "file" | "directory";
+  size?: number;
+  mtimeMs?: number;
+};
+
+export type FileSnapshot = {
+  content: string;
+  mtimeMs: number;
+  size: number;
+  hash: string;
+};
+
+export type SearchMatch = {
+  relativePath: string;
+  line: number;
+  column: number;
+  lineText: string;
+};
+
+export type SearchOptions = {
+  caseSensitive: boolean;
+  regex: boolean;
+};
+
+export type SearchResult = {
+  matches: SearchMatch[];
+  truncated: boolean;
+  filesSearched: number;
+};
+
+export type ReplaceResult = {
+  filesChanged: number;
+  totalReplacements: number;
+  skipped: string[];
+};
+
+export type WorkspaceOpenResult = {
+  root: string;
+  entries: FileEntry[];
+};
+
+export type WorkspaceChangeEvent = { relativePath: string };
+
+export type GitStatusEntry = {
+  relativePath: string;
+  originalPath?: string;
+  indexStatus: string;
+  worktreeStatus: string;
+  kind: "tracked" | "renamed" | "unmerged" | "untracked" | "ignored";
+};
+
+export type GitStatus = {
+  isRepository: boolean;
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  entries: GitStatusEntry[];
+  truncated: boolean;
+};
+
+export type GitCommit = {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  authorName: string;
+  authorTime: number;
+};
+
+export type Diagnostic = {
+  relativePath: string;
+  line: number;
+  column: number;
+  severity: "error" | "warning";
+  code: string;
+  message: string;
+  source: string;
+};
+
+export type DiagnosticsResult = {
+  available: boolean;
+  reason: string | null;
+  diagnostics: Diagnostic[];
+  truncated: boolean;
+};
+
+export type TaskDef = {
+  label: string;
+  command: string;
+  args: string[];
+  cwd: string;
+};
+
+export type TasksListResult = {
+  tasks: TaskDef[];
+  error: string | null;
+};
+
+export type TaskRunResult = {
+  label: string;
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  durationMs: number;
+};
+
+export type ExtensionInfo = {
+  id: string;
+  name: string;
+  displayName: string;
+  version: string;
+  description: string;
+  publisher: string;
+  scope: "user" | "workspace";
+  folder: string;
+  main: string | null;
+  activationEvents: string[];
+  commands: { command: string; title: string }[];
+  capabilities: string[];
+  unknownCapabilities: string[];
+  compatible: boolean;
+};
+
+export type ExtensionsListResult = {
+  extensions: ExtensionInfo[];
+  errors: string[];
+};
+
+export type SettingValue = boolean | number | string;
+
+export type SettingsLoadResult = {
+  effective: Record<string, SettingValue>;
+  errors: { user: string | null; workspace: string | null };
+};
+
+export type TerminalStartResult = {
+  id: string;
+  shell: string;
+  mode: "pty" | "pipe";
+};
+
+export type TerminalDataEvent = {
+  id: string;
+  stream: "stdout" | "stderr";
+  text: string;
+};
+
+export type TerminalExitEvent = {
+  id: string;
+  exitCode: number | null;
+  signal: string | null;
+};
+
+export type LspRange = {
+  startLine: number;
+  startColumn: number;
+  endLine: number;
+  endColumn: number;
+};
+
+export type LspCompletionItem = {
+  label: string;
+  kind: number | null;
+  detail: string;
+  documentation: string;
+  insertText: string;
+  range: LspRange | null;
+};
+
+export type LspHoverResult = {
+  contents: string;
+  range: LspRange | null;
+};
+
+export type LspSignatureHelpResult = {
+  signatures: {
+    label: string;
+    documentation: string;
+    parameters: { label: string; documentation: string }[];
+  }[];
+  activeSignature: number;
+  activeParameter: number;
+};
+
+export type LspDiagnosticsEvent = {
+  relativePath: string;
+  diagnostics: Diagnostic[];
+};
+
+export type DebugBreakpoint = { relativePath: string; line: number };
+
+export type DebugFrame = {
+  id: number;
+  name: string;
+  relativePath: string;
+  line: number;
+  column: number;
+};
+
+export type DebugVariable = {
+  name: string;
+  value: string;
+  type: string;
+  variablesReference: number;
+};
+
+export type DebugStateEvent = {
+  status: "running" | "paused" | "terminated";
+  reason?: string;
+  frames?: DebugFrame[];
+};
+
+export type DebugOutputEvent = {
+  stream: "stdout" | "stderr";
+  text: string;
+};
+
+// ==========================================
+// 🌉 The bridge
+// ==========================================
+
+function subscribe<T>(
+  channel: string,
+  callback: (event: T) => void,
+): () => void {
+  const listener = (_event: unknown, payload: T): void => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => {
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
+
+const api = {
+  workspace: {
+    open: (): Promise<WorkspaceOpenResult | null> =>
+      ipcRenderer.invoke("workspace:open"),
+    list: (): Promise<FileEntry[]> => ipcRenderer.invoke("workspace:list"),
+    listDir: (relativeDir: string): Promise<FileEntry[]> =>
+      ipcRenderer.invoke("workspace:listDir", relativeDir),
+    search: (query: string, options: SearchOptions): Promise<SearchResult> =>
+      ipcRenderer.invoke("workspace:search", query, options),
+    replace: (
+      query: string,
+      replacement: string,
+      options: SearchOptions,
+    ): Promise<ReplaceResult> =>
+      ipcRenderer.invoke("workspace:replace", query, replacement, options),
+    files: (): Promise<string[]> => ipcRenderer.invoke("workspace:files"),
+    create: (
+      relativePath: string,
+      kind: "file" | "directory",
+    ): Promise<FileEntry> =>
+      ipcRenderer.invoke("workspace:create", relativePath, kind),
+    rename: (
+      relativePath: string,
+      newRelativePath: string,
+    ): Promise<FileEntry> =>
+      ipcRenderer.invoke("workspace:rename", relativePath, newRelativePath),
+    delete: (relativePath: string): Promise<void> =>
+      ipcRenderer.invoke("workspace:delete", relativePath),
+    onChanged: (
+      callback: (event: WorkspaceChangeEvent) => void,
+    ): (() => void) => subscribe("workspace:changed", callback),
+  },
+  file: {
+    read: (relativePath: string): Promise<FileSnapshot> =>
+      ipcRenderer.invoke("file:read", relativePath),
+    stat: (relativePath: string): Promise<FileSnapshot> =>
+      ipcRenderer.invoke("file:stat", relativePath),
+    write: (
+      relativePath: string,
+      content: string,
+      expectedMtimeMs?: number,
+    ): Promise<FileSnapshot> =>
+      ipcRenderer.invoke(
+        "file:write",
+        relativePath,
+        content,
+        expectedMtimeMs ?? null,
+      ),
+  },
+  git: {
+    status: (): Promise<GitStatus> => ipcRenderer.invoke("git:status"),
+    log: (limit: number): Promise<GitCommit[]> =>
+      ipcRenderer.invoke("git:log", limit),
+    stage: (paths: string[]): Promise<GitStatus> =>
+      ipcRenderer.invoke("git:stage", paths),
+    unstage: (paths: string[]): Promise<GitStatus> =>
+      ipcRenderer.invoke("git:unstage", paths),
+    discard: (paths: string[]): Promise<GitStatus> =>
+      ipcRenderer.invoke("git:discard", paths),
+    commit: (message: string): Promise<GitStatus> =>
+      ipcRenderer.invoke("git:commit", message),
+    fetch: (): Promise<GitStatus> => ipcRenderer.invoke("git:fetch"),
+    pull: (): Promise<GitStatus> => ipcRenderer.invoke("git:pull"),
+    push: (): Promise<GitStatus> => ipcRenderer.invoke("git:push"),
+  },
+  diagnostics: {
+    run: (): Promise<DiagnosticsResult> =>
+      ipcRenderer.invoke("diagnostics:run"),
+  },
+  tasks: {
+    list: (): Promise<TasksListResult> => ipcRenderer.invoke("tasks:list"),
+    run: (label: string): Promise<TaskRunResult> =>
+      ipcRenderer.invoke("tasks:run", label),
+  },
+  extensions: {
+    list: (): Promise<ExtensionsListResult> =>
+      ipcRenderer.invoke("extensions:list"),
+  },
+  settings: {
+    get: (): Promise<SettingsLoadResult> =>
+      ipcRenderer.invoke("settings:get"),
+    set: (key: string, value: SettingValue): Promise<SettingsLoadResult> =>
+      ipcRenderer.invoke("settings:set", key, value),
+  },
+  terminal: {
+    start: (): Promise<TerminalStartResult> =>
+      ipcRenderer.invoke("terminal:start"),
+    write: (id: string, data: string): Promise<boolean> =>
+      ipcRenderer.invoke("terminal:write", id, data),
+    kill: (id: string): Promise<boolean> =>
+      ipcRenderer.invoke("terminal:kill", id),
+    onData: (callback: (event: TerminalDataEvent) => void): (() => void) =>
+      subscribe("terminal:data", callback),
+    onExit: (callback: (event: TerminalExitEvent) => void): (() => void) =>
+      subscribe("terminal:exit", callback),
+  },
+  lsp: {
+    open: (relativePath: string, text: string): Promise<void> =>
+      ipcRenderer.invoke("lsp:open", relativePath, text),
+    change: (relativePath: string, text: string): Promise<void> =>
+      ipcRenderer.invoke("lsp:change", relativePath, text),
+    close: (relativePath: string): Promise<void> =>
+      ipcRenderer.invoke("lsp:close", relativePath),
+    completion: (
+      relativePath: string,
+      line: number,
+      column: number,
+    ): Promise<LspCompletionItem[]> =>
+      ipcRenderer.invoke("lsp:completion", relativePath, line, column),
+    hover: (
+      relativePath: string,
+      line: number,
+      column: number,
+    ): Promise<LspHoverResult | null> =>
+      ipcRenderer.invoke("lsp:hover", relativePath, line, column),
+    signatureHelp: (
+      relativePath: string,
+      line: number,
+      column: number,
+    ): Promise<LspSignatureHelpResult | null> =>
+      ipcRenderer.invoke("lsp:signatureHelp", relativePath, line, column),
+    onDiagnostics: (
+      callback: (event: LspDiagnosticsEvent) => void,
+    ): (() => void) => subscribe("lsp:diagnostics", callback),
+  },
+  debug: {
+    start: (
+      relativePath: string,
+      breakpoints: DebugBreakpoint[],
+    ): Promise<void> =>
+      ipcRenderer.invoke("debug:start", relativePath, breakpoints),
+    stop: (): Promise<void> => ipcRenderer.invoke("debug:stop"),
+    resume: (): Promise<void> => ipcRenderer.invoke("debug:resume"),
+    stepOver: (): Promise<void> => ipcRenderer.invoke("debug:stepOver"),
+    stepInto: (): Promise<void> => ipcRenderer.invoke("debug:stepInto"),
+    stepOut: (): Promise<void> => ipcRenderer.invoke("debug:stepOut"),
+    pause: (): Promise<void> => ipcRenderer.invoke("debug:pause"),
+    setBreakpoints: (
+      relativePath: string,
+      lines: number[],
+    ): Promise<void> =>
+      ipcRenderer.invoke("debug:setBreakpoints", relativePath, lines),
+    frameVariables: (frameIndex: number): Promise<DebugVariable[]> =>
+      ipcRenderer.invoke("debug:frameVariables", frameIndex),
+    variables: (variablesReference: number): Promise<DebugVariable[]> =>
+      ipcRenderer.invoke("debug:variables", variablesReference),
+    onState: (callback: (event: DebugStateEvent) => void): (() => void) =>
+      subscribe("debug:state", callback),
+    onOutput: (callback: (event: DebugOutputEvent) => void): (() => void) =>
+      subscribe("debug:output", callback),
+  },
+};
+
+export type TouwaApi = typeof api;
+
+contextBridge.exposeInMainWorld("touwa", api);
