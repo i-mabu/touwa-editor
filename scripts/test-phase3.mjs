@@ -304,6 +304,11 @@ test("parseGitLog parses the unit-separated format", () => {
 test("git service works against a real repository", async () => {
   const root = tempDir();
   execSync("git init -q -b main", { cwd: root });
+  // Pin autocrlf off in the temp repo: Windows CI runners enable it
+  // globally, which would make `git restore` write CRLF and break the
+  // file-content assertion below. (The git service itself deliberately
+  // uses the ambient git config, so the pin belongs to the test.)
+  execSync("git config core.autocrlf false", { cwd: root });
   execSync("git config user.email test@example.com", { cwd: root });
   execSync("git config user.name Test", { cwd: root });
   fs.writeFileSync(path.join(root, "a.txt"), "one\n");
