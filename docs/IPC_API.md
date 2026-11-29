@@ -1,0 +1,101 @@
+# IPC API
+
+Renderer と Main の間の IPC 契約です。Renderer は Preload が公開する `window.touwa` API 経由でのみ Main と通信します。
+
+## 共通ルール
+
+- すべてのハンドラは引数を Main 側で実行時検証します。不正な引数は例外（エラーメッセージ）として Renderer に返ります
+- ワークスペースを必要とするチャンネルは、そのウィンドウが `workspace:open` で開いたワークスペースに対してのみ動作します。開いていない場合は `No workspace is open.` エラーです
+- パスはすべてワークスペース相対（POSIX 区切り）で、Main で境界検証を通します
+- イベント（Main → Renderer）は購読したウィンドウにだけ送られます。購読解除は各 `onXxx` が返す関数で行います
+
+## チャンネル一覧
+
+### workspace
+
+| チャンネル | 引数 | 戻り値 | 備考 |
+| --- | --- | --- | --- |
+| `workspace:open` | なし | `{ root, entries } \| null` | フォルダー選択ダイアログ。キャンセル時は null。読み込めた場合のみウォッチャーを差し替える |
+| `workspace:list` | なし | `FileEntry[]` | ルート直下の一覧 |
+| `workspace:listDir` | `relativeDir: string` | `FileEntry[]` | 指定ディレクトリ直下の一覧 |
+| `workspace:search` | `query: string, options: { caseSensitive, regex }` | `SearchResult` | 上限: 走査2000ファイル / 一致500件 / 1MB・ファイル、深さ12 |
+| `workspace:replace` | `query, replacement, options` | `ReplaceResult` | 検索上限に縛られない。走査後に変わったファイルはスキップして報告 |
+| `workspace:files` | なし | `string[]` | 全ファイルの相対パス（クイックオープン用） |
+| `workspace:create` | `relativePath, kind: "file" \| "directory"` | `FileEntry` | 排他作成（既存はエラー） |
+| `workspace:rename` | `relativePath, newRelativePath` | `FileEntry` | ルート自体と保護パスは不可 |
+| `workspace:delete` | `relativePath` | なし | ルート自体と保護パスは不可 |
+| `workspace:changed`（イベント） | — | `{ relativePath }` | ファイル変更の通知（250ms デバウンス） |
+
+### file
+
+| チャンネル | 引数 | 戻り値 | 備考 |
+| --- | --- | --- | --- |
+| `file:read` | `relativePath` | `FileSnapshot` | `{ content, mtimeMs, size, hash }`。20MB 超は拒否 |
+| `file:stat` | `relativePath` | `FileSnapshot` | 読み取りと同じスナップショット（外部変更チェック用） |
+| `file:write` | `relativePath, content, expectedMtimeMs: number \| null` | `FileSnapshot` | null は無条件書き込み。mtime 不一致は `File changed on disk since it was opened. Reload before saving.` |
+
+### git
+
+| チャンネル | 引数 | 戻り値 | 備考 |
+| --- | --- | --- | --- |
+| `git:status` | なし | `GitStatus` | リポジトリでない場合は `isRepository: false`（例外にしない）。上限2000件 + `truncated` |
+| `git:log` | `limit: number`（1〜100） | `GitCommit[]` | 不正な上限は `Invalid log limit.` |
+| `git:stage` / `git:unstage` / `git:discard` | `paths: string[]`（最大200件） | `GitStatus` | 不正なリストは `Invalid path list.`。空リストは `No paths were given.` |
+| `git:commit` | `message: string`（必須、最大4000文字） | `GitStatus` | |
+| `git:fetch` / `git:pull` / `git:push` | なし | `GitStatus` | pull は `--ff-only`。push は上流がなければ `-u origin <branch>`。タイムアウト60秒 |
+
+### diagnostics / tasks
+
+| チャンネル | 引数 | 戻り値 | 備考 |
+| --- | --- | --- | --- |
+| `diagnostics:run` | なし | `DiagnosticsResult` | tsconfig や同梱 TypeScript がない場合は `available: false` と理由 |
+| `tasks:list` | なし | `TasksListResult` | `{ tasks, error }`。ファイルがなければ空 + error なし |
+| `tasks:run` | `label: string` | `TaskRunResult` | ラベルのみ受け取り、定義は Main が再読込する |
+
+### extensions / settings
+
+| チャンネル | 引数 | 戻り値 | 備考 |
+| --- | --- | --- | --- |
+| `extensions:list` | なし | `ExtensionsListResult` | ユーザーフォルダー + `.touwa/extensions` を走査 |
+| `settings:get` | なし | `SettingsLoadResult` | `{ effective, errors: { user, workspace } }` |
+| `settings:set` | `key: string, value: boolean \| number \| string` | `SettingsLoadResult` | ユーザー層にのみ書き込む |
+
+### terminal
+
+| チャンネル | 引数 | 戻り値 | 備考 |
+| --- | --- | --- | --- |
+| `terminal:start` | なし | `{ id, shell, mode: "pty" \| "pipe" }` | 開始したウィンドウが所有者になる |
+| `terminal:write` | `id, data` | `boolean` | 所有者以外は false |
+| `terminal:kill` | `id` | `boolean` | 所有者以外は false |
+| `terminal:data`（イベント） | — | `{ id, stream, text }` | |
+| `terminal:exit`（イベント） | — | `{ id, exitCode, signal }` | |
+
+### lsp
+
+| チャンネル | 引数 | 戻り値 | 備考 |
+| --- | --- | --- | --- |
+| `lsp:open` | `relativePath, text`（最大200万文字） | なし | 対象拡張子のみ。以後の診断はこのウィンドウに配信 |
+| `lsp:change` | `relativePath, text` | なし | 全文同期 |
+| `lsp:close` | `relativePath` | なし | |
+| `lsp:completion` | `relativePath, line, column` | `LspCompletionItem[]`（最大200件） | 位置は1始まり。範囲外は `Invalid position.` |
+| `lsp:hover` | `relativePath, line, column` | `LspHoverResult \| null` | |
+| `lsp:signatureHelp` | `relativePath, line, column` | `LspSignatureHelpResult \| null` | |
+| `lsp:diagnostics`（イベント） | — | `{ relativePath, diagnostics }` | そのドキュメントを同期したウィンドウにのみ配信 |
+
+### debug
+
+| チャンネル | 引数 | 戻り値 | 備考 |
+| --- | --- | --- | --- |
+| `debug:start` | `relativePath, breakpoints: DebugBreakpoint[]`（最大500件） | なし | 拡張子で後端を選択（DAP アダプター優先、次に内蔵 CDP）。セッションは同時に1つ |
+| `debug:stop` / `debug:resume` / `debug:stepOver` / `debug:stepInto` / `debug:stepOut` / `debug:pause` | なし | なし | 所有者以外・セッションなしは `Invalid debug session.` |
+| `debug:setBreakpoints` | `relativePath, lines: number[]` | なし | 行は 1〜1,000,000 |
+| `debug:frameVariables` | `frameIndex: number` | `DebugVariable[]`（最大100件） | |
+| `debug:variables` | `variablesReference: number` | `DebugVariable[]` | |
+| `debug:state`（イベント） | — | `{ status, reason?, frames? }` | `status` は `running` / `paused` / `terminated` |
+| `debug:output`（イベント） | — | `{ stream, text }` | デバッグ対象の標準出力・標準エラー |
+
+## エラーの扱い
+
+- ハンドラの例外は Electron の invoke 拒否として Renderer に届きます。Renderer はメッセージを表示するだけで、内部状態を推測しません
+- 競合（保存時の mtime 不一致）はメッセージに `changed on disk` を含むことで Renderer が判別します
+- 「リポジトリでない」「設定ファイルがない」「タスク定義がない」など、通常起こりうる状態は例外ではなく戻り値で表します

@@ -1,0 +1,31 @@
+# RELEASE
+
+## バージョニング
+
+Semantic Versioning に従います。タグは `vX.Y.Z` 形式です。
+
+## リリース手順
+
+1. `package.json` の `version` を更新する
+2. `CHANGELOG.md` に該当バージョンのエントリを書く
+3. `npm run typecheck` / `npm test` / `npm run verify:all` / `npm run build` がすべて通ることを確認する
+4. 変更をコミットし、`vX.Y.Z` タグを付けて push する
+5. タグ push で Release ワークフローが起動し、Windows でパッケージング（NSIS）→ SHA256SUMS 生成 → GitHub Release への公開までを自動で行う
+6. Release の内容（インストーラーと SHA256SUMS）が揃っていることを確認する
+
+## 手元でパッケージングする場合
+
+Windows 環境で:
+
+```sh
+npm ci
+npm run package   # release/ に NSIS インストーラーが生成される
+```
+
+`build.bat` はビルドまで（パッケージングなし）です。
+
+## 注意
+
+- リリースビルドは必ずクリーンなツリーから行ってください
+- インストーラーは署名されていません。配布時はその旨を明記してください
+- ワークフローは `workflow_dispatch` でも起動できますが、正式なリリースはタグ push で行ってください（手動起動はパッケージングの確認用）

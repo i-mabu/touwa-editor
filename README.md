@@ -1,0 +1,77 @@
+# Touwa Editor
+
+デスクトップ向けコードエディタ「Touwa Editor」。
+Electron + React + Monaco Editor で構築した、ローカル完結型のエディタです。
+ファイル編集、全文検索・置換、Git、TypeScript 言語サーバー連携、ターミナル、デバッガー、タスク実行、設定、拡張機能（検出のみ）までを1つのアプリで扱います。
+
+| 項目 | 内容 |
+| --- | --- |
+| バージョン | 1.0.0 |
+| 状態 | 開発中（Phase 1〜3 完了、Phase 4 部分完了） |
+| 稼働先 | ローカル（Windows デスクトップアプリ） |
+| 実装 | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.52 |
+
+## 特徴
+
+- **編集**: タブ、最大2つのエディタグループ（左右分割）、外部変更の検出と競合バナー、コマンドパレット（F1）、クイックオープン（Ctrl+P）、行へ移動（Ctrl+G）
+- **検索**: ワークスペース全体の全文検索・置換（大文字小文字区別／正規表現対応、上限つき）
+- **Git**: ステータス表示、ステージ／アンステージ／破棄、コミット、フェッチ／プル（fast-forward のみ）／プッシュ、履歴表示
+- **診断**: ワークスペースの TypeScript による `tsc` チェックと、言語サーバーの常駐診断を Problems パネルに統合
+- **LSP**: TypeScript / JavaScript 向け補完・ホバー・シグネチャヘルプ（typescript-language-server を同梱し、ワークスペース側があればそちらを優先）
+- **ターミナル**: PTY（node-pty）が使える環境では対話シェル、なければパイプモードに自動フォールバック
+- **デバッガー**: .js / .mjs / .cjs は内蔵 Node.js デバッガー（CDP）、それ以外は `.touwa/debug.json` で外部 DAP アダプターを定義可能。ブレークポイントはガタークリックで切替
+- **タスク**: `.touwa/tasks.json` に定義したコマンドを手動実行（自動実行はしません）
+- **設定**: 既定値 ← ユーザー設定 ← ワークスペース設定（`.touwa/settings.json`）の3層マージ
+- **拡張機能**: ユーザーフォルダーと `.touwa/extensions` のマニフェストを検出して表示（コード実行はしません）
+
+## セキュリティ方針
+
+- レンダラーは `contextIsolation: true` / `nodeIntegration: false` / `sandbox: true` で動作し、Node.js API には一切触れません
+- ファイル操作はすべて Main プロセスでワークスペース境界（実パス解決を含む）を検証してから実行します
+- プロセス実行は `shell: false` 固定、コマンドは裸の実行ファイル名のみ、引数は配列で渡します
+- 詳細は [SECURITY.md](SECURITY.md) と [docs/IPC_API.md](docs/IPC_API.md) を参照してください
+
+## 開発
+
+前提: Node.js 22.18 以上。
+
+```sh
+npm install
+npm run dev        # 開発モードで起動
+npm run typecheck  # 型チェック
+npm test           # テスト（69件）
+npm run verify:all # 構造・セキュリティ検証
+npm run build      # out/ へビルド
+npm run package    # Windows 向け NSIS インストーラー（release/）
+```
+
+ワンコマンドビルド（依存インストールからビルドまで）:
+
+```sh
+./build.sh     # macOS / Linux
+build.bat      # Windows
+```
+
+## ドキュメント
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — 構成と設計判断
+- [DESIGN.md](DESIGN.md) — パリティ一覧と判断記録
+- [DEVELOPMENT.md](DEVELOPMENT.md) — 開発手順
+- [TESTING.md](TESTING.md) — テストと検証の内容
+- [ROADMAP.md](ROADMAP.md) — フェーズ計画
+- [SECURITY.md](SECURITY.md) — セキュリティモデル
+- [CONTRIBUTING.md](CONTRIBUTING.md) — コントリビューション手順
+- [RELEASE.md](RELEASE.md) — リリース手順
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — 使い方
+- [docs/IPC_API.md](docs/IPC_API.md) — IPC 契約
+- [docs/SETTINGS.md](docs/SETTINGS.md) — 設定リファレンス
+- [docs/TASKS.md](docs/TASKS.md) — タスク定義
+- [docs/EXTENSIONS.md](docs/EXTENSIONS.md) / [docs/EXTENSION_GUIDE.md](docs/EXTENSION_GUIDE.md) — 拡張機能
+- [docs/DEBUGGING.md](docs/DEBUGGING.md) — デバッグ機能
+- [docs/KEYBOARD_SHORTCUTS.md](docs/KEYBOARD_SHORTCUTS.md) — ショートカット一覧
+- [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) — 既知の制約
+- [docs/adr/](docs/adr/) — Architecture Decision Records
+
+## ライセンス
+
+MIT
