@@ -1,0 +1,64 @@
+// 🧩 Phase 4 verification: extension detection and the settings
+// system are wired from the services through IPC to the panes.
+
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+let failures = 0;
+
+function check(condition, message) {
+  if (condition) {
+    console.log(`ok - ${message}`);
+  } else {
+    failures += 1;
+    console.error(`FAIL - ${message}`);
+  }
+}
+
+function requireTokens(rel, tokens) {
+  const content = readFileSync(path.join(root, rel), "utf8");
+  for (const token of tokens) {
+    check(content.includes(token), `${rel} contains ${JSON.stringify(token)}`);
+  }
+}
+
+requireTokens("src/main/extensions/extensions-service.ts", [
+  "scanExtensions",
+  "parseExtensionManifest",
+  "KNOWN_CAPABILITIES",
+]);
+
+requireTokens("src/main/ipc/register-ipc.ts", [
+  "extensions:list",
+  "settings:get",
+  "settings:set",
+]);
+
+requireTokens("src/preload/preload.ts", ["extensions", "settings"]);
+
+requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
+  "ExtensionsPanel",
+]);
+
+requireTokens("src/renderer/components/SettingsPanel.tsx", ["SettingsPanel"]);
+
+requireTokens("src/renderer/App.tsx", ["extensions", "settings"]);
+
+requireTokens("src/main/settings/settings-schema.ts", [
+  "SETTING_DEFS",
+  "validateSettingValue",
+]);
+
+requireTokens("src/main/settings/settings-service.ts", [
+  "getEffectiveSettings",
+  "setUserSetting",
+  "parseSettingsFile",
+]);
+
+if (failures > 0) {
+  console.error(`${failures} phase4 check(s) failed`);
+  process.exit(1);
+}
+console.log("verify-phase4: all checks passed");

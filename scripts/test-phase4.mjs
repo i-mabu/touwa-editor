@@ -1,0 +1,207 @@
+// 🧩 Phase 4 tests: extension manifest parsing/scanning and the
+// three-layer settings system.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import {
+  engineSatisfied,
+  parseExtensionManifest,
+  scanExtensions,
+} from "../src/main/extensions/extensions-service.ts";
+import {
+  SETTING_DEFS,
+  settingDef,
+  validateSettingValue,
+} from "../src/main/settings/settings-schema.ts";
+import {
+  getEffectiveSettings,
+  mergeSettings,
+  parseSettingsFile,
+  setUserSetting,
+} from "../src/main/settings/settings-service.ts";
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "touwa-phase4-"));
+}
+
+test("engineSatisfied handles wildcard, caret and exact ranges fail-closed", () => {
+  assert.equal(engineSatisfied(undefined, "1.0.0"), true);
+  assert.equal(engineSatisfied("*", "1.0.0"), true);
+  assert.equal(engineSatisfied("^1.0.0", "1.2.3"), true);
+  assert.equal(engineSatisfied("^1.0.0", "2.0.0"), false);
+  assert.equal(engineSatisfied("^1.2.0", "1.1.0"), false);
+  assert.equal(engineSatisfied("1.0.0", "1.0.0"), true);
+  assert.equal(engineSatisfied("1.0.0", "1.0.1"), false);
+  assert.equal(engineSatisfied(">=1.0.0", "9.9.9"), false);
+  assert.equal(engineSatisfied("^1.0.0", "not-a-version"), false);
+});
+
+test("parseExtensionManifest applies defaults and splits capabilities", () => {
+  const info = parseExtensionManifest(
+    JSON.stringify({
+      name: "hello-ext",
+      version: "0.2.1",
+      publisher: "acme",
+      displayName: "Hello",
+      contributes: {
+        commands: [{ command: "hello.run", title: "Run Hello" }],
+      },
+      capabilities: ["commands", "teleport", "workspace.read"],
+    }),
+    "user",
+    "hello-ext",
+    "1.0.0",
+  );
+  assert.equal(info.id, "acme.hello-ext");
+  assert.equal(info.displayName, "Hello");
+  assert.deepEqual(info.capabilities, ["commands", "workspace.read"]);
+  assert.deepEqual(info.unknownCapabilities, ["teleport"]);
+  assert.equal(info.commands.length, 1);
+  assert.equal(info.compatible, true);
+});
+
+test("parseExtensionManifest rejects bad names and versions", () => {
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({ name: "Bad Name!", version: "1.0.0" }),
+        "user",
+        "x",
+        "1.0.0",
+      ),
+    /name/,
+  );
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({ name: "ok", version: "1.0" }),
+        "user",
+        "x",
+        "1.0.0",
+      ),
+    /version/,
+  );
+});
+
+test("scanExtensions collects valid extensions and per-folder errors", async () => {
+  const base = tempDir();
+  const userDir = path.join(base, "user-ext");
+  fs.mkdirSync(path.join(userDir, "good-one"), { recursive: true });
+  fs.writeFileSync(
+    path.join(userDir, "good-one", "package.json"),
+    JSON.stringify({ name: "good-one", version: "1.0.0" }),
+  );
+  fs.mkdirSync(path.join(userDir, "broken"), { recursive: true });
+  fs.writeFileSync(path.join(userDir, "broken", "package.json"), "{not json");
+  const result = await scanExtensions(
+    [{ scope: "user", dir: userDir }],
+    "1.0.0",
+  );
+  assert.equal(result.extensions.length, 1);
+  assert.equal(result.extensions[0].id, "good-one");
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /^user\/broken: /);
+  const missing = await scanExtensions(
+    [{ scope: "workspace", dir: path.join(base, "does-not-exist") }],
+    "1.0.0",
+  );
+  assert.deepEqual(missing, { extensions: [], errors: [] });
+});
+
+test("validateSettingValue enforces types and ranges with Japanese errors", () => {
+  const fontSize = settingDef("editor.fontSize");
+  assert.equal(validateSettingValue(fontSize, 20), 20);
+  assert.throws(() => validateSettingValue(fontSize, "20"), /数値/);
+  assert.throws(() => validateSettingValue(fontSize, 100), /範囲/);
+  const minimap = settingDef("editor.minimap.enabled");
+  assert.throws(() => validateSettingValue(minimap, "yes"), /真偽値/);
+  const wordWrap = settingDef("editor.wordWrap");
+  assert.throws(() => validateSettingValue(wordWrap, "sometimes"), /いずれか/);
+  const fontFamily = settingDef("editor.fontFamily");
+  assert.throws(() => validateSettingValue(fontFamily, 12), /文字列/);
+});
+
+test("parseSettingsFile rejects unknown keys and filters by scope", () => {
+  assert.throws(
+    () => parseSettingsFile(JSON.stringify({ "nope.key": 1 }), "user"),
+    /未知の設定キー/,
+  );
+  const workspace = parseSettingsFile(
+    JSON.stringify({
+      "editor.fontSize": 18,
+      "workbench.colorTheme": "other",
+    }),
+    "workspace",
+  );
+  assert.deepEqual(workspace, { "editor.fontSize": 18 });
+});
+
+test("mergeSettings layers workspace over user over defaults", () => {
+  const merged = mergeSettings(
+    { "editor.fontSize": 16 },
+    { "editor.fontSize": 20, "editor.wordWrap": "on" },
+  );
+  assert.equal(merged["editor.fontSize"], 20);
+  assert.equal(merged["editor.wordWrap"], "on");
+  assert.equal(merged["editor.tabSize"], 2);
+  assert.equal(merged["workbench.colorTheme"], "touwa-dark");
+  assert.equal(Object.keys(merged).length, SETTING_DEFS.length);
+});
+
+test("getEffectiveSettings reports per-layer errors without failing", async () => {
+  const base = tempDir();
+  const userPath = path.join(base, "settings.json");
+  fs.writeFileSync(userPath, "{broken");
+  const result = await getEffectiveSettings(userPath, null);
+  assert.ok(result.errors.user !== null);
+  assert.equal(result.errors.workspace, null);
+  assert.equal(result.effective["editor.fontSize"], 14);
+});
+
+test("setUserSetting writes atomically, merges and refuses broken files", async () => {
+  const base = tempDir();
+  const userPath = path.join(base, "settings.json");
+  const first = await setUserSetting(userPath, null, "editor.fontSize", 22);
+  assert.equal(first.effective["editor.fontSize"], 22);
+  const second = await setUserSetting(
+    userPath,
+    null,
+    "editor.wordWrap",
+    "on",
+  );
+  assert.equal(second.effective["editor.fontSize"], 22);
+  assert.equal(second.effective["editor.wordWrap"], "on");
+  assert.deepEqual(JSON.parse(fs.readFileSync(userPath, "utf8")), {
+    "editor.fontSize": 22,
+    "editor.wordWrap": "on",
+  });
+  await assert.rejects(
+    setUserSetting(userPath, null, "unknown.key", 1),
+    /未知の設定キー/,
+  );
+  fs.writeFileSync(userPath, "{broken");
+  await assert.rejects(
+    setUserSetting(userPath, null, "editor.fontSize", 10),
+    /現在のユーザー設定に問題があります/,
+  );
+});
+
+test("workspace layer wins over the user layer end to end", async () => {
+  const base = tempDir();
+  const userPath = path.join(base, "user", "settings.json");
+  fs.mkdirSync(path.dirname(userPath), { recursive: true });
+  fs.writeFileSync(userPath, JSON.stringify({ "editor.tabSize": 8 }));
+  const workspace = path.join(base, "ws");
+  fs.mkdirSync(path.join(workspace, ".touwa"), { recursive: true });
+  fs.writeFileSync(
+    path.join(workspace, ".touwa", "settings.json"),
+    JSON.stringify({ "editor.tabSize": 3 }),
+  );
+  const result = await getEffectiveSettings(userPath, workspace);
+  assert.equal(result.effective["editor.tabSize"], 3);
+  assert.equal(result.errors.user, null);
+  assert.equal(result.errors.workspace, null);
+});

@@ -44,6 +44,7 @@ export function assertBareCommand(command: string): void {
     command.length === 0 ||
     command === "." ||
     command === ".." ||
+    /\s/.test(command) ||
     command.includes("/") ||
     command.includes("\\") ||
     command.includes("\0")
