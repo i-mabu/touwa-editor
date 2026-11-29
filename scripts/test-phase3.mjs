@@ -387,6 +387,27 @@ test("parseTscOutput parses positioned and global diagnostics", () => {
   assert.equal(diagnostics[2].line, 0);
 });
 
+test("parseTscOutput parses CRLF-terminated output", () => {
+  // On Windows tsc terminates its output lines with CRLF; the parser
+  // must not let the trailing "\r" defeat its anchored patterns.
+  const diagnostics = parseTscOutput(
+    [
+      "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "error TS18003: No inputs were found in config file.",
+      "",
+    ].join("\r\n"),
+  );
+  assert.equal(diagnostics.length, 2);
+  assert.equal(diagnostics[0].relativePath, "src/a.ts");
+  assert.equal(diagnostics[0].code, "TS2322");
+  assert.equal(
+    diagnostics[0].message,
+    "Type 'string' is not assignable to type 'number'.",
+  );
+  assert.equal(diagnostics[1].relativePath, "");
+  assert.equal(diagnostics[1].code, "TS18003");
+});
+
 test("runDiagnostics is unavailable without tsconfig or local TypeScript", async () => {
   const root = tempDir();
   const result = await runDiagnostics(root);
