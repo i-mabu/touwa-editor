@@ -378,7 +378,19 @@ export class DebugService {
     } catch {
       // Keep the lexical path.
     }
-    this.root = root;
+    // Node reports script URLs from the real path it loaded (on
+    // Windows the temp dir and user profile often differ in 8.3
+    // short-name vs long-name form), so the root kept for mapping
+    // paused frames back to workspace files must be canonicalized
+    // as well; a lexical root would never prefix-match the loaded
+    // script's path and every frame would map to "".
+    let canonicalRoot = root;
+    try {
+      canonicalRoot = await realpath(root);
+    } catch {
+      // Keep the lexical root.
+    }
+    this.root = canonicalRoot;
     this.handlers = handlers;
     this.terminated = false;
     this.closing = false;
