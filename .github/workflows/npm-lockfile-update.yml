@@ -1,0 +1,38 @@
+name: Update npm lockfile
+
+on:
+  schedule:
+    # Mondays 03:00 UTC — proposes dependency refreshes as a PR
+    # instead of letting the lockfile silently age.
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.18.0"
+          cache: npm
+
+      - name: Update dependencies within package.json ranges
+        run: npm update
+
+      - name: Create pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/npm-lockfile-update
+          commit-message: "chore(deps): update npm lockfile"
+          title: "chore(deps): update npm lockfile"
+          body: |
+            `npm update` による package-lock.json の自動更新です。
+            CI の結果を確認してからマージしてください。
