@@ -843,6 +843,51 @@ test(
   },
 );
 
+test(
+  "DebugService maps frames when the root differs from the real path",
+  { timeout: 60000 },
+  async () => {
+    // The debuggee is launched via the script's real path, so V8
+    // reports script URLs in canonical form. A root that is only
+    // lexically different (a symlink here; an 8.3 short name such as
+    // RUNNER~1 vs runneradmin on Windows) must still map the paused
+    // frame back to "script.js" instead of "".
+    const base = tempDir();
+    const realRoot = path.join(base, "real");
+    fs.mkdirSync(realRoot);
+    const linkRoot = path.join(base, "link");
+    fs.symlinkSync(realRoot, linkRoot, "junction");
+    const script = [
+      "function greet(name) {",
+      '  const message = "hello " + name;',
+      "  return message;",
+      "}",
+      'greet("touwa");',
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(realRoot, "script.js"), script);
+    const service = new DebugService();
+    const states = [];
+    try {
+      await service.start(linkRoot, "script.js", [
+        { relativePath: "script.js", line: 2 },
+      ], {
+        onState: (state) => states.push(state),
+        onOutput: () => undefined,
+      });
+      const paused = await waitFor(
+        () => states.find((state) => state.status === "paused") ?? null,
+        20000,
+      );
+      assert.ok(paused, `states were ${JSON.stringify(states)}`);
+      assert.equal(paused.frames[0].relativePath, "script.js");
+      assert.equal(paused.frames[0].line, 2);
+    } finally {
+      await service.stop();
+    }
+  },
+);
+
 // ==========================================
 // External adapters (DAP)
 // ==========================================
