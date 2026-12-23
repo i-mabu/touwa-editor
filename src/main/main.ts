@@ -1,6 +1,6 @@
 // 🚀 Electron main entry point.
 //
-// Creates the single editor window with the hardened web
+// 💡 Creates the single editor window with the hardened web
 // preferences the security model requires, registers the IPC
 // surface, and makes sure terminals, the language server and any
 // debug session are torn down before the process exits.

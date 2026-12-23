@@ -1,6 +1,6 @@
 // 🌿 Source control pane.
 //
-// Shows the porcelain-v2 status grouped into staged / changed /
+// 💡 Shows the porcelain-v2 status grouped into staged / changed /
 // ignored, with per-file stage, unstage and discard actions, a
 // commit form for the staged set, fetch / pull (fast-forward
 // only) / push buttons and the recent commit log. All git work

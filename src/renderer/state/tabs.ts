@@ -1,6 +1,6 @@
 // 🗂️ Editor tab and group state.
 //
-// Pure state transitions for the tab strip: up to two editor
+// 🔄 Pure state transitions for the tab strip: up to two editor
 // groups, one tab per file across all groups, dirty tracking
 // against the last saved snapshot, and external-change flags.
 // The renderer keeps this state immutable — every function here

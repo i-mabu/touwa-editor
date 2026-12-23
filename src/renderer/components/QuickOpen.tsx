@@ -1,6 +1,6 @@
 // ⚡ Quick open overlay (Ctrl+P).
 //
-// Fuzzy-matches the workspace file list and opens the chosen file.
+// 💡 Fuzzy-matches the workspace file list and opens the chosen file.
 // At most 50 candidates are shown at once.
 
 import { useEffect, useMemo, useRef, useState } from "react";

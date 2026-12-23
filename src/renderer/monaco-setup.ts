@@ -1,6 +1,6 @@
 // 🧩 Monaco self-hosting setup.
 //
-// Points @monaco-editor/react at the bundled monaco-editor package
+// 💡 Points @monaco-editor/react at the bundled monaco-editor package
 // instead of the default CDN loader, and registers the language
 // workers as bundled module workers. Without this the packaged
 // app would need network access to show an editor at all.

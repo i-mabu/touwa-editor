@@ -1,7 +1,5 @@
-// ------------------------------------------------------------
 // ⚡ VS Code-style UX tests: the fuzzy matcher behind the command
 // palette and quick open, plus tab cycling behaviour.
-// ------------------------------------------------------------
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

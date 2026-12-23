@@ -1,6 +1,6 @@
 // 🌿 Git service.
 //
-// Reads status and history and performs the mutations the Source
+// 💡 Reads status and history and performs the mutations the Source
 // Control panel offers (stage, unstage, discard, commit) plus
 // fetch / pull (fast-forward only) / push. Everything runs through
 // the shared process runner with credential prompting disabled, so
@@ -70,7 +70,7 @@ function emptyStatus(): GitStatus {
   };
 }
 
-/** Parses `git status --porcelain=v2 --branch` output. */
+/** 💡 Parses `git status --porcelain=v2 --branch` output. */
 export function parseGitStatusPorcelainV2(output: string): GitStatus {
   const status = emptyStatus();
   for (const line of output.split("\n")) {
@@ -146,7 +146,7 @@ export function parseGitStatusPorcelainV2(output: string): GitStatus {
   return status;
 }
 
-/** Parses the unit-separated `git log` format used by getGitLog. */
+/** 💡 Parses the unit-separated `git log` format used by getGitLog. */
 export function parseGitLog(output: string): GitCommit[] {
   const commits: GitCommit[] = [];
   for (const line of output.split("\n")) {
@@ -215,7 +215,7 @@ function validateMutationPaths(root: string, paths: string[]): string[] {
     if (typeof relativePath !== "string") {
       throw new Error("Invalid path list.");
     }
-    // Lexical boundary re-validation; the return value (an absolute
+    // 💡 Lexical boundary re-validation; the return value (an absolute
     // path) is deliberately not used — git receives the relative
     // paths after `--`.
     assertWorkspacePath(root, relativePath);
@@ -258,7 +258,7 @@ export async function unstageFiles(
       "git unstage failed",
     );
   }
-  // No commits yet: there is no HEAD to restore from, so the index
+  // 💡 No commits yet: there is no HEAD to restore from, so the index
   // entries are removed instead, which returns the files to
   // untracked.
   return mutate(

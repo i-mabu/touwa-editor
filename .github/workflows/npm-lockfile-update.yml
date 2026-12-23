@@ -2,7 +2,7 @@ name: Update npm lockfile
 
 on:
   schedule:
-    # Mondays 03:00 UTC — proposes dependency refreshes as a PR
+    # 💡 Mondays 03:00 UTC — proposes dependency refreshes as a PR
     # instead of letting the lockfile silently age.
     - cron: "0 3 * * 1"
   workflow_dispatch:

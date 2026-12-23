@@ -1,6 +1,6 @@
 // 👁️ Workspace file watcher.
 //
-// Reports external changes to files inside the workspace so open
+// 💡 Reports external changes to files inside the workspace so open
 // tabs can be flagged. On Windows and macOS fs.watch is recursive;
 // on Linux it is not, so the root and its immediate subdirectories
 // are watched individually (deeper changes are still caught by the
@@ -58,7 +58,7 @@ export function createWorkspaceWatcher(
       watcher.on("error", () => undefined);
       watchers.push(watcher);
     } catch {
-      // A directory that disappears mid-setup is not fatal.
+      // 💡 A directory that disappears mid-setup is not fatal.
     }
   }
 
@@ -85,7 +85,7 @@ export function createWorkspaceWatcher(
         addWatch(path.join(root, entry.name), entry.name);
       }
     } catch {
-      // Root listing failed; the root watch alone still reports.
+      // 💡 Root listing failed; the root watch alone still reports.
     }
   }
 
@@ -98,7 +98,7 @@ export function createWorkspaceWatcher(
         try {
           watcher.close();
         } catch {
-          // Already closed.
+          // 💡 Already closed.
         }
       }
     },

@@ -1,6 +1,6 @@
-// ▶️ Tasks service.
+// 💡 ▶️ Tasks service.
 //
-// Tasks are declared in `.touwa/tasks.json` inside the workspace and
+// 💡 Tasks are declared in `.touwa/tasks.json` inside the workspace and
 // run only when the user presses the run button — nothing is ever
 // executed automatically. The renderer sends only a label; Main
 // re-reads and re-validates the file at run time, so a task file
@@ -44,7 +44,7 @@ const MAX_LABEL_LENGTH = 100;
 const MAX_TASK_ARGS = 64;
 const TASK_TIMEOUT_MS = 120_000;
 
-/** Parses and strictly validates the tasks.json content. */
+/** 💡 Parses and strictly validates the tasks.json content. */
 export function parseTasksFile(text: string): TaskDef[] {
   let data: unknown;
   try {
@@ -120,7 +120,7 @@ function tasksFilePath(root: string): string {
   return path.join(root, ".touwa", "tasks.json");
 }
 
-/** Lists the declared tasks; a missing file is an empty list. */
+/** 💡 Lists the declared tasks; a missing file is an empty list. */
 export async function loadTasks(root: string): Promise<TasksListResult> {
   let text: string;
   try {
@@ -147,7 +147,7 @@ export async function loadTasks(root: string): Promise<TasksListResult> {
   }
 }
 
-/** Runs one declared task, looked up by label at run time. */
+/** 💡 Runs one declared task, looked up by label at run time. */
 export async function runTask(
   root: string,
   label: string,

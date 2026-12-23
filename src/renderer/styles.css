@@ -1,12 +1,10 @@
 /*
- * ------------------------------------------------------------
  * 🎨 Touwa Editor dark theme.
- *
- * Layout: 42px title bar, 52px activity bar, 245-300px sidebar,
+  *
+ * 💡 Layout: 42px title bar, 52px activity bar, 245-300px sidebar,
  * tabbed editor groups and a 24px blue status bar. Panels share
  * the #171d28 surface over the #10141c background with #2b3443
  * borders and the #61a8ff accent.
- * ------------------------------------------------------------
  */
 
 * {
@@ -54,9 +52,7 @@ button:disabled {
 }
 
 /*
- * ==================
- * Title bar
- * ==================
+ * 📌 Title bar
  */
 
 .titlebar {
@@ -88,9 +84,7 @@ button:disabled {
 }
 
 /*
- * ==================
- * Workbench
- * ==================
+ * 📌 Workbench
  */
 
 .workbench {
@@ -252,9 +246,7 @@ textarea.text-input {
 }
 
 /*
- * ==================
- * Explorer tree
- * ==================
+ * 📌 Explorer tree
  */
 
 .tree {
@@ -317,9 +309,7 @@ textarea.text-input {
 }
 
 /*
- * ==================
- * Search
- * ==================
+ * 📌 Search
  */
 
 .search-results {
@@ -364,9 +354,7 @@ textarea.text-input {
 }
 
 /*
- * ==================
- * Git
- * ==================
+ * 📌 Git
  */
 
 .git-row {
@@ -449,9 +437,7 @@ textarea.text-input {
 }
 
 /*
- * ==================
- * Problems
- * ==================
+ * 📌 Problems
  */
 
 .problem-row {
@@ -488,9 +474,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 /*
- * ==================
- * Tasks
- * ==================
+ * 📌 Tasks
  */
 
 .task-block {
@@ -532,9 +516,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 /*
- * ==================
- * Terminal
- * ==================
+ * 📌 Terminal
  */
 
 .terminal-output {
@@ -563,9 +545,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 /*
- * ==================
- * Debug
- * ==================
+ * 📌 Debug
  */
 
 .frame-row {
@@ -617,9 +597,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 /*
- * ==================
- * Extensions
- * ==================
+ * 📌 Extensions
  */
 
 .extension-card {
@@ -658,9 +636,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 /*
- * ==================
- * Editor area
- * ==================
+ * 📌 Editor area
  */
 
 .editor-area {
@@ -771,9 +747,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 /*
- * ==================
- * Monaco decorations
- * ==================
+ * 📌 Monaco decorations
  */
 
 .touwa-breakpoint {
@@ -789,9 +763,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 /*
- * ==================
- * Status bar
- * ==================
+ * 📌 Status bar
  */
 
 .statusbar {
@@ -826,9 +798,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 /*
- * ===============================
- * Overlays (palette / quick open)
- * ===============================
+ * 🎨 Overlays (palette / quick open)
  */
 
 .overlay {

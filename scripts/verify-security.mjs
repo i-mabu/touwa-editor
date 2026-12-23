@@ -1,12 +1,10 @@
-// ------------------------------------------------------------
 // 🛡️ Security verification: the Electron hardening invariants.
 //
-// - The window runs with context isolation, no Node integration
+// 💡 - The window runs with context isolation, no Node integration
 // and the sandbox on.
 // - The preload never even mentions Node integration and exposes
 // only the context bridge.
 // - Navigation and permission requests are denied by default.
-// ------------------------------------------------------------
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";

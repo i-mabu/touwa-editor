@@ -1,11 +1,9 @@
 @echo off
-rem ------------------------------------------------------------
-rem Touwa Editor one-command build (Windows).
+rem 📌 Touwa Editor one-command build (Windows).
 rem Installs dependencies, then runs the type check, the test suite,
 rem the full verification set and the production build, in the same
 rem order as CI (.github/workflows/ci.yml). Stops at the first
 rem failing step and names it.
-rem ------------------------------------------------------------
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"

@@ -1,7 +1,5 @@
-// ------------------------------------------------------------
 // ⚡ Electron verification: the app skeleton is wired up — main,
 // preload, renderer entry, build config and packaging metadata.
-// ------------------------------------------------------------
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";

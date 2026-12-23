@@ -1,6 +1,6 @@
 // 🐛 External DAP adapter debug service.
 //
-// Drives a Debug Adapter Protocol server (registered in
+// 💡 Drives a Debug Adapter Protocol server (registered in
 // .touwa/debug.json) through the standard session sequence —
 // initialize, launch, setBreakpoints, configurationDone — and maps
 // its stopped/stackTrace/scopes/variables answers to the same
@@ -23,7 +23,7 @@ const MAX_VARIABLES = 100;
 const STACK_LEVELS = 20;
 const INITIALIZED_GRACE_MS = 3000;
 
-/** Converts an adapter source path to a workspace-relative path. */
+/** 💡 Converts an adapter source path to a workspace-relative path. */
 export function sourcePathToRelative(root: string, sourcePath: string): string {
   if (typeof sourcePath !== "string" || sourcePath === "") return "";
   const relative = path.relative(path.resolve(root), sourcePath);
@@ -31,7 +31,7 @@ export function sourcePathToRelative(root: string, sourcePath: string): string {
   return relative.split(path.sep).join("/");
 }
 
-/** Maps one DAP variable; null when it has no usable name. */
+/** 💡 Maps one DAP variable; null when it has no usable name. */
 export function mapDapVariable(raw: unknown): DebugVariable | null {
   if (typeof raw !== "object" || raw === null) return null;
   const variable = raw as {
@@ -95,7 +95,7 @@ export class DapDebugService {
       if (!this.terminated) {
         throw new Error("A debug session is already running.");
       }
-      // A terminated session that was never stopped is cleaned up
+      // 💡 A terminated session that was never stopped is cleaned up
       // before the new one starts.
       await this.stop();
     }
@@ -115,7 +115,7 @@ export class DapDebugService {
     const client = new DapClient(this.sessions);
     this.client = client;
     client.onEvent("stopped", (body) => {
-      // Stopped events are handled one at a time, in arrival order.
+      // 💡 Stopped events are handled one at a time, in arrival order.
       this.stoppedChain = this.stoppedChain.then(() =>
         this.handleStopped(body),
       );
@@ -171,7 +171,7 @@ export class DapDebugService {
       try {
         await client.request("configurationDone", {});
       } catch {
-        // configurationDone is best-effort; some adapters omit it.
+        // ⚙️ configurationDone is best-effort; some adapters omit it.
       }
       handlers.onState({ status: "running" });
     } catch (error) {
@@ -193,7 +193,7 @@ export class DapDebugService {
         const first = list.find((thread) => typeof thread.id === "number");
         if (first) this.threadId = first.id as number;
       } catch {
-        // Without a thread there is nothing to show.
+        // 💡 Without a thread there is nothing to show.
       }
     }
     if (this.threadId === null) return;

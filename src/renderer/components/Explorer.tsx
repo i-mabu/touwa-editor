@@ -1,6 +1,6 @@
 // 🌲 Explorer pane: a lazily loaded file tree.
 //
-// Directories fetch their children on first expansion. A context
+// 💡 Directories fetch their children on first expansion. A context
 // menu offers New File / New Folder / Rename / Delete; the actual
 // prompts, validation and IPC calls live in App.
 

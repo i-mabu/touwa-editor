@@ -1,7 +1,5 @@
-// ------------------------------------------------------------
 // 🧩 Phase 4 verification: extension detection and the settings
 // system are wired from the services through IPC to the panes.
-// ------------------------------------------------------------
 
 import { readFileSync } from "node:fs";
 import path from "node:path";

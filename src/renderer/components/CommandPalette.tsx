@@ -1,6 +1,6 @@
 // 🎛️ Command palette overlay (F1 / Command Palette button).
 //
-// Lists every command through the fuzzy filter; arrow keys move,
+// 💡 Lists every command through the fuzzy filter; arrow keys move,
 // Enter runs, Escape closes.
 
 import { useEffect, useMemo, useRef, useState } from "react";

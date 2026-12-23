@@ -1,6 +1,6 @@
 // 📐 Renderer-side shared types and path helpers.
 //
-// The wire types themselves live in the preload bridge (the IPC
+// 🧩 The wire types themselves live in the preload bridge (the IPC
 // contract); this module re-exports them for the components and
 // adds the small classification helpers the UI needs.
 
@@ -66,7 +66,7 @@ export function isLspLanguagePath(relativePath: string): boolean {
   return LSP_EXTENSIONS.has(extensionOf(relativePath));
 }
 
-// LSP CompletionItemKind (1-25) to Monaco CompletionItemKind.
+// 💡 LSP CompletionItemKind (1-25) to Monaco CompletionItemKind.
 // Unknown or missing kinds fall back to Text (18).
 const COMPLETION_KIND_MAP: Record<number, number> = {
   1: 18, // Text

@@ -1,6 +1,6 @@
 // 🔌 IPC registration.
 //
-// One handler per channel. Every argument is validated at runtime
+// 💡 One handler per channel. Every argument is validated at runtime
 // in Main — the renderer's types are never trusted — and every
 // workspace operation is scoped to the workspace that the sending
 // window opened. Terminals and the debug session are owned by the
@@ -134,9 +134,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     }
   }
 
-  // ==========================================
   // ✅ Argument validation helpers
-  // ==========================================
 
   function asPath(value: unknown): string {
     if (typeof value !== "string") throw new Error("Invalid path.");
@@ -242,9 +240,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     return value;
   }
 
-  // ==========================================
   // 📂 Workspace and files
-  // ==========================================
 
   ipcMain.handle("workspace:open", async (event) => {
     const state = stateFor(event.sender);
@@ -253,7 +249,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     });
     if (result.canceled || result.filePaths.length === 0) return null;
     const root = result.filePaths[0];
-    // List first, then swap the watcher, so a folder that cannot be
+    // 💡 List first, then swap the watcher, so a folder that cannot be
     // read never replaces a working workspace.
     const entries = await listWorkspace(root);
     state.watcher?.close();
@@ -365,9 +361,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     },
   );
 
-  // ==========================================
   // 🌿 Git
-  // ==========================================
 
   ipcMain.handle("git:status", async (event) =>
     getGitStatus(requireRoot(event.sender)),
@@ -408,9 +402,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     pushChanges(requireRoot(event.sender)),
   );
 
-  // ==========================================
   // 🩺 Diagnostics, tasks, extensions, settings
-  // ==========================================
 
   ipcMain.handle("diagnostics:run", async (event) =>
     runDiagnostics(requireRoot(event.sender)),
@@ -463,9 +455,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     },
   );
 
-  // ==========================================
-  // ⌨️ Terminal
-  // ==========================================
+  // 📌 ⌨️ Terminal
 
   ipcMain.handle("terminal:start", async (event) => {
     const root = requireRoot(event.sender);
@@ -499,9 +489,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     return terminalService.kill(id);
   });
 
-  // ==========================================
   // 🔤 Language server
-  // ==========================================
 
   lspService.onDiagnostics((relativePath, diagnostics) => {
     const owners = lspDocOwners.get(relativePath);
@@ -595,9 +583,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     },
   );
 
-  // ==========================================
   // 🐛 Debugger
-  // ==========================================
 
   function activeDebugService(): typeof debugService | typeof dapDebugService {
     return debugBackend === "dap" ? dapDebugService : debugService;

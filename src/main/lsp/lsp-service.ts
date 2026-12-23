@@ -1,6 +1,6 @@
 // 🔤 Language server service.
 //
-// Runs one typescript-language-server per workspace (lazily, on the
+// 🧩 Runs one typescript-language-server per workspace (lazily, on the
 // first document) and mirrors open documents to it with full-text
 // sync. Diagnostics are mapped to the shared Diagnostic shape and
 // fanned out to listeners; completion, hover and signature help are
@@ -72,13 +72,13 @@ const LANGUAGE_IDS = new Map<string, string>([
   ["cjs", "javascript"],
 ]);
 
-/** The LSP language id for a path, or null when unsupported. */
+/** 💡 The LSP language id for a path, or null when unsupported. */
 export function languageIdForPath(relativePath: string): string | null {
   const ext = relativePath.split(".").pop()?.toLowerCase() ?? "";
   return LANGUAGE_IDS.get(ext) ?? null;
 }
 
-/** Flattens LSP markup (string / MarkupContent / MarkedString) to text. */
+/** 💡 Flattens LSP markup (string / MarkupContent / MarkedString) to text. */
 export function markupToText(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
@@ -113,7 +113,7 @@ function convertRange(range: RawRange): LspRange {
   };
 }
 
-/** Maps one LSP diagnostic to the shared shape (path filled by caller). */
+/** 💡 Maps one LSP diagnostic to the shared shape (path filled by caller). */
 export function mapLspDiagnostic(raw: unknown): Diagnostic {
   const diag = (raw ?? {}) as {
     range?: { start?: { line?: number; character?: number } };
@@ -163,7 +163,7 @@ export function mapPublishDiagnostics(
   };
 }
 
-/** Maps an LSP completion result (list or CompletionList) to renderer items. */
+/** 💡 Maps an LSP completion result (list or CompletionList) to renderer items. */
 export function mapCompletionResult(result: unknown): LspCompletionItem[] {
   if (typeof result !== "object" || result === null) return [];
   const items = Array.isArray(result)
@@ -195,7 +195,7 @@ export function mapCompletionResult(result: unknown): LspCompletionItem[] {
   return mapped;
 }
 
-/** Maps an LSP hover result; null when there is nothing to show. */
+/** 💡 Maps an LSP hover result; null when there is nothing to show. */
 export function mapHoverResult(result: unknown): LspHoverResult | null {
   if (typeof result !== "object" || result === null) return null;
   const hover = result as { contents?: unknown; range?: RawRange };
@@ -207,7 +207,7 @@ export function mapHoverResult(result: unknown): LspHoverResult | null {
   };
 }
 
-/** Maps an LSP signature-help result; null when there are no signatures. */
+/** 💡 Maps an LSP signature-help result; null when there are no signatures. */
 export function mapSignatureHelpResult(
   result: unknown,
 ): LspSignatureHelpResult | null {

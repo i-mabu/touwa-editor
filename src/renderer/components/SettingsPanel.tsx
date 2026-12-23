@@ -1,6 +1,6 @@
 // ⚙️ Settings pane.
 //
-// Edits the user settings layer (the only writable layer); the
+// 💡 Edits the user settings layer (the only writable layer); the
 // effective values come from Main, merged over the defaults and
 // the workspace layer. Text and number fields commit on blur or
 // Enter, selects and checkboxes commit immediately. Number drafts
@@ -75,7 +75,7 @@ export function SettingsPanel({ result, onSet, onReload }: SettingsPanelProps) {
   };
 
   const fontSize = numberDraft("editor.fontSize", 14);
-  // The draft fallback for tab size is 4 (the schema default of 2
+  // 💡 The draft fallback for tab size is 4 (the schema default of 2
   // applies whenever a real value exists in the merged settings).
   const tabSize = numberDraft("editor.tabSize", 4);
   const fontFamilyCurrent = value("editor.fontFamily");

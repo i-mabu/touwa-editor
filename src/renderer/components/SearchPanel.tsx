@@ -1,6 +1,6 @@
 // 🔎 Search pane: workspace-wide text search and replace.
 //
-// Search and replace run in Main over the workspace files; this
+// 💡 Search and replace run in Main over the workspace files; this
 // pane only collects the query and renders the grouped results.
 // Editor-local find (Ctrl+F / Ctrl+H) is Monaco's own widget.
 

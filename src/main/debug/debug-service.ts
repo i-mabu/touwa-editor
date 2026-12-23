@@ -1,6 +1,6 @@
 // 🐛 Built-in Node.js debugger.
 //
-// Launches the target with `node --inspect-brk` and speaks the
+// 💡 Launches the target with `node --inspect-brk` and speaks the
 // Chrome DevTools Protocol over the inspector WebSocket, exposing
 // the same DAP-shaped API the external-adapter service implements:
 // breakpoints by workspace-relative path, stepping, call frames and
@@ -45,13 +45,13 @@ export type DebugHandlers = {
 const MAX_VARIABLES = 100;
 const DEBUGGABLE_EXTENSIONS = new Set(["js", "mjs", "cjs"]);
 
-/** Whether the built-in debugger can launch this file. */
+/** 🎨 Whether the built-in debugger can launch this file. */
 export function isDebuggablePath(relativePath: string): boolean {
   const ext = relativePath.split(".").pop()?.toLowerCase() ?? "";
   return DEBUGGABLE_EXTENSIONS.has(ext);
 }
 
-/** Allocates a free TCP port on the loopback interface. */
+/** 🧩 Allocates a free TCP port on the loopback interface. */
 export function allocatePort(): Promise<number> {
   return new Promise((resolvePromise, rejectPromise) => {
     const server = createServer();
@@ -65,7 +65,7 @@ export function allocatePort(): Promise<number> {
   });
 }
 
-/** Polls the inspector HTTP endpoint for the WebSocket debugger URL. */
+/** 🌐 Polls the inspector HTTP endpoint for the WebSocket debugger URL. */
 export function fetchInspectorWsUrl(
   port: number,
   timeoutMs = 10_000,
@@ -93,7 +93,7 @@ export function fetchInspectorWsUrl(
                 return;
               }
             } catch {
-              // Not ready yet; keep polling.
+              // 💡 Not ready yet; keep polling.
             }
             retry();
           });
@@ -112,7 +112,7 @@ export function fetchInspectorWsUrl(
   });
 }
 
-/** Converts a script URL to a workspace-relative path ("" if outside). */
+/** 💡 Converts a script URL to a workspace-relative path ("" if outside). */
 export function urlToRelativePath(root: string, url: string): string {
   if (!url.startsWith("file://")) return "";
   let absolute: string;
@@ -132,7 +132,7 @@ type RawCallFrame = {
   scopeChain?: { type: string; object?: { objectId?: string } }[];
 };
 
-/** Maps a CDP call frame to the shared DebugFrame shape. */
+/** 💡 Maps a CDP call frame to the shared DebugFrame shape. */
 export function mapCallFrame(
   root: string,
   frame: RawCallFrame,
@@ -189,7 +189,7 @@ function mapPropertyList(props: unknown[]): MappedProperty[] {
   return mapped;
 }
 
-/** Maps CDP RemoteObject properties to name/value/objectId triples. */
+/** 💡 Maps CDP RemoteObject properties to name/value/objectId triples. */
 export function mapRemoteProperties(
   props: unknown[],
 ): { name: string; value: string; objectId: string | null }[] {
@@ -200,9 +200,7 @@ export function mapRemoteProperties(
   }));
 }
 
-// ==========================================
 // 🔌 CDP client (WebSocket JSON-RPC)
-// ==========================================
 
 type CdpPending = {
   resolve: (value: unknown) => void;
@@ -308,14 +306,12 @@ class CdpClient {
     try {
       this.ws.close();
     } catch {
-      // Already closed.
+      // 💡 Already closed.
     }
   }
 }
 
-// ==========================================
 // 🐛 Debug service
-// ==========================================
 
 export class DebugService {
   private readonly sessions: SessionManager;
@@ -349,7 +345,7 @@ export class DebugService {
     try {
       canonical = await realpath(absolute);
     } catch {
-      // Keep the lexical path.
+      // 💡 Keep the lexical path.
     }
     return pathToFileURL(canonical).href;
   }
@@ -373,9 +369,9 @@ export class DebugService {
     try {
       canonical = await realpath(absolute);
     } catch {
-      // Keep the lexical path.
+      // 💡 Keep the lexical path.
     }
-    // Node reports script URLs from the real path it loaded (on
+    // 💡 Node reports script URLs from the real path it loaded (on
     // Windows the temp dir and user profile often differ in 8.3
     // short-name vs long-name form), so the root kept for mapping
     // paused frames back to workspace files must be canonicalized
@@ -385,7 +381,7 @@ export class DebugService {
     try {
       canonicalRoot = await realpath(root);
     } catch {
-      // Keep the lexical root.
+      // 💡 Keep the lexical root.
     }
     this.root = canonicalRoot;
     this.handlers = handlers;
@@ -463,7 +459,7 @@ export class DebugService {
   private handlePaused(params: Record<string, unknown>): void {
     const reason = typeof params.reason === "string" ? params.reason : "";
     if (reason === "Break on start") {
-      // The entry pause from --inspect-brk: the program has not run
+      // 💡 The entry pause from --inspect-brk: the program has not run
       // yet, so resume immediately instead of reporting a pause.
       void this.sendBenign("Debugger.resume");
       return;
@@ -485,7 +481,7 @@ export class DebugService {
     this.handlers?.onState({ status: "paused", reason, frames });
   }
 
-  /** Sends a control request, treating a closing connection as benign. */
+  /** 💡 Sends a control request, treating a closing connection as benign. */
   private async sendBenign(
     method: string,
     params?: Record<string, unknown>,

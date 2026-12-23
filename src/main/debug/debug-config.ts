@@ -1,6 +1,6 @@
 // 🐛 External debug adapter configuration.
 //
-// Workspaces can register Debug Adapter Protocol servers in
+// 💡 Workspaces can register Debug Adapter Protocol servers in
 // .touwa/debug.json. When a file whose extension matches an adapter
 // is debugged, that adapter is used instead of the built-in Node.js
 // debugger. The file is validated strictly: a broken configuration
@@ -29,7 +29,7 @@ const MAX_ADAPTER_ARG_LENGTH = 1024;
 const MAX_ADAPTER_EXTENSIONS = 16;
 const EXTENSION_PATTERN = /^\.[a-z0-9]+$/i;
 
-/** Parses and validates the content of .touwa/debug.json. */
+/** 💡 Parses and validates the content of .touwa/debug.json. */
 export function parseDebugConfig(text: string): DebugAdapterDef[] {
   let data: unknown;
   try {
@@ -110,7 +110,7 @@ export function parseDebugConfig(text: string): DebugAdapterDef[] {
   return adapters;
 }
 
-/** Loads .touwa/debug.json; a missing file means no adapters. */
+/** 💡 Loads .touwa/debug.json; a missing file means no adapters. */
 export async function loadDebugConfig(
   root: string,
 ): Promise<DebugConfigResult> {
@@ -139,7 +139,7 @@ export async function loadDebugConfig(
   }
 }
 
-/** The adapter registered for a file's extension, if any. */
+/** 💡 The adapter registered for a file's extension, if any. */
 export function adapterForPath(
   adapters: DebugAdapterDef[],
   relativePath: string,

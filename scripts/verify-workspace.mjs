@@ -1,7 +1,5 @@
-// -----------------------------------------------------------
 // 📂 Workspace verification: the file-service surface and its
 // path-safety primitives are present in the sources.
-// -----------------------------------------------------------
 
 import { readFileSync } from "node:fs";
 import path from "node:path";

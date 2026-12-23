@@ -1,6 +1,6 @@
 // 🏃 Shared one-shot process runner.
 //
-// Every external command Main runs on behalf of the user (Git,
+// 💡 Every external command Main runs on behalf of the user (Git,
 // diagnostics, tasks) goes through here so the safety rules live in
 // exactly one place: no shell, bare executable names only, separated
 // argv, a validated working directory, a bounded timeout with a
@@ -37,7 +37,7 @@ const KILL_GRACE_MS = 1500;
 const MAX_ARGS = 256;
 const MAX_ARG_LENGTH = 32_768;
 
-/** Only bare executable names ("git", "node") — never paths. */
+/** 💡 Only bare executable names ("git", "node") — never paths. */
 export function assertBareCommand(command: string): void {
   if (
     typeof command !== "string" ||
@@ -177,13 +177,13 @@ export async function runProcess(
       try {
         child.kill("SIGTERM");
       } catch {
-        // Already gone.
+        // 💡 Already gone.
       }
       setTimeout(() => {
         try {
           child.kill("SIGKILL");
         } catch {
-          // Already gone.
+          // 💡 Already gone.
         }
       }, KILL_GRACE_MS).unref();
     }, timeoutMs);

@@ -1,6 +1,6 @@
 // ⚙️ Layered settings service.
 //
-// Effective settings are merged from three layers, lowest first:
+// 💡 Effective settings are merged from three layers, lowest first:
 // schema defaults < the user's settings.json < the workspace's
 // .touwa/settings.json. Each file layer is validated as a whole —
 // one bad key invalidates that layer (with the reason reported)
@@ -50,7 +50,7 @@ export function parseSettingsFile(
   return values;
 }
 
-/** Merges validated layers over the schema defaults, per key. */
+/** 💡 Merges validated layers over the schema defaults, per key. */
 export function mergeSettings(
   ...layers: Record<string, SettingValue>[]
 ): Record<string, SettingValue> {
@@ -98,7 +98,7 @@ function workspaceSettingsPath(workspaceRoot: string): string {
   return path.join(workspaceRoot, ".touwa", "settings.json");
 }
 
-/** Computes the effective settings for the current layers. */
+/** 💡 Computes the effective settings for the current layers. */
 export async function getEffectiveSettings(
   userSettingsPath: string,
   workspaceRoot: string | null,

@@ -1,6 +1,6 @@
 // 🐛 Debug pane (RUN AND DEBUG).
 //
-// Starts either the built-in Node.js debugger (for .js/.mjs/.cjs)
+// 🎨 Starts either the built-in Node.js debugger (for .js/.mjs/.cjs)
 // or an external adapter declared in .touwa/debug.json. Shows the
 // call stack, lazily loaded variables, the breakpoint list and
 // the debuggee's output. Execution control goes through Main,
@@ -140,7 +140,7 @@ export function DebugPanel({
   const statusRef = useRef<SessionStatus>("idle");
   statusRef.current = status;
 
-  // Prefill the script from the active editor while no session runs.
+  // 💡 Prefill the script from the active editor while no session runs.
   useEffect(() => {
     if (
       (status === "idle" || status === "terminated") &&

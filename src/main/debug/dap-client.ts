@@ -1,6 +1,6 @@
 // 🔌 DAP client: Debug Adapter Protocol over a session.
 //
-// DAP uses the same Content-Length framing as LSP, so the message
+// 💡 DAP uses the same Content-Length framing as LSP, so the message
 // parser is shared. Requests are correlated by `seq` / `request_seq`;
 // events are dispatched by name; reverse requests from the adapter
 // are answered as unsupported.
@@ -120,7 +120,7 @@ export class DapClient {
       return;
     }
     if (message.type === "request" && message.seq !== undefined) {
-      // Reverse request from the adapter: this client implements
+      // 💡 Reverse request from the adapter: this client implements
       // none of them (runInTerminal included).
       this.sendRaw({
         type: "response",
@@ -187,7 +187,7 @@ export class DapClient {
     try {
       await this.request("disconnect", {}, 3000);
     } catch {
-      // The adapter may already be gone.
+      // 💡 The adapter may already be gone.
     }
     this.sessions.kill(id);
     this.sessionId = null;

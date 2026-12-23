@@ -1,7 +1,5 @@
-// ----------------------------------------------------------
 // 🗂️ Phase 2 verification: tabs, multi-cursor editor groups,
 // search/replace, the watcher and the palette/quick-open UI.
-// ----------------------------------------------------------
 
 import { readFileSync } from "node:fs";
 import path from "node:path";

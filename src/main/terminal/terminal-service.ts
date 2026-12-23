@@ -1,6 +1,6 @@
-// ⌨️ Terminal service.
+// 💡 ⌨️ Terminal service.
 //
-// Starts the platform shell inside the workspace. A pseudo-terminal
+// 💡 Starts the platform shell inside the workspace. A pseudo-terminal
 // (node-pty) is preferred — interactive prompts, echo and Ctrl+C all
 // behave properly — and when node-pty cannot be loaded the service
 // falls back to a plain pipe session and reports mode "pipe" so the
@@ -21,7 +21,7 @@ export type TerminalStartResult = {
   mode: "pty" | "pipe";
 };
 
-/** Shell candidates for a platform, in preference order. */
+/** 💡 Shell candidates for a platform, in preference order. */
 export function shellCandidates(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
@@ -75,7 +75,7 @@ export class TerminalService {
           this.owners.set(id, "pty");
           return { id, shell: candidate.command, mode: "pty" };
         } catch {
-          // Try the next shell candidate.
+          // 💡 Try the next shell candidate.
         }
       }
     }

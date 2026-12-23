@@ -1,7 +1,5 @@
-// ------------------------------------------------------------
 // ✅ Runs every verification script in phase order and stops at
 // the first failure.
-// ------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";

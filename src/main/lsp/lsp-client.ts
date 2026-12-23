@@ -1,6 +1,6 @@
 // 🔤 LSP client: Content-Length framed JSON-RPC over a session.
 //
-// The framing is byte-based (headers are ASCII, bodies are UTF-8
+// 🏗️ The framing is byte-based (headers are ASCII, bodies are UTF-8
 // JSON counted in bytes), so the client consumes the session's raw
 // binary stream. The same framing is reused by the DAP client.
 
@@ -12,7 +12,7 @@ import {
 const MAX_BUFFER_BYTES = 32_000_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
-/** Encodes one JSON-RPC message with its Content-Length header. */
+/** 💡 Encodes one JSON-RPC message with its Content-Length header. */
 export function encodeLspMessage(message: unknown): Buffer {
   const body = JSON.stringify(message);
   const header = `Content-Length: ${Buffer.byteLength(body, "utf8")}\r\n\r\n`;
@@ -146,7 +146,7 @@ export class LspClient {
       return;
     }
     if (message.method !== undefined && message.id !== undefined) {
-      // A request from the server. workspace/configuration is the one
+      // ⚙️ A request from the server. workspace/configuration is the one
       // request answered with real structure (one null per requested
       // item); everything else is answered with a null result.
       let result: unknown = null;
@@ -167,7 +167,7 @@ export class LspClient {
     }
   }
 
-  /** Sends `initialize` and the `initialized` notification. */
+  /** 💡 Sends `initialize` and the `initialized` notification. */
   async initialize(rootUri: string): Promise<unknown> {
     const result = await this.request("initialize", {
       processId: null,
@@ -243,7 +243,7 @@ export class LspClient {
     try {
       await this.request("shutdown", null, 3000);
     } catch {
-      // The server may already be gone; stopping continues regardless.
+      // 💡 The server may already be gone; stopping continues regardless.
     }
     this.notify("exit", null);
     this.sessions.kill(id);

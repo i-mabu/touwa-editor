@@ -1,6 +1,6 @@
 // ⚙️ Settings schema.
 //
-// Every setting the app understands is declared here with its type,
+// 🧩 Every setting the app understands is declared here with its type,
 // range, default and scope. "user"-scoped keys are security
 // sensitive by policy: a workspace (which is untrusted content) can
 // never set them, so they are filtered out of the workspace layer.
@@ -64,7 +64,7 @@ export const SETTING_DEFS: SettingDef[] = [
   },
 ];
 
-/** The definition for a key, or undefined for an unknown key. */
+/** 💡 The definition for a key, or undefined for an unknown key. */
 export function settingDef(key: string): SettingDef | undefined {
   return SETTING_DEFS.find((def) => def.key === key);
 }

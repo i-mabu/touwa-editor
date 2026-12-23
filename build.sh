@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# ------------------------------------------------------------
 # 🔨 Touwa Editor one-command build.
 #
-# Installs dependencies, then runs the type check, the test suite, the
+# 🧪 Installs dependencies, then runs the type check, the test suite, the
 # full verification set and the production build, in the same order as
 # CI (.github/workflows/ci.yml). The first failing step stops the
 # script and names the step that failed.
-# ------------------------------------------------------------
 
 set -euo pipefail
 cd "$(dirname "$0")"

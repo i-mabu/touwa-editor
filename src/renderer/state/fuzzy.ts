@@ -1,6 +1,6 @@
 // 🔍 Fuzzy matching for the command palette and quick open.
 //
-// A query matches when its characters appear in the text in order
+// 💡 A query matches when its characters appear in the text in order
 // (a subsequence). Matches are scored so that consecutive runs,
 // matches at the start of the text and matches right after a
 // separator rank higher, and shorter texts win ties.

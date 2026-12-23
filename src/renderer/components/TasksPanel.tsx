@@ -1,6 +1,6 @@
 // ✅ Tasks pane.
 //
-// Lists the tasks declared in .touwa/tasks.json and runs them on
+// 💡 Lists the tasks declared in .touwa/tasks.json and runs them on
 // demand. Tasks never run automatically; output, exit code and
 // timeout state are shown per run.
 

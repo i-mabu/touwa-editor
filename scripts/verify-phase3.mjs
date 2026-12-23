@@ -1,8 +1,6 @@
-// ------------------------------------------------------------
 // 🚀 Phase 3 verification: git, diagnostics, tasks, terminal,
 // the language server and both debugger backends are wired from
 // the services through IPC and the preload to the panes.
-// ------------------------------------------------------------
 
 import { readFileSync } from "node:fs";
 import path from "node:path";

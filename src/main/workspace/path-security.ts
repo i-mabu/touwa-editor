@@ -1,11 +1,11 @@
 // 🛡️ Workspace boundary checks.
 //
-// Every file operation in Main funnels through here. Two levels of
+// 💡 Every file operation in Main funnels through here. Two levels of
 // defence are applied:
 //
-// 1. A lexical check: the candidate path is resolved against the
+// 💡 1. A lexical check: the candidate path is resolved against the
 //    workspace root and must stay inside it.
-// 2. For paths that already exist, a realpath check: symlinks inside
+// 💡 2. For paths that already exist, a realpath check: symlinks inside
 //    the workspace must not lead outside it.
 
 import { realpath } from "node:fs/promises";

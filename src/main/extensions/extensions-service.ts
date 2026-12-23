@@ -1,6 +1,6 @@
 // 🧩 Extension discovery (detection only).
 //
-// Scans the user extensions folder and the workspace's
+// 💡 Scans the user extensions folder and the workspace's
 // .touwa/extensions for extension folders, validates each
 // package.json manifest and reports what the extension declares.
 // Extension code is never executed — this phase is discovery and
@@ -37,7 +37,7 @@ export type ExtensionLocation = {
   dir: string;
 };
 
-/** Capabilities this version of Touwa Editor understands. */
+/** 💡 Capabilities this version of Touwa Editor understands. */
 export const KNOWN_CAPABILITIES = [
   "commands",
   "workspace.read",
@@ -97,7 +97,7 @@ export function engineSatisfied(
   return compareVersion(version, exact) === 0;
 }
 
-/** Parses and validates one extension manifest (package.json). */
+/** 💡 Parses and validates one extension manifest (package.json). */
 export function parseExtensionManifest(
   text: string,
   scope: "user" | "workspace",

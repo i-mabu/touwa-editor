@@ -1,6 +1,6 @@
 // 🚪 Renderer entry point.
 //
-// Monaco is self-hosted (see monaco-setup) before the app mounts,
+// 💡 Monaco is self-hosted (see monaco-setup) before the app mounts,
 // so the packaged editor works fully offline.
 
 import { StrictMode } from "react";

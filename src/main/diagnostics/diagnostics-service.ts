@@ -1,6 +1,6 @@
 // 🩺 Diagnostics service (Problems panel backend).
 //
-// Runs the workspace's own TypeScript compiler (`tsc --noEmit`) and
+// 🧩 Runs the workspace's own TypeScript compiler (`tsc --noEmit`) and
 // parses its output into the shared Diagnostic shape. A workspace
 // without a tsconfig or without its own TypeScript install reports
 // itself unavailable with a reason, instead of failing.
@@ -33,10 +33,10 @@ const TSC_MAX_OUTPUT_BYTES = 4_000_000;
 const POSITIONED = /^(.+?)\((\d+),(\d+)\): (error|warning) (TS\d+): (.*)$/;
 const GLOBAL = /^(error|warning) (TS\d+): (.*)$/;
 
-/** Parses `tsc --pretty false` output into diagnostics. */
+/** 💡 Parses `tsc --pretty false` output into diagnostics. */
 export function parseTscOutput(output: string): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
-  // tsc terminates lines with CRLF on Windows; split on either ending
+  // 💡 tsc terminates lines with CRLF on Windows; split on either ending
   // and trim, or the anchored patterns above never match (the trailing
   // "\r" is not matched by "." and blocks "$").
   for (const rawLine of output.split(/\r?\n/)) {

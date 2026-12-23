@@ -1,6 +1,6 @@
 // 🖥️ Pseudo-terminal sessions via node-pty.
 //
-// node-pty is a native module, so it is loaded lazily and treated as
+// 💡 node-pty is a native module, so it is loaded lazily and treated as
 // optional: when it cannot be loaded (unsupported platform, missing
 // prebuild), `available()` reports false and the terminal service
 // falls back to plain pipes. The loader is injectable for tests.
@@ -50,7 +50,7 @@ export type PtyModuleLike = {
 export type PtyLoader = () => Promise<PtyModuleLike>;
 
 async function loadModule(): Promise<PtyModuleLike> {
-  // A variable specifier keeps the native module out of the bundle;
+  // 🏗️ A variable specifier keeps the native module out of the bundle;
   // electron-vite also lists node-pty as external.
   const specifier: string = "node-pty";
   const loaded = (await import(/* @vite-ignore */ specifier)) as {
@@ -197,7 +197,7 @@ export class PtyManager {
     try {
       proc.kill();
     } catch {
-      // Already gone.
+      // 💡 Already gone.
     }
     return true;
   }

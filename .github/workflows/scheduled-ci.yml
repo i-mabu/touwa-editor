@@ -2,7 +2,7 @@ name: Scheduled CI
 
 on:
   schedule:
-    # Weekdays 02:30 UTC — catches upstream breakage (Electron,
+    # 💡 Weekdays 02:30 UTC — catches upstream breakage (Electron,
     # Monaco, the language server) even when nothing was pushed.
     - cron: "30 2 * * 1-5"
   workflow_dispatch:

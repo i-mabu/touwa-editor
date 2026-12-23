@@ -1,14 +1,12 @@
 // 🌉 Preload bridge.
 //
-// Exposes exactly one global, `window.touwa`, with a typed function
+// 🧩 Exposes exactly one global, `window.touwa`, with a typed function
 // per IPC channel. No raw ipcRenderer, no Node.js APIs and no
 // generic channel access ever reach the renderer.
 
 import { contextBridge, ipcRenderer } from "electron";
 
-// ==========================================
 // 📐 Shared types (the IPC contract)
-// ==========================================
 
 export type FileEntry = {
   name: string;
@@ -234,9 +232,7 @@ export type DebugOutputEvent = {
   text: string;
 };
 
-// ==========================================
 // 🌉 The bridge
-// ==========================================
 
 function subscribe<T>(
   channel: string,

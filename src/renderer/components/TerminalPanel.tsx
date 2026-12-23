@@ -1,6 +1,6 @@
-// ⌨️ Terminal pane.
+// 💡 ⌨️ Terminal pane.
 //
-// One shell session per mount, started by Main in the workspace
+// 💡 One shell session per mount, started by Main in the workspace
 // root. With a PTY the shell behaves interactively (key input is
 // forwarded as-is and the shell echoes); without one, the pane
 // falls back to line-based pipes and echoes locally. Output is

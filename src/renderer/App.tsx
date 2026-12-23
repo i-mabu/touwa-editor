@@ -1,6 +1,6 @@
 // 🖥️ Touwa Editor workbench.
 //
-// Layout: title bar, activity bar, one sidebar pane at a time
+// 💡 Layout: title bar, activity bar, one sidebar pane at a time
 // (explorer / search / source control / problems / tasks /
 // terminal / debug / extensions / settings), up to two editor
 // groups, and a status bar. All file, git, process and debug work
@@ -175,15 +175,13 @@ export default function App() {
     .flatMap((group) => group.tabs)
     .filter((tab) => isDirty(tab)).length;
 
-  // ==========================================
   // 📂 Files and tabs
-  // ==========================================
 
   const refreshRootEntries = useCallback(async (): Promise<void> => {
     try {
       setEntries(await window.touwa.workspace.list());
     } catch {
-      // The workspace may have been closed; keep the old listing.
+      // 💡 The workspace may have been closed; keep the old listing.
     }
   }, []);
 
@@ -357,9 +355,7 @@ export default function App() {
     if (group && tab) closeTabById(group.id, tab.id);
   }, [closeTabById]);
 
-  // ==========================================
   // 🧭 Explorer mutations
-  // ==========================================
 
   const afterExplorerChange = useCallback(async (): Promise<void> => {
     await refreshRootEntries();
@@ -448,9 +444,7 @@ export default function App() {
     [afterExplorerChange],
   );
 
-  // ==========================================
   // 🔤 Language server sync and providers
-  // ==========================================
 
   const lspSyncChange = useCallback(
     (relativePath: string, text: string): void => {
@@ -500,7 +494,7 @@ export default function App() {
       if (lspProvidersRegisteredRef.current) return;
       lspProvidersRegisteredRef.current = true;
 
-      // Monaco's built-in TypeScript/JavaScript intelligence is
+      // 🎨 Monaco's built-in TypeScript/JavaScript intelligence is
       // turned off so the workspace language server is the single
       // source of completions, hovers and signature help.
       const ts = (
@@ -643,9 +637,7 @@ export default function App() {
     [lspSyncNow, pathForModel],
   );
 
-  // ==========================================
   // 🐛 Breakpoints and decorations
-  // ==========================================
 
   const toggleBreakpoint = useCallback(
     (relativePath: string, line: number): void => {
@@ -714,9 +706,7 @@ export default function App() {
     refreshDecorations();
   }, [breakpoints, pausedLocation, groups, refreshDecorations]);
 
-  // ==========================================
   // 🖱️ Editor wiring
-  // ==========================================
 
   const applyPendingJump = useCallback((groupId: string): void => {
     const jump = pendingJumpRef.current;
@@ -799,9 +789,7 @@ export default function App() {
     [lspSyncChange],
   );
 
-  // ==========================================
   // 📡 Subscriptions: watcher, polling, LSP, debug
-  // ==========================================
 
   const checkExternal = useCallback(async (tab: TabState): Promise<void> => {
     const snapshot = await window.touwa.file
@@ -872,9 +860,7 @@ export default function App() {
     };
   }, [checkExternal, openFile, refreshRootEntries]);
 
-  // ==========================================
   // ⚙️ Settings
-  // ==========================================
 
   useEffect(() => {
     if (root === null) {
@@ -901,9 +887,7 @@ export default function App() {
     effective["editor.wordWrap"] === "on" ? "on" : "off";
   const minimapEnabled = effective["editor.minimap.enabled"] === true;
 
-  // ==========================================
   // 🎛️ Commands and keyboard
-  // ==========================================
 
   const showPane = useCallback((id: PaneId): void => {
     setPane(id);
@@ -1112,9 +1096,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [openQuickOpen, saveAll, saveActive, closeActiveTab, showPane, goToLine]);
 
-  // ==========================================
   // 🎨 Layout
-  // ==========================================
 
   const allBreakpoints = (): DebugBreakpoint[] =>
     [...breakpointsRef.current.entries()].flatMap(([relativePath, lines]) =>

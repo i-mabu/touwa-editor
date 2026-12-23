@@ -1,6 +1,6 @@
 // 🩺 Problems pane.
 //
-// Merges the on-demand `tsc` check (auto-run when the pane mounts,
+// 💡 Merges the on-demand `tsc` check (auto-run when the pane mounts,
 // re-run with the button) with the diagnostics the language server
 // keeps publishing while files are open. Clicking a positioned
 // entry jumps to it in the editor.

@@ -1,6 +1,6 @@
 // 📂 Workspace file service.
 //
-// All reads and writes the editor performs on the user's folder go
+// 💡 All reads and writes the editor performs on the user's folder go
 // through this module. Paths are validated by path-security.ts before
 // any filesystem access, writes are atomic (temporary file + rename)
 // and conflict-aware (the caller passes the mtime it opened the file
@@ -62,7 +62,7 @@ export type ReplaceResult = {
   skipped: string[];
 };
 
-/** Files larger than this are refused, on read, stat and write. */
+/** 💡 Files larger than this are refused, on read, stat and write. */
 export const MAX_FILE_SIZE = 20_000_000;
 
 const MAX_LIST_ENTRIES = 1000;
@@ -71,7 +71,7 @@ const MAX_SEARCH_MATCHES = 500;
 const MAX_SEARCH_FILE_BYTES = 1_000_000;
 const MAX_WALK_DEPTH = 12;
 
-/** Directories the file walk never descends into. */
+/** 💡 Directories the file walk never descends into. */
 const SKIPPED_DIRS = new Set([
   ".git",
   "node_modules",
@@ -114,9 +114,7 @@ function refuseProtectedPath(relativePath: string): void {
   }
 }
 
-// ==========================================
 // 📋 Listing
-// ==========================================
 
 async function listOneDirectory(
   root: string,
@@ -131,7 +129,7 @@ async function listOneDirectory(
       const absolute = path.join(absoluteDir, name);
       let info;
       try {
-        // stat (not lstat): a symlink is listed with the kind of its
+        // 💡 stat (not lstat): a symlink is listed with the kind of its
         // target. Opening it is still guarded by the realpath check.
         info = await stat(absolute);
       } catch {
@@ -155,7 +153,7 @@ async function listOneDirectory(
   return entries.slice(0, MAX_LIST_ENTRIES);
 }
 
-/** Lists one directory level of the workspace ("" is the root). */
+/** 💡 Lists one directory level of the workspace ("" is the root). */
 export async function listDirectory(
   root: string,
   relativeDir: string,
@@ -167,7 +165,7 @@ export async function listDirectory(
   return listOneDirectory(root, absolute, relativeDir);
 }
 
-/** Lists the workspace root level. */
+/** 💡 Lists the workspace root level. */
 export async function listWorkspace(root: string): Promise<FileEntry[]> {
   return listDirectory(root, "");
 }
@@ -222,15 +220,13 @@ async function walkFiles(
   return { files, truncated };
 }
 
-/** Lists every file in the workspace (used by Quick Open). */
+/** 🎨 Lists every file in the workspace (used by Quick Open). */
 export async function listWorkspaceFiles(root: string): Promise<string[]> {
   const { files } = await walkFiles(root, MAX_SEARCH_FILES);
   return files;
 }
 
-// ==========================================
 // 📖 Reading and writing
-// ==========================================
 
 export async function readWorkspaceFile(
   root: string,
@@ -301,7 +297,7 @@ export async function writeWorkspaceFile(
     currentMtime = (await stat(absolute)).mtimeMs;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    // New file: the parent directory must resolve inside the root.
+    // 💡 New file: the parent directory must resolve inside the root.
     absolute = await assertNewWorkspacePath(root, relativePath);
   }
   if (expectedMtimeMs !== undefined) {
@@ -316,9 +312,7 @@ export async function writeWorkspaceFile(
   return snapshotOf(content, info.mtimeMs);
 }
 
-// ==========================================
 // 🔍 Search and replace
-// ==========================================
 
 function buildMatcher(
   query: string,
@@ -419,13 +413,13 @@ function replaceAll(
     const found = content.match(matcher.regex);
     if (!found) return { text: content, count: 0 };
     matcher.regex.lastIndex = 0;
-    // Regex mode keeps substitution semantics ($1 etc.).
+    // 💡 Regex mode keeps substitution semantics ($1 etc.).
     return {
       text: content.replace(matcher.regex, replacement),
       count: found.length,
     };
   }
-  // Plain-text mode is always literal: $ patterns in the replacement
+  // 💡 Plain-text mode is always literal: $ patterns in the replacement
   // are never interpreted, in either case mode.
   const haystack = caseSensitive ? content : content.toLowerCase();
   const needle = caseSensitive ? matcher.needle : matcher.needle.toLowerCase();
@@ -495,9 +489,7 @@ export async function replaceInWorkspace(
   return { filesChanged, totalReplacements, skipped };
 }
 
-// ==========================================
 // 🛠️ Create, rename, delete
-// ==========================================
 
 export async function createWorkspaceEntry(
   root: string,

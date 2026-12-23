@@ -1,6 +1,6 @@
 // 🧩 Extensions pane.
 //
-// Lists the extensions detected in the user extensions folder and
+// 💡 Lists the extensions detected in the user extensions folder and
 // in <workspace>/.touwa/extensions. Detection only: manifests are
 // validated and their declared commands and capabilities shown,
 // but no extension code is ever executed.

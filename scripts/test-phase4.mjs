@@ -1,7 +1,5 @@
-// ------------------------------------------------------------
 // 🧩 Phase 4 tests: extension manifest parsing/scanning and the
 // three-layer settings system.
-// ------------------------------------------------------------
 
 import assert from "node:assert/strict";
 import fs from "node:fs";

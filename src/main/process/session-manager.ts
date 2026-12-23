@@ -1,6 +1,6 @@
 // 🔌 Long-lived process sessions.
 //
-// Terminals and language servers are processes that stay alive and
+// 💡 Terminals and language servers are processes that stay alive and
 // stream. SessionManager owns them under the same safety rules as
 // the one-shot runner (shell: false, bare executable names, validated
 // cwd) and adds streamed stdin/stdout with both text callbacks (for
@@ -38,7 +38,7 @@ export type SessionExitEvent = {
 export type SessionHandlers = {
   onData: (event: SessionDataEvent) => void;
   onExit: (event: SessionExitEvent) => void;
-  /** Raw chunks, for byte-framed protocols (LSP / DAP). */
+  /** 💡 Raw chunks, for byte-framed protocols (LSP / DAP). */
   onBinaryData?: (
     id: string,
     stream: "stdout" | "stderr",
@@ -153,13 +153,13 @@ export class SessionManager {
     try {
       session.child.kill("SIGTERM");
     } catch {
-      // Already gone.
+      // 💡 Already gone.
     }
     const timer = setTimeout(() => {
       try {
         session.child.kill("SIGKILL");
       } catch {
-        // Already gone.
+        // 💡 Already gone.
       }
     }, KILL_GRACE_MS);
     timer.unref();

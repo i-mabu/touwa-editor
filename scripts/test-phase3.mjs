@@ -1,8 +1,6 @@
-// ------------------------------------------------------------
 // 🚀 Phase 3 tests: process runner, sessions, PTY manager,
 // terminal service, git service, diagnostics and tasks — against
 // temp folders and real child processes.
-// ------------------------------------------------------------
 
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
@@ -63,9 +61,7 @@ async function waitFor(check, timeoutMs = 15000) {
   return last;
 }
 
-// ==================
-// Process runner
-// ==================
+// 📌 Process runner
 
 test("runProcess captures stdout and the exit code", async () => {
   const result = await runProcess({
@@ -127,9 +123,7 @@ test("runProcess reports spawn failures", async () => {
   );
 });
 
-// ===============================
-// Session manager and PTY manager
-// ===============================
+// 📌 Session manager and PTY manager
 
 test("SessionManager echoes stdin and reports exit", async () => {
   const sessions = new SessionManager();
@@ -215,9 +209,7 @@ test("PtyManager drives an injected PTY implementation", async () => {
   assert.equal(exited, true);
 });
 
-// ==================
-// Terminal service
-// ==================
+// 📌 Terminal service
 
 test("shellCandidates prefers powershell on Windows and $SHELL elsewhere", () => {
   assert.deepEqual(
@@ -252,9 +244,7 @@ test("TerminalService runs a shell in the workspace", async () => {
   service.killAll();
 });
 
-// ==================
-// Git service
-// ==================
+// 📌 Git service
 
 test("parseGitStatusPorcelainV2 parses headers and every entry kind", () => {
   const output = [
@@ -312,12 +302,10 @@ test("parseGitLog parses the unit-separated format", () => {
 test("git service works against a real repository", async () => {
   const root = tempDir();
   execSync("git init -q -b main", { cwd: root });
-  // ------------------------------------------------------------
-  // Pin autocrlf off in the temp repo: Windows CI runners enable it
+  // 🏗️ Pin autocrlf off in the temp repo: Windows CI runners enable it
   // globally, which would make `git restore` write CRLF and break the
   // file-content assertion below. (The git service itself deliberately
   // uses the ambient git config, so the pin belongs to the test.)
-  // ------------------------------------------------------------
   execSync("git config core.autocrlf false", { cwd: root });
   execSync("git config user.email test@example.com", { cwd: root });
   execSync("git config user.name Test", { cwd: root });
@@ -373,9 +361,7 @@ test("git service reports non-repositories without throwing", async () => {
   assert.deepEqual(await getGitLog(root, 10), []);
 });
 
-// ==================
-// Diagnostics
-// ==================
+// 📌 Diagnostics
 
 test("parseTscOutput parses positioned and global diagnostics", () => {
   const diagnostics = parseTscOutput(
@@ -402,10 +388,8 @@ test("parseTscOutput parses positioned and global diagnostics", () => {
 });
 
 test("parseTscOutput parses CRLF-terminated output", () => {
-  // ------------------------------------------------------------
-  // On Windows tsc terminates its output lines with CRLF; the parser
+  // 📌 On Windows tsc terminates its output lines with CRLF; the parser
   // must not let the trailing "\r" defeat its anchored patterns.
-  // ------------------------------------------------------------
   const diagnostics = parseTscOutput(
     [
       "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.",
@@ -455,9 +439,7 @@ test("runDiagnostics type-checks with the workspace TypeScript", async () => {
   );
 });
 
-// ==================
-// Tasks
-// ==================
+// 📌 Tasks
 
 test("parseTasksFile validates the whole file", () => {
   assert.throws(() => parseTasksFile("{oops"), /JSON/);
@@ -516,9 +498,7 @@ test("loadTasks and runTask roundtrip through .touwa/tasks.json", async () => {
   await assert.rejects(runTask(root, "missing"), /Task not found/);
 });
 
-// ============================================
-// Language server: mappers and the real server
-// ============================================
+// 📌 Language server: mappers and the real server
 
 import {
   adapterForPath,
@@ -766,9 +746,7 @@ test(
   },
 );
 
-// =======================
-// Built-in debugger (CDP)
-// =======================
+// 🎨 Built-in debugger (CDP)
 
 test("debug mappers convert CDP shapes", () => {
   const root = tempDir();
@@ -874,13 +852,11 @@ test(
   "DebugService maps frames when the root differs from the real path",
   { timeout: 60000 },
   async () => {
-    // ------------------------------------------------------------
-    // The debuggee is launched via the script's real path, so V8
+    // 📌 The debuggee is launched via the script's real path, so V8
     // reports script URLs in canonical form. A root that is only
     // lexically different (a symlink here; an 8.3 short name such as
     // RUNNER~1 vs runneradmin on Windows) must still map the paused
     // frame back to "script.js" instead of "".
-    // ------------------------------------------------------------
     const base = tempDir();
     const realRoot = path.join(base, "real");
     fs.mkdirSync(realRoot);
@@ -920,9 +896,7 @@ test(
   },
 );
 
-// =======================
-// External adapters (DAP)
-// =======================
+// 📌 External adapters (DAP)
 
 test("parseDebugConfig validates adapters and adapterForPath matches", () => {
   const adapters = parseDebugConfig(

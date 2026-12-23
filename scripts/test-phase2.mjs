@@ -1,7 +1,5 @@
-// ------------------------------------------------------------
 // 📂 Phase 2 tests: workspace file service, path security,
 // search/replace and the file watcher, all against temp folders.
-// ------------------------------------------------------------
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
