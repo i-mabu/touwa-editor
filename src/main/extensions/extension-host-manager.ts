@@ -204,6 +204,15 @@ import {
   type FileOperationRuleInfo,
 } from "../../shared/file-operation-info.ts";
 import {
+  SEARCH_CATEGORY_VALUES,
+  SEARCH_LIMITS,
+  SEARCH_RULES,
+  SEARCH_RULE_FIELDS,
+  searchRuleForId,
+  type SearchCategoryId,
+  type SearchRuleInfo,
+} from "../../shared/search-info.ts";
+import {
   STORAGE_CATEGORY_VALUES,
   STORAGE_RULES,
   STORAGE_RULE_FIELDS,
@@ -1845,6 +1854,46 @@ export type ExtensionFileOperationSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 検索制限まわりの規則の一覧。 */
+export type ExtensionSearchListResult = {
+  rules: SearchRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 検索制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionSearchFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: SearchCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 検索制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionSearchCounts = {
+  total: number;
+  byCategory: Record<SearchCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の検索可否。ワークスペースの場所・検索結果の本文・
+ * 💡 他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionSearchSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canSearch: boolean;
+  canWorkbenchSearch: boolean;
+  recentSearchCount: number;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2133,16 +2182,16 @@ const MAX_DIAGNOSTIC_SOURCE_CHARS = 64;
 const MAX_DIAGNOSTIC_CODE_CHARS = 64;
 const MAX_DIAGNOSTIC_POSITION = 1_000_000;
 const MAX_FILE_WATCHERS_PER_EXTENSION = 4;
-const MAX_GLOB_PATTERN_CHARS = WORKBENCH_LIMITS.globPatternChars;
+const MAX_GLOB_PATTERN_CHARS = SEARCH_LIMITS.globPatternChars;
 const MAX_WATCHER_EVENTS_PER_WINDOW =
   RESPONSE_LIMITS.watcherEventsPerWindow;
 const WATCHER_EVENT_WINDOW_MS = RESPONSE_LIMITS.watcherWindowMs;
-const MAX_SEARCH_RESULTS = WORKBENCH_LIMITS.searchResultsMax;
-const DEFAULT_SEARCH_RESULTS = WORKBENCH_LIMITS.searchResultsDefault;
-const MAX_SEARCH_QUERY_CHARS = WORKBENCH_LIMITS.searchQueryChars;
-const MAX_SEARCH_LINE_CHARS = WORKBENCH_LIMITS.searchLineChars;
-const MAX_SEARCHES_PER_WINDOW = WORKBENCH_LIMITS.searchesPerWindow;
-const SEARCH_WINDOW_MS = WORKBENCH_LIMITS.searchWindowMs;
+const MAX_SEARCH_RESULTS = SEARCH_LIMITS.resultsMax;
+const DEFAULT_SEARCH_RESULTS = SEARCH_LIMITS.resultsDefault;
+const MAX_SEARCH_QUERY_CHARS = SEARCH_LIMITS.queryChars;
+const MAX_SEARCH_LINE_CHARS = SEARCH_LIMITS.lineChars;
+const MAX_SEARCHES_PER_WINDOW = SEARCH_LIMITS.searchesPerWindow;
+const SEARCH_WINDOW_MS = SEARCH_LIMITS.searchWindowMs;
 const MAX_LANGUAGE_PROVIDERS_PER_EXTENSION = 12;
 const MAX_LANGUAGE_IDS_PER_PROVIDER = 8;
 const MAX_TRIGGER_CHARACTERS = 16;
@@ -2301,6 +2350,9 @@ const MAX_STORAGE_TEXT_CHARS = 512;
 const MAX_FILE_OPERATION_RULES_RETURNED = 100;
 const MAX_FILE_OPERATION_RULE_ID_CHARS = 64;
 const MAX_FILE_OPERATION_TEXT_CHARS = 512;
+const MAX_SEARCH_RULES_RETURNED = 100;
+const MAX_SEARCH_RULE_ID_CHARS = 64;
+const MAX_SEARCH_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -9771,6 +9823,158 @@ function getFileOperationSelf(
   };
 }
 
+
+/** 💡 検索制限まわりの規則の公開情報を複製する。 */
+function asSearchRuleInfo(rule: SearchRuleInfo): SearchRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_SEARCH_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_SEARCH_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 検索制限まわりの規則の一覧上限を検証する。 */
+function searchListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_SEARCH_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_SEARCH_RULES_RETURNED
+  ) {
+    throw new Error(
+      `検索制限まわりの規則の上限は1〜${MAX_SEARCH_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 検索制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getSearchRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionSearchListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.searchInfo");
+  const maxResults = searchListLimit(args.maxResults);
+  let category: SearchCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = SEARCH_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as SearchCategoryId)
+    ) {
+      throw new Error("検索制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as SearchCategoryId;
+  }
+  const filtered = SEARCH_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asSearchRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで検索制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getSearchRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): SearchRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.searchInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_SEARCH_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("検索制限まわりの規則のIDが不正です。");
+  }
+  const rule = searchRuleForId(id.trim());
+  return rule === null ? null : asSearchRuleInfo(rule);
+}
+
+/** 💡 検索制限まわりの形式と上限を返す。 */
+function getSearchFormat(
+  entry: RunningExtension,
+): ExtensionSearchFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.searchInfo");
+  return {
+    fields: SEARCH_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: SEARCH_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_SEARCH_RULES_RETURNED,
+    maxRuleIdChars: MAX_SEARCH_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 検索制限まわりの規則の件数を分類で集計する。 */
+function getSearchCounts(
+  entry: RunningExtension,
+): ExtensionSearchCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.searchInfo");
+  const counts: ExtensionSearchCounts = {
+    total: SEARCH_RULES.length,
+    byCategory: {
+      query: 0,
+      pattern: 0,
+      scope: 0,
+      results: 0,
+      rate: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of SEARCH_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の検索可否を返す。ワークスペースの場所・検索結果の
+ * 💡 本文・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getSearchSelf(
+  entry: RunningExtension,
+): ExtensionSearchSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.searchInfo");
+  const now = Date.now();
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canSearch: entry.info.capabilities.includes("workspace.search"),
+    canWorkbenchSearch: entry.info.capabilities.includes("workbench.search"),
+    recentSearchCount: entry.searchTimes.filter(
+      (time) => now - time < SEARCH_WINDOW_MS,
+    ).length,
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -11364,6 +11568,21 @@ async function handleApiCall(
     }
     case "workbench.getFileOperationSelf": {
       return getFileOperationSelf(entry);
+    }
+    case "workbench.getSearchRules": {
+      return getSearchRules(entry, args);
+    }
+    case "workbench.getSearchRule": {
+      return getSearchRule(entry, args);
+    }
+    case "workbench.getSearchFormat": {
+      return getSearchFormat(entry);
+    }
+    case "workbench.getSearchCounts": {
+      return getSearchCounts(entry);
+    }
+    case "workbench.getSearchSelf": {
+      return getSearchSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

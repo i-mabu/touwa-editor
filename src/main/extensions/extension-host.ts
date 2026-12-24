@@ -1603,6 +1603,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getFileOperationSelf", {});
       },
     }),
+    searchInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.searchInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getSearchRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.searchInfo");
+        return callApi("workbench.getSearchRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.searchInfo");
+        return callApi("workbench.getSearchFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.searchInfo");
+        return callApi("workbench.getSearchCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.searchInfo");
+        return callApi("workbench.getSearchSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

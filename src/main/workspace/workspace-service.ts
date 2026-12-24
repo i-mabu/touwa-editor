@@ -26,6 +26,7 @@ import {
   FILE_OPERATION_LIMITS,
   FILE_OPERATION_SKIPPED_DIRS,
 } from "../../shared/file-operation-info.ts";
+import { SEARCH_LIMITS } from "../../shared/search-info.ts";
 
 export type FileEntry = {
   name: string;
@@ -70,9 +71,9 @@ export type ReplaceResult = {
 export const MAX_FILE_SIZE = FILE_OPERATION_LIMITS.readFileBytes;
 
 const MAX_LIST_ENTRIES = 1000;
-const MAX_SEARCH_FILES = FILE_OPERATION_LIMITS.listFiles;
-const MAX_SEARCH_MATCHES = 500;
-const MAX_SEARCH_FILE_BYTES = 1_000_000;
+const MAX_SEARCH_FILES = SEARCH_LIMITS.filesScanned;
+const MAX_SEARCH_MATCHES = SEARCH_LIMITS.matchesCollected;
+const MAX_SEARCH_FILE_BYTES = SEARCH_LIMITS.fileBytes;
 const MAX_WALK_DEPTH = FILE_OPERATION_LIMITS.walkDepth;
 
 /** 💡 Directories the file walk never descends into. */
@@ -325,8 +326,14 @@ function buildMatcher(
   query: string,
   options: SearchOptions,
 ): { regex: RegExp | null; needle: string } {
-  if (typeof query !== "string" || query.length < 1 || query.length > 200) {
-    throw new Error("Search query must be 1 to 200 characters.");
+  if (
+    typeof query !== "string" ||
+    query.length < 1 ||
+    query.length > SEARCH_LIMITS.queryChars
+  ) {
+    throw new Error(
+      `Search query must be 1 to ${SEARCH_LIMITS.queryChars} characters.`,
+    );
   }
   if (options.regex) {
     return {
