@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.69.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.70.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -131,6 +131,7 @@ extensions/
 - `workbench.storageLimitInfo` 権限（拡張API 1.67.0）では `await touwa.storageLimitInfo.getAll()` で拡張の保存制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.storageLimitInfo.get("configuration.entries")` で1件を、`await touwa.storageLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.storageLimitInfo.getSelf()` でこの拡張自身の保存状態・宣言・登録の件数（規則・分類・保管と暗号化の利用可否・設定と秘密情報と宣言／登録コマンドの件数など）を参照できます。キー・値・保管場所・他の拡張の状態は返らず、保存条件の変更もできません
 - `workbench.fileOperationLimitInfo` 権限（拡張API 1.68.0）では `await touwa.fileOperationLimitInfo.getAll()` で拡張のファイル操作制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.fileOperationLimitInfo.get("write.size")` で1件を、`await touwa.fileOperationLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.fileOperationLimitInfo.getSelf()` でこの拡張自身の読み書き可否・上限・宣言・登録の件数（規則・分類・読み書き可否・読み取りと書き込みと一覧の上限・宣言／登録コマンドの件数など）を参照できます。絶対パス・本文・他の拡張の状態は返らず、境界や上限の変更もできません
 - `workbench.searchLimitInfo` 権限（拡張API 1.69.0）では `await touwa.searchLimitInfo.getAll()` で拡張の検索制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.searchLimitInfo.get("results.maxResults")` で1件を、`await touwa.searchLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.searchLimitInfo.getSelf()` でこの拡張自身の検索可否・上限・直近の検索回数・宣言・登録の件数（規則・分類・検索可否・検索文字列と結果と頻度の上限・宣言／登録コマンドの件数など）を参照できます。検索結果の本文・絶対パス・他の拡張の状態は返らず、上限の変更もできません
+- `workbench.languageFeatureLimitInfo` 権限（拡張API 1.70.0）では `await touwa.languageFeatureLimitInfo.getAll()` で拡張の言語機能制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.languageFeatureLimitInfo.get("completion.items")` で1件を、`await touwa.languageFeatureLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.languageFeatureLimitInfo.getSelf()` でこの拡張自身の言語機能の提供可否・件数・上限・直近の要求回数・宣言・登録の件数（規則・分類・提供可否・プロバイダー件数・上限・宣言／登録コマンドの件数など）を参照できます。文書本文・絶対パス・他の拡張の状態は返らず、上限の変更もできません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

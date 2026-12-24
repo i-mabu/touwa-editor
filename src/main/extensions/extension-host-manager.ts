@@ -331,6 +331,15 @@ import {
   type SearchLimitRuleInfo,
 } from "../../shared/search-limit-info.ts";
 import {
+  LANGUAGE_FEATURE_LIMIT_CATEGORY_VALUES,
+  LANGUAGE_FEATURE_LIMIT_LIMITS,
+  LANGUAGE_FEATURE_LIMIT_RULES,
+  LANGUAGE_FEATURE_LIMIT_RULE_FIELDS,
+  languageFeatureLimitRuleForId,
+  type LanguageFeatureLimitCategoryId,
+  type LanguageFeatureLimitRuleInfo,
+} from "../../shared/language-feature-limit-info.ts";
+import {
   SEARCH_CATEGORY_VALUES,
   SEARCH_LIMITS,
   SEARCH_RULES,
@@ -3457,6 +3466,57 @@ export type ExtensionSearchLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 言語機能制限まわりの規則の一覧。 */
+export type ExtensionLanguageFeatureLimitRuleListResult = {
+  rules: LanguageFeatureLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 言語機能制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionLanguageFeatureLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: LanguageFeatureLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 言語機能制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionLanguageFeatureLimitCounts = {
+  total: number;
+  byCategory: Record<LanguageFeatureLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の言語機能の提供可否と件数・上限・直近の要求回数・
+ * 💡 宣言・登録の件数。文書本文・絶対パス・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionLanguageFeatureLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseLanguageFeatureInfo: boolean;
+  canUseLanguageFeatureLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canProvideLanguageFeatures: boolean;
+  providerCount: number;
+  completionProviderCount: number;
+  hoverProviderCount: number;
+  definitionProviderCount: number;
+  recentRequestCount: number;
+  providersPerExtension: number;
+  completionItemsTotal: number;
+  requestsPerWindow: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3960,8 +4020,10 @@ const MAX_SEARCH_RULES_RETURNED =
 const MAX_SEARCH_RULE_ID_CHARS =
   SEARCH_LIMIT_LIMITS.ruleIdChars;
 const MAX_SEARCH_TEXT_CHARS = 512;
-const MAX_LANGUAGE_FEATURE_RULES_RETURNED = 100;
-const MAX_LANGUAGE_FEATURE_RULE_ID_CHARS = 64;
+const MAX_LANGUAGE_FEATURE_RULES_RETURNED =
+  LANGUAGE_FEATURE_LIMIT_LIMITS.rulesReturned;
+const MAX_LANGUAGE_FEATURE_RULE_ID_CHARS =
+  LANGUAGE_FEATURE_LIMIT_LIMITS.ruleIdChars;
 const MAX_LANGUAGE_FEATURE_TEXT_CHARS = 512;
 const MAX_DIAGNOSTIC_RULES_RETURNED = 100;
 const MAX_DIAGNOSTIC_RULE_ID_CHARS = 64;
@@ -4068,6 +4130,11 @@ const MAX_SEARCH_LIMIT_RULES_RETURNED =
 const MAX_SEARCH_LIMIT_RULE_ID_CHARS =
   SEARCH_LIMIT_LIMITS.ruleIdChars;
 const MAX_SEARCH_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_LANGUAGE_FEATURE_LIMIT_RULES_RETURNED =
+  LANGUAGE_FEATURE_LIMIT_LIMITS.rulesReturned;
+const MAX_LANGUAGE_FEATURE_LIMIT_RULE_ID_CHARS =
+  LANGUAGE_FEATURE_LIMIT_LIMITS.ruleIdChars;
+const MAX_LANGUAGE_FEATURE_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -16401,6 +16468,204 @@ function getSearchLimitSelf(
   };
 }
 
+/** 💡 言語機能制限まわりの規則を公開用に整える。 */
+function asLanguageFeatureLimitRuleInfo(
+  rule: LanguageFeatureLimitRuleInfo,
+): LanguageFeatureLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_LANGUAGE_FEATURE_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_LANGUAGE_FEATURE_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 言語機能制限まわりの規則の一覧上限を検証する。 */
+function languageFeatureLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_LANGUAGE_FEATURE_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_LANGUAGE_FEATURE_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `言語機能制限まわりの規則の上限は1〜${MAX_LANGUAGE_FEATURE_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 言語機能制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getLanguageFeatureLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionLanguageFeatureLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageFeatureLimitInfo",
+  );
+  const maxResults = languageFeatureLimitRuleListLimit(args.maxResults);
+  let category: LanguageFeatureLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = LANGUAGE_FEATURE_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as LanguageFeatureLimitCategoryId)
+    ) {
+      throw new Error("言語機能制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as LanguageFeatureLimitCategoryId;
+  }
+  const filtered = LANGUAGE_FEATURE_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asLanguageFeatureLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで言語機能制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getLanguageFeatureLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): LanguageFeatureLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageFeatureLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_LANGUAGE_FEATURE_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("言語機能制限まわりの規則のIDが不正です。");
+  }
+  const rule = languageFeatureLimitRuleForId(id.trim());
+  return rule === null ? null : asLanguageFeatureLimitRuleInfo(rule);
+}
+
+/** 💡 言語機能制限まわりの形式と上限を返す。 */
+function getLanguageFeatureLimitFormat(
+  entry: RunningExtension,
+): ExtensionLanguageFeatureLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageFeatureLimitInfo",
+  );
+  return {
+    fields: LANGUAGE_FEATURE_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: LANGUAGE_FEATURE_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_LANGUAGE_FEATURE_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_LANGUAGE_FEATURE_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 言語機能制限まわりの規則の件数を分類で集計する。 */
+function getLanguageFeatureLimitCounts(
+  entry: RunningExtension,
+): ExtensionLanguageFeatureLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageFeatureLimitInfo",
+  );
+  const counts: ExtensionLanguageFeatureLimitCounts = {
+    total: LANGUAGE_FEATURE_LIMIT_RULES.length,
+    byCategory: {
+      provider: 0, selector: 0, completion: 0, hover: 0,
+      definition: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of LANGUAGE_FEATURE_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の言語機能の提供可否と件数・上限・直近の要求回数・
+ * 💡 宣言・登録の件数を返す。文書本文・絶対パス・他の拡張の状態は
+ * 💡 返さない。参照のみで上限は変更できない。
+ */
+function getLanguageFeatureLimitSelf(
+  entry: RunningExtension,
+): ExtensionLanguageFeatureLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageFeatureLimitInfo",
+  );
+  const now = Date.now();
+  const providers = [...entry.languageProviders.values()];
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseLanguageFeatureInfo: entry.info.capabilities.includes(
+      "workbench.languageFeatureInfo",
+    ),
+    canUseLanguageFeatureLimitInfo: entry.info.capabilities.includes(
+      "workbench.languageFeatureLimitInfo",
+    ),
+    ruleCount: LANGUAGE_FEATURE_LIMIT_LIMITS.ruleCount,
+    categoryCount: LANGUAGE_FEATURE_LIMIT_LIMITS.categoryCount,
+    canProvideLanguageFeatures:
+      entry.info.capabilities.includes("languages"),
+    providerCount: providers.length,
+    completionProviderCount: providers.filter(
+      (provider) => provider.kind === "completion",
+    ).length,
+    hoverProviderCount: providers.filter(
+      (provider) => provider.kind === "hover",
+    ).length,
+    definitionProviderCount: providers.filter(
+      (provider) => provider.kind === "definition",
+    ).length,
+    recentRequestCount: entry.languageRequestTimes.filter(
+      (time) => now - time < LANGUAGE_REQUEST_WINDOW_MS,
+    ).length,
+    providersPerExtension:
+      LANGUAGE_FEATURE_LIMIT_LIMITS.providersPerExtension,
+    completionItemsTotal:
+      LANGUAGE_FEATURE_LIMIT_LIMITS.completionItemsTotal,
+    requestsPerWindow: LANGUAGE_FEATURE_LIMIT_LIMITS.requestsPerWindow,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -18464,6 +18729,21 @@ async function handleApiCall(
     }
     case "workbench.getSearchLimitSelf": {
       return getSearchLimitSelf(entry);
+    }
+    case "workbench.getLanguageFeatureLimitRules": {
+      return getLanguageFeatureLimitRules(entry, args);
+    }
+    case "workbench.getLanguageFeatureLimitRule": {
+      return getLanguageFeatureLimitRule(entry, args);
+    }
+    case "workbench.getLanguageFeatureLimitFormat": {
+      return getLanguageFeatureLimitFormat(entry);
+    }
+    case "workbench.getLanguageFeatureLimitCounts": {
+      return getLanguageFeatureLimitCounts(entry);
+    }
+    case "workbench.getLanguageFeatureLimitSelf": {
+      return getLanguageFeatureLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

@@ -10,6 +10,16 @@
 - Releaseワークフローの失敗修正: 上記の `tar` 8系固定が、ストリーム展開APIの変更により `node-gyp` 12系のNodeヘッダ展開（`extract needs input or file`）と非互換で、`npm ci` 中の `node-pty` ビルドが失敗していた。`overrides` を `node-gyp` 自体の13系固定（`tar` 8系へ正式対応）へ差し替え、ワークフローのNodeを22.24.0へ更新。旧タグへの手動実行（workflow_dispatch）時は、チェックアウト後に同じ固定を当てるステップを追加し、既存リリースへのインストーラー・AppImage添付を補完できるようにした。脆弱性はOSV照会で0件を維持
 - CI・互換性まわりの抜け穴修正: CIをWindows＋Ubuntuマトリクス化し失敗時の診断注釈・ログartifact・ビルド成果物検証（verify-dist）を追加、定期CIにNode 24を追加、lockfile更新PRは作成前に検証を実行、リリースはタグ形式・版一致の事前検証と添付物欠落検知（fail_on_unmatched_files＋最終確認ジョブ）・チェックサムのLF統一を実施。設定ファイルは未知キー・不正値をキー単位で読み飛ばして警告し書き込み時に保持（前方互換）、BOM付きJSONを設定・マニフェスト・タスク・デバッグ・拡張保存・有効化保存で受理。拡張のバージョン範囲は部分版（`^1`、`>=1.2` 等）・演算子の空白・`v`接頭辞・`!=`・プレリリース版を受理し、`apiVersion`未指定の従来形式は拡張API 2.0以降で互換なし、権限の追加版より古い版を許す宣言には警告を表示。マニフェストの重複宣言を排除しpublisher形式とcapabilities型を検証、不正な互換宣言は一覧から消さず互換なしで表示。非UTF-8ファイルは置換文字で開かず明示エラー（UTF-16 BOMは読み取り）、検索のCRLF行末・`.GIT`保護・除外フォルダーの大小文字を是正。タスク／デバッグ構成の取得失敗時に前回一覧を保持し、拡張の並行起動・設定と有効化保存の並行書き込みを直列化、有効化保存は原子化＋バックアップ復旧。パッケージ版LSPはasarUnpack＋同梱実行ファイルで起動。tsconfigに`erasableSyntaxOnly`を追加し、ドキュメントの拡張API版表記を現行版へ是正
 
+## [1.77.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.70.0`）: `workbench.languageFeatureLimitInfo` 権限に対応する言語機能制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索の制限情報）で次に来る言語機能側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、言語機能の情報（`workbench.languageFeatureInfo`）とは分離した。`touwa.languageFeatureLimitInfo.getAll(options?)` は拡張の言語機能制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.languageFeatureLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.languageFeatureLimitInfo.getSelf()` はこの拡張自身の言語機能の提供可否・件数・上限・直近の要求回数・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseLanguageFeatureInfo, canUseLanguageFeatureLimitInfo, ruleCount, categoryCount, canProvideLanguageFeatures, providerCount, completionProviderCount, hoverProviderCount, definitionProviderCount, recentRequestCount, providersPerExtension, completionItemsTotal, requestsPerWindow, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は提供できる種類・プロバイダーの件数上限・登録と解除、対象言語の指定・補完のトリガー文字、補完候補の件数上限・文字列上限・種類、ホバーの本文上限・範囲、定義位置の件数とパス・範囲、要求で渡す内容・要求と参照の頻度と応答待ち・入力検証、権限ごとの分離と参照のみで、文書本文・絶対パスや他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは90件
+
+### Changed
+
+- 言語機能制限まわりの上限（言語機能まわりの規則・分類・プロバイダーと対象指定と補完とホバーと定義と要求と分離の件数・プロバイダーと対象言語とトリガー文字と補完候補と定義位置の件数・言語IDとトリガー文字と補完候補とホバー本文と単語と現在行と相対パスの文字数・補完候補の種類の件数・行と列の最大値・要求の頻度と時間枠と応答待ち・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/language-feature-limit-info.ts` へ集約し、言語機能・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。言語機能の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.77.0`・拡張API `~1.70.0` / `1.70.x` へ追随
+
 ## [1.76.0] - 2026-12-25
 
 ### Added

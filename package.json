@@ -86,7 +86,7 @@
     "package:linux": "electron-builder --linux AppImage --publish never"
   },
   "type": "module",
-  "version": "1.76.0",
+  "version": "1.77.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/i-mabu/touwa-editor.git"
