@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.48.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.41.0`）: `workbench.diagnosticInfo` 権限に対応する診断制限の情報APIを追加。`touwa.diagnosticInfo.getAll(options?)` は拡張の診断制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.diagnosticInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.diagnosticInfo.getSelf()` はこの拡張自身の診断状況 `{ scope, ready, running, hasWorkspace, canPublishDiagnostics, collectionCount, diagnosticCount, maxDiagnosticsInCollection, errorCount, warningCount, informationCount, hintCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則はコレクションの件数・名前・寿命、診断の件数・形・操作、重要度の種類・既定値、位置・範囲、message・source・code の文字列、対象パスの形・境界、権限ごとの分離と検証で、コレクション名・診断の本文・対象パス・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは61件
+
+### Changed
+
+- 診断制限まわりの上限（コレクション・診断件数・名前・message・source・code・位置）を `src/shared/diagnostic-info.ts` へ集約し、Main 側の診断も同じ値を参照するよう統一。互換判定の情報の例を本体 `1.48.0`・拡張API `~1.41.0` / `1.41.x` へ追随
+
 ## [1.47.0] - 2026-12-24
 
 ### Added
