@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.50.0");
+  assert.equal(EXTENSION_API_VERSION, "1.51.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -238,6 +238,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.quickPickInfo",
       "workbench.inputBoxInfo",
       "workbench.statusBarInfo",
+      "workbench.treeViewInfo",
     ],
   );
   assert.deepEqual(
@@ -540,6 +541,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.statusBarInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.51.0",
+    ).map((capability) => capability.id),
+    ["workbench.treeViewInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -574,7 +581,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.50\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.51\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5563,9 +5570,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.50.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.51.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.statusBarInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.treeViewInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7092,18 +7099,18 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 70);
+    assert.equal(all.total, 71);
     assert.equal(all.truncated, false);
-    assert.equal(all.permissions.length, 70);
+    assert.equal(all.permissions.length, 71);
     assert.equal(all.permissions[0].id, "commands");
     assert.equal(all.permissions[0].category, "contribution");
     assert.equal(all.permissions[0].namespace, "commands");
     assert.equal(all.permissions[0].declared, true);
-    assert.equal(all.permissions.at(-1).id, "workbench.statusBarInfo");
-    assert.equal(all.permissions.at(-1).since, "1.50.0");
+    assert.equal(all.permissions.at(-1).id, "workbench.treeViewInfo");
+    assert.equal(all.permissions.at(-1).since, "1.51.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 42);
+    assert.equal(workbench.total, 43);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7131,10 +7138,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 70);
+    assert.equal(counts.total, 71);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 42,
+      storage: 2, editor: 3, workbench: 43,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7158,6 +7165,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.48.0"], 1);
     assert.equal(counts.bySince["1.49.0"], 1);
     assert.equal(counts.bySince["1.50.0"], 1);
+    assert.equal(counts.bySince["1.51.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7428,7 +7436,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.50.0",
+      extensionApiVersion: "1.51.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -10332,5 +10340,181 @@ test("statusbar info is capability gated separately from other permissions", asy
     assert.equal(counts.total, 16);
   } finally {
     stopExtension("user", "nostatusbarinfo-ext");
+  }
+});
+
+// 📝 ツリービュー制限の情報（拡張API 1.51.0）。拡張のツリービュー制限
+// 📝 まわりの規則とこの拡張自身のツリービュー状況の参照のみで、
+// 📝 タイトル・ラベル・説明・ツールチップ・コマンド名・引数や他の
+// 📝 拡張の状態は返さず、制限も変更できないこと。
+test("treeview info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "treeviewinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.51.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "treeviewinfo.all", title: "All" },
+        { command: "treeviewinfo.command", title: "Command" },
+        { command: "treeviewinfo.one", title: "One" },
+        { command: "treeviewinfo.unknown", title: "Unknown" },
+        { command: "treeviewinfo.format", title: "Format" },
+        { command: "treeviewinfo.counts", title: "Counts" },
+        { command: "treeviewinfo.self", title: "Self" },
+        { command: "treeviewinfo.badLimit", title: "Bad Limit" },
+        { command: "treeviewinfo.badCategory", title: "Bad Category" },
+        { command: "treeviewinfo.badId", title: "Bad Id" },
+        { command: "treeviewinfo.create", title: "Create" },
+        { command: "treeviewinfo.action", title: "Action" },
+      ],
+    },
+    capabilities: ["commands", "treeview", "workbench.treeViewInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      touwa.commands.registerCommand("treeviewinfo.all", async () => touwa.treeViewInfo.getAll());
+      touwa.commands.registerCommand("treeviewinfo.command", async () => touwa.treeViewInfo.getAll({ category: "command", maxResults: 2 }));
+      touwa.commands.registerCommand("treeviewinfo.one", async () => touwa.treeViewInfo.get("item.count"));
+      touwa.commands.registerCommand("treeviewinfo.unknown", async () => touwa.treeViewInfo.get("item.unknown"));
+      touwa.commands.registerCommand("treeviewinfo.format", async () => touwa.treeViewInfo.getFormat());
+      touwa.commands.registerCommand("treeviewinfo.counts", async () => touwa.treeViewInfo.getCounts());
+      touwa.commands.registerCommand("treeviewinfo.self", async () => touwa.treeViewInfo.getSelf());
+      touwa.commands.registerCommand("treeviewinfo.badLimit", async () => touwa.treeViewInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("treeviewinfo.badCategory", async () => touwa.treeViewInfo.getAll({ category: "panel" }));
+      touwa.commands.registerCommand("treeviewinfo.badId", async () => touwa.treeViewInfo.get(""));
+      touwa.commands.registerCommand("treeviewinfo.create", async () => {
+        await touwa.window.createTreeView({
+          title: "zebra-title",
+          items: [
+            {
+              label: "zebra-parent",
+              description: "zebra-description",
+              tooltip: "zebra-tooltip",
+              expanded: true,
+              command: "treeviewinfo.action",
+              commandArgs: ["zebra-arg"],
+              children: [{ label: "zebra-child" }],
+            },
+            { label: "zebra-plain" },
+          ],
+        });
+        const hidden = await touwa.window.createTreeView({
+          title: "zebra-hidden",
+          items: [{ label: "zebra-hidden-item" }],
+        });
+        await hidden.hide();
+        return true;
+      });
+      touwa.commands.registerCommand("treeviewinfo.action", async () => true);
+    };`);
+  const changes = [];
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.58.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 167,
+    onTreeViewChange: (change) => changes.push(change),
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "view.count");
+    assert.equal(all.rules.at(-1).id, "access.validation");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const command = await invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.command");
+    assert.equal(command.total, 3);
+    assert.equal(command.rules.length, 2);
+    assert.equal(command.truncated, true);
+    const one = await invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.one");
+    assert.equal(one.category, "item");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["items", 500],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "view", "item", "command", "delivery", "lifecycle", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      view: 3, item: 3, command: 3, delivery: 2,
+      lifecycle: 2, access: 3,
+    });
+    assert.equal(counts.totalLimits, 11);
+    assert.equal(counts.totalExamples, 4);
+    assert.equal(await invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.create"), true);
+    assert.equal(changes.at(-1).views.length, 2);
+    const self = await invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.self");
+    assert.deepEqual(self, {
+      scope: "user",
+      ready: true,
+      running: true,
+      hasWorkspace: true,
+      canCreateTreeView: true,
+      viewCount: 2,
+      visibleCount: 1,
+      totalItemCount: 4,
+      commandItemCount: 1,
+      maxDepth: 2,
+      registeredCommandCount: 12,
+      declaredCommandCount: 12,
+      capabilityCount: 3,
+    });
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(all).includes("zebra"), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    assert.equal(JSON.stringify(self).includes("zebra"), false);
+    assert.equal(JSON.stringify(self).includes("treeviewinfo.action"), false);
+    await assert.rejects(invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "treeviewinfo-ext", "treeviewinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "treeviewinfo-ext");
+  }
+});
+
+test("treeview info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "notreeviewinfo-ext", version: "1.0.0", apiVersion: "^1.51.0", main: "main.js",
+    contributes: { commands: [
+      { command: "notreeviewinfo.all", title: "All" },
+      { command: "notreeviewinfo.self", title: "Self" },
+      { command: "notreeviewinfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "treeview", "workbench.statusBarInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("notreeviewinfo.all", async () => touwa.treeViewInfo.getAll());
+      touwa.commands.registerCommand("notreeviewinfo.self", async () => touwa.treeViewInfo.getSelf());
+      touwa.commands.registerCommand("notreeviewinfo.ok", async () => touwa.statusBarInfo.getCounts());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.58.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 168, onTreeViewChange: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "notreeviewinfo-ext", "notreeviewinfo.all"), /workbench\.treeViewInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "notreeviewinfo-ext", "notreeviewinfo.self"), /workbench\.treeViewInfo/);
+    const counts = await invokeExtensionCommand("user", "notreeviewinfo-ext", "notreeviewinfo.ok");
+    assert.equal(counts.total, 16);
+  } finally {
+    stopExtension("user", "notreeviewinfo-ext");
   }
 });

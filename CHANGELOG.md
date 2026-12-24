@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.58.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.51.0`）: `workbench.treeViewInfo` 権限に対応するツリービュー制限の情報APIを追加。`touwa.treeViewInfo.getAll(options?)` は拡張のツリービュー制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.treeViewInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.treeViewInfo.getSelf()` はこの拡張自身のツリービュー状況 `{ scope, ready, running, hasWorkspace, canCreateTreeView, viewCount, visibleCount, totalItemCount, commandItemCount, maxDepth, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則はビューの件数・作成・更新、項目の件数・深さ・表示文字列、宣言済みコマンドと引数とクリック実行、所有ウィンドウへの配信と表示切り替え、破棄と片付け、権限ごとの分離と所有で、タイトル・ラベル・説明・ツールチップ・コマンド名・引数・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは71件
+
+### Changed
+
+- ツリービュー制限まわりの上限（ビュー数・タイトル・項目数・深さ・ラベル・説明・ツールチップ・コマンド引数）を `src/shared/treeview-info.ts` へ集約し、表示系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.58.0`・拡張API `~1.51.0` / `1.51.x` へ追随
+
 ## [1.57.0] - 2026-12-24
 
 ### Added
