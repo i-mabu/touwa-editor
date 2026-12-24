@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.27.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.28.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -89,6 +89,7 @@ extensions/
 - `workbench.iconThemes` 権限（拡張API 1.25.0）では `await touwa.icons.getIconThemes()` で組み込みと登録済みのファイルアイコンテーマ一覧（最大100件）を、`await touwa.icons.getIconTheme("touwa-default")` で1件の詳細を、`await touwa.icons.getIconThemeFormat()` で登録形式と上限を、`await touwa.icons.getCurrentIconTheme()` で現在選択中のテーマを取得できます。選択変更はできません
 - `workbench.settingDefinitions` 権限（拡張API 1.26.0）では `await touwa.settings.getDefinitions()` で設定項目の定義一覧（型・既定値・説明・制約、最大100件）を、`await touwa.settings.getDefinition("editor.fontSize")` で1件の定義を、`await touwa.settings.getDefinitionFormat()` で定義形式を取得できます。現在値は含まれず、変更もできません（現在値の参照は `workbench.settings` 権限）
 - `workbench.displayInfo` 権限（拡張API 1.27.0）では `await touwa.display.getSurfaces()` で通知・出力チャンネルなど表示系8件の上限と形式の一覧（分類で絞り込み可、最大100件）を、`await touwa.display.getSurface("output")` で1件を、`await touwa.display.getFormat()` で形式を取得できます。各項目にはこの拡張の現在の使用件数も含まれます。参照のみで、表示・変更はできません（表示そのものは `notifications` / `output` などの権限）
+- `workbench.editorInfo` 権限（拡張API 1.28.0）では `await touwa.editorInfo.getOperations()` でエディター・タブ操作7件の上限と形式の一覧（分類で絞り込み可、最大100件）を、`await touwa.editorInfo.getOperation("getOpenTabs")` で1件を、`await touwa.editorInfo.getFormat()` で形式を取得できます。各項目にはこの拡張の現在の応答待ち件数も含まれます。参照のみで、操作はできません（操作そのものは `editor` / `tabs` 権限）
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

@@ -123,6 +123,16 @@ import {
   type DisplayLimitInfo,
   type DisplaySurfaceInfo,
 } from "../../shared/display-info.ts";
+import {
+  EDITOR_TAB_CATEGORY_VALUES,
+  EDITOR_TAB_LIMITS,
+  EDITOR_TAB_OPERATIONS,
+  EDITOR_TAB_OPERATION_FIELDS,
+  editorTabOperationForId,
+  type EditorTabCategoryId,
+  type EditorTabLimitInfo,
+  type EditorTabOperationInfo,
+} from "../../shared/editor-tab-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1347,6 +1357,36 @@ export type ExtensionDisplayCounts = {
   totalLimits: number;
 };
 
+/**
+ * 💡 エディター・タブ操作1件の情報。上限と形式に、この拡張の現在の
+ * 💡 応答待ち件数を付けて返す。参照のみで操作はできない。
+ */
+export type ExtensionEditorTabOperationInfo = EditorTabOperationInfo & {
+  currentCount: number;
+};
+
+/** 💡 エディター・タブ操作の一覧。 */
+export type ExtensionEditorTabOperationListResult = {
+  operations: ExtensionEditorTabOperationInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 エディター・タブ操作の形式の情報。分類の説明と上限つき。 */
+export type ExtensionEditorTabFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: EditorTabCategoryId; description: string }[];
+  maxOperationsReturned: number;
+  maxOperationIdChars: number;
+};
+
+/** 💡 エディター・タブ操作の件数集計。分類別と上限の合計。 */
+export type ExtensionEditorTabCounts = {
+  total: number;
+  byCategory: Record<EditorTabCategoryId, number>;
+  totalLimits: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1573,7 +1613,7 @@ const MAX_TERMINAL_NAME_CHARS = 64;
 const MAX_TERMINAL_TEXT_CHARS = 10_000;
 const MAX_BREAKPOINTS = 500;
 const MAX_BREAKPOINT_LINE = 1_000_000;
-const MAX_PATH_CHARS = 1024;
+const MAX_PATH_CHARS = EDITOR_TAB_LIMITS.pathChars;
 const MAX_STATUS_BAR_ITEMS_PER_EXTENSION =
   DISPLAY_LIMITS.statusBarItemsPerExtension;
 const MAX_STATUS_BAR_TEXT_CHARS = DISPLAY_LIMITS.statusBarTextChars;
@@ -1712,13 +1752,14 @@ const MAX_ICON_THEMES_PER_EXTENSION = 50;
 const MAX_ICONS_PER_THEME = 200;
 const MAX_ICON_ASSOCIATIONS = 50;
 const MAX_ICON_GLYPH_CODE_POINTS = 8;
-const MAX_EDITOR_TEXT_CHARS = 100_000;
-const MAX_EDITOR_POSITION = 1_000_000;
-const MAX_PENDING_EDITOR_REQUESTS_PER_EXTENSION = 4;
-const MAX_EDITOR_REQUESTS_PER_WINDOW = 100;
-const EDITOR_REQUEST_WINDOW_MS = 10_000;
-const EDITOR_REQUEST_TIMEOUT_MS = 5_000;
-const MAX_TABS_RETURNED = 200;
+const MAX_EDITOR_TEXT_CHARS = EDITOR_TAB_LIMITS.textChars;
+const MAX_EDITOR_POSITION = EDITOR_TAB_LIMITS.maxPosition;
+const MAX_PENDING_EDITOR_REQUESTS_PER_EXTENSION =
+  EDITOR_TAB_LIMITS.pendingRequestsPerExtension;
+const MAX_EDITOR_REQUESTS_PER_WINDOW = EDITOR_TAB_LIMITS.requestsPerWindow;
+const EDITOR_REQUEST_WINDOW_MS = EDITOR_TAB_LIMITS.requestWindowMs;
+const EDITOR_REQUEST_TIMEOUT_MS = EDITOR_TAB_LIMITS.requestTimeoutMs;
+const MAX_TABS_RETURNED = EDITOR_TAB_LIMITS.tabsReturned;
 const MAX_WORKBENCH_COMMAND_ID_CHARS = 64;
 const MAX_SETTING_KEY_CHARS = 128;
 const MAX_TERMINALS_RETURNED = 50;
@@ -1758,6 +1799,9 @@ const MAX_SETTING_DEFINITION_TEXT_CHARS = 512;
 const MAX_DISPLAY_SURFACES_RETURNED = 100;
 const MAX_DISPLAY_SURFACE_ID_CHARS = 64;
 const MAX_DISPLAY_TEXT_CHARS = 512;
+const MAX_EDITOR_TAB_OPERATIONS_RETURNED = 100;
+const MAX_EDITOR_TAB_OPERATION_ID_CHARS = 64;
+const MAX_EDITOR_TAB_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -4718,7 +4762,7 @@ function asTabInfo(value: unknown): ExtensionTabInfo | null {
     typeof record.groupIndex !== "number" ||
     !Number.isInteger(record.groupIndex) ||
     record.groupIndex < 0 ||
-    record.groupIndex > 7 ||
+    record.groupIndex > EDITOR_TAB_LIMITS.maxGroupIndex ||
     typeof record.tabIndex !== "number" ||
     !Number.isInteger(record.tabIndex) ||
     record.tabIndex < 0 ||
@@ -7545,6 +7589,135 @@ function getDisplayCounts(
   return counts;
 }
 
+/** 💡 エディター・タブ操作の公開情報を複製し、現在の応答待ち件数を付ける。 */
+function asEditorTabOperationInfo(
+  entry: RunningExtension,
+  operation: EditorTabOperationInfo,
+): ExtensionEditorTabOperationInfo {
+  return {
+    id: operation.id.slice(0, MAX_EDITOR_TAB_OPERATION_ID_CHARS),
+    title: sanitizeStatusBarText(
+      operation.title,
+      MAX_EDITOR_TAB_TEXT_CHARS,
+    ).trim(),
+    description: sanitizeStatusBarText(
+      operation.description,
+      MAX_EDITOR_TAB_TEXT_CHARS,
+    ).trim(),
+    category: operation.category,
+    capability: operation.capability,
+    methods: operation.methods.slice(0, 16),
+    limits: operation.limits.map(
+      (entryLimit): EditorTabLimitInfo => ({ ...entryLimit }),
+    ),
+    fields: operation.fields.map((field) => ({ ...field })),
+    currentCount: entry.pendingEditorRequests.size,
+  };
+}
+
+/** 💡 エディター・タブ操作の一覧上限を検証する。 */
+function editorTabOperationListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_EDITOR_TAB_OPERATIONS_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_EDITOR_TAB_OPERATIONS_RETURNED
+  ) {
+    throw new Error(
+      `エディター・タブ操作の上限は1〜${MAX_EDITOR_TAB_OPERATIONS_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 エディター・タブ操作の一覧を返す。分類で絞り込める。参照のみで
+ * 💡 操作はできない。
+ */
+function getEditorTabOperations(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionEditorTabOperationListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.editorInfo");
+  const maxResults = editorTabOperationListLimit(args.maxResults);
+  let category: EditorTabCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = EDITOR_TAB_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as EditorTabCategoryId)
+    ) {
+      throw new Error("エディター・タブ操作の分類が不正です。");
+    }
+    category = args.category as EditorTabCategoryId;
+  }
+  const filtered = EDITOR_TAB_OPERATIONS.filter(
+    (operation) => category === null || operation.category === category,
+  ).map((operation) => asEditorTabOperationInfo(entry, operation));
+  return {
+    operations: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでエディター・タブ操作1件を返す。未知のIDは null、形式が
+ * 💡 不正なIDは拒否する。
+ */
+function getEditorTabOperation(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionEditorTabOperationInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.editorInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_EDITOR_TAB_OPERATION_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("エディター・タブ操作のIDが不正です。");
+  }
+  const operation = editorTabOperationForId(id.trim());
+  return operation === null
+    ? null
+    : asEditorTabOperationInfo(entry, operation);
+}
+
+/** 💡 エディター・タブ操作の形式と上限を返す。 */
+function getEditorTabFormat(
+  entry: RunningExtension,
+): ExtensionEditorTabFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.editorInfo");
+  return {
+    fields: EDITOR_TAB_OPERATION_FIELDS.map((field) => ({ ...field })),
+    categories: EDITOR_TAB_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxOperationsReturned: MAX_EDITOR_TAB_OPERATIONS_RETURNED,
+    maxOperationIdChars: MAX_EDITOR_TAB_OPERATION_ID_CHARS,
+  };
+}
+
+/** 💡 エディター・タブ操作の件数を分類で集計する。 */
+function getEditorTabCounts(
+  entry: RunningExtension,
+): ExtensionEditorTabCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.editorInfo");
+  const counts: ExtensionEditorTabCounts = {
+    total: EDITOR_TAB_OPERATIONS.length,
+    byCategory: { editor: 0, tabs: 0 },
+    totalLimits: 0,
+  };
+  for (const operation of EDITOR_TAB_OPERATIONS) {
+    counts.byCategory[operation.category] += 1;
+    counts.totalLimits += operation.limits.length;
+  }
+  return counts;
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -8982,6 +9155,18 @@ async function handleApiCall(
     }
     case "workbench.getDisplayCounts": {
       return getDisplayCounts(entry);
+    }
+    case "workbench.getEditorTabOperations": {
+      return getEditorTabOperations(entry, args);
+    }
+    case "workbench.getEditorTabOperation": {
+      return getEditorTabOperation(entry, args);
+    }
+    case "workbench.getEditorTabFormat": {
+      return getEditorTabFormat(entry);
+    }
+    case "workbench.getEditorTabCounts": {
+      return getEditorTabCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

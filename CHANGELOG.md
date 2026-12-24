@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.35.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.28.0`）: `workbench.editorInfo` 権限に対応するエディターとタブの情報APIを追加。`touwa.editorInfo.getOperations(options?)` は現在のエディタの取得・編集・選択範囲の設定・指定行の表示・開いているタブの一覧・タブの切り替え・ワークスペースファイルを開く操作7件の一覧 `{ operations, truncated, total }`（各項目は `{ id, title, description, category, capability, methods, limits, fields, currentCount }`、分類で絞り込み可、`currentCount` はこの拡張の現在の応答待ち件数）を返し、`touwa.editorInfo.getOperation(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を返す
+
+### Changed
+
+- エディター・タブ操作の上限と形式を `src/shared/editor-tab-info.ts` へ集約し、Main 側の上限判定も同じ値を参照するようになった。参照のみで、操作はできず、`editor` / `tabs` の権限とは分離した権限ゲートにした
+- 上限: 一覧は最大100件、IDは64文字、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計48個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.34.0] - 2026-12-24
 
 ### Added
