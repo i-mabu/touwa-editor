@@ -195,6 +195,15 @@ import {
   type ResponseRuleInfo,
 } from "../../shared/response-info.ts";
 import {
+  FILE_OPERATION_CATEGORY_VALUES,
+  FILE_OPERATION_LIMITS,
+  FILE_OPERATION_RULES,
+  FILE_OPERATION_RULE_FIELDS,
+  fileOperationRuleForId,
+  type FileOperationCategoryId,
+  type FileOperationRuleInfo,
+} from "../../shared/file-operation-info.ts";
+import {
   STORAGE_CATEGORY_VALUES,
   STORAGE_RULES,
   STORAGE_RULE_FIELDS,
@@ -1797,6 +1806,45 @@ export type ExtensionStorageSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 ファイル操作制限まわりの規則の一覧。 */
+export type ExtensionFileOperationListResult = {
+  rules: FileOperationRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ファイル操作制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionFileOperationFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: FileOperationCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 ファイル操作制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionFileOperationCounts = {
+  total: number;
+  byCategory: Record<FileOperationCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のファイル操作可否。ワークスペースの場所・本文・
+ * 💡 他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionFileOperationSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canRead: boolean;
+  canWrite: boolean;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2016,7 +2064,7 @@ const INVOKE_TIMEOUT_MS = ACTIVATION_LIMITS.invokeTimeoutMs;
 const MAX_LOGS = ACTIVATION_LIMITS.maxLogs;
 const MAX_LOG_CHARS = ACTIVATION_LIMITS.maxLogChars;
 const MAX_NOTIFICATION_CHARS = DISPLAY_LIMITS.notificationMessageChars;
-const MAX_WRITE_CHARS = 2_000_000;
+const MAX_WRITE_CHARS = FILE_OPERATION_LIMITS.writeChars;
 const MAX_ENABLED_IDS = ACTIVATION_LIMITS.maxEnabledIds;
 const MAX_TERMINALS_PER_EXTENSION = 4;
 const MAX_TERMINAL_NAME_CHARS = 64;
@@ -2250,6 +2298,9 @@ const MAX_RESPONSE_TEXT_CHARS = 512;
 const MAX_STORAGE_RULES_RETURNED = 100;
 const MAX_STORAGE_RULE_ID_CHARS = 64;
 const MAX_STORAGE_TEXT_CHARS = 512;
+const MAX_FILE_OPERATION_RULES_RETURNED = 100;
+const MAX_FILE_OPERATION_RULE_ID_CHARS = 64;
+const MAX_FILE_OPERATION_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -9578,6 +9629,148 @@ async function getStorageSelf(
   };
 }
 
+/** 💡 ファイル操作制限まわりの規則の公開情報を複製する。 */
+function asFileOperationRuleInfo(
+  rule: FileOperationRuleInfo,
+): FileOperationRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_FILE_OPERATION_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_FILE_OPERATION_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 ファイル操作制限まわりの規則の一覧上限を検証する。 */
+function fileOperationListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_FILE_OPERATION_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_FILE_OPERATION_RULES_RETURNED
+  ) {
+    throw new Error(
+      `ファイル操作制限まわりの規則の上限は1〜${MAX_FILE_OPERATION_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 ファイル操作制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getFileOperationRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionFileOperationListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.fileOperationInfo");
+  const maxResults = fileOperationListLimit(args.maxResults);
+  let category: FileOperationCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = FILE_OPERATION_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as FileOperationCategoryId)
+    ) {
+      throw new Error("ファイル操作制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as FileOperationCategoryId;
+  }
+  const filtered = FILE_OPERATION_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asFileOperationRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでファイル操作制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getFileOperationRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): FileOperationRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.fileOperationInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_FILE_OPERATION_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("ファイル操作制限まわりの規則のIDが不正です。");
+  }
+  const rule = fileOperationRuleForId(id.trim());
+  return rule === null ? null : asFileOperationRuleInfo(rule);
+}
+
+/** 💡 ファイル操作制限まわりの形式と上限を返す。 */
+function getFileOperationFormat(
+  entry: RunningExtension,
+): ExtensionFileOperationFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.fileOperationInfo");
+  return {
+    fields: FILE_OPERATION_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: FILE_OPERATION_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_FILE_OPERATION_RULES_RETURNED,
+    maxRuleIdChars: MAX_FILE_OPERATION_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 ファイル操作制限まわりの規則の件数を分類で集計する。 */
+function getFileOperationCounts(
+  entry: RunningExtension,
+): ExtensionFileOperationCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.fileOperationInfo");
+  const counts: ExtensionFileOperationCounts = {
+    total: FILE_OPERATION_RULES.length,
+    byCategory: { boundary: 0, read: 0, write: 0, list: 0, access: 0 },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of FILE_OPERATION_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のファイル操作可否を返す。ワークスペースの場所・
+ * 💡 本文・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getFileOperationSelf(
+  entry: RunningExtension,
+): ExtensionFileOperationSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.fileOperationInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canRead: entry.info.capabilities.includes("workspace.read"),
+    canWrite: entry.info.capabilities.includes("workspace.write"),
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -11156,6 +11349,21 @@ async function handleApiCall(
     }
     case "workbench.getStorageSelf": {
       return getStorageSelf(entry);
+    }
+    case "workbench.getFileOperationRules": {
+      return getFileOperationRules(entry, args);
+    }
+    case "workbench.getFileOperationRule": {
+      return getFileOperationRule(entry, args);
+    }
+    case "workbench.getFileOperationFormat": {
+      return getFileOperationFormat(entry);
+    }
+    case "workbench.getFileOperationCounts": {
+      return getFileOperationCounts(entry);
+    }
+    case "workbench.getFileOperationSelf": {
+      return getFileOperationSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

@@ -22,6 +22,10 @@ import {
   assertNewWorkspacePath,
   assertWorkspacePath,
 } from "./path-security.ts";
+import {
+  FILE_OPERATION_LIMITS,
+  FILE_OPERATION_SKIPPED_DIRS,
+} from "../../shared/file-operation-info.ts";
 
 export type FileEntry = {
   name: string;
@@ -63,23 +67,16 @@ export type ReplaceResult = {
 };
 
 /** 💡 Files larger than this are refused, on read, stat and write. */
-export const MAX_FILE_SIZE = 20_000_000;
+export const MAX_FILE_SIZE = FILE_OPERATION_LIMITS.readFileBytes;
 
 const MAX_LIST_ENTRIES = 1000;
-const MAX_SEARCH_FILES = 2000;
+const MAX_SEARCH_FILES = FILE_OPERATION_LIMITS.listFiles;
 const MAX_SEARCH_MATCHES = 500;
 const MAX_SEARCH_FILE_BYTES = 1_000_000;
-const MAX_WALK_DEPTH = 12;
+const MAX_WALK_DEPTH = FILE_OPERATION_LIMITS.walkDepth;
 
 /** 💡 Directories the file walk never descends into. */
-const SKIPPED_DIRS = new Set([
-  ".git",
-  "node_modules",
-  "out",
-  "dist",
-  "release",
-  ".touwa",
-]);
+const SKIPPED_DIRS = new Set(FILE_OPERATION_SKIPPED_DIRS);
 
 function toPosix(relativePath: string): string {
   return relativePath.split(path.sep).join("/");
@@ -295,7 +292,7 @@ export async function writeWorkspaceFile(
 ): Promise<FileSnapshot> {
   if (
     typeof content !== "string" ||
-    Buffer.byteLength(content, "utf8") > MAX_FILE_SIZE
+    Buffer.byteLength(content, "utf8") > FILE_OPERATION_LIMITS.writeBytes
   ) {
     throw new Error("Invalid file content: file is too large.");
   }

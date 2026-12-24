@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.37.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.38.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -91,7 +91,7 @@ extensions/
 - `workbench.displayInfo` 権限（拡張API 1.27.0）では `await touwa.display.getSurfaces()` で通知・出力チャンネルなど表示系8件の上限と形式の一覧（分類で絞り込み可、最大100件）を、`await touwa.display.getSurface("output")` で1件を、`await touwa.display.getFormat()` で形式を取得できます。各項目にはこの拡張の現在の使用件数も含まれます。参照のみで、表示・変更はできません（表示そのものは `notifications` / `output` などの権限）
 - `workbench.editorInfo` 権限（拡張API 1.28.0）では `await touwa.editorInfo.getOperations()` でエディター・タブ操作7件の上限と形式の一覧（分類で絞り込み可、最大100件）を、`await touwa.editorInfo.getOperation("getOpenTabs")` で1件を、`await touwa.editorInfo.getFormat()` で形式を取得できます。各項目にはこの拡張の現在の応答待ち件数も含まれます。参照のみで、操作はできません（操作そのものは `editor` / `tabs` 権限）
 - `workbench.operationInfo` 権限（拡張API 1.29.0）では `await touwa.workbenchInfo.getOperations()` でワークベンチ操作17件の上限と形式の一覧（分類で絞り込み可、最大100件）を、`await touwa.workbenchInfo.getOperation("runTask")` で1件を、`await touwa.workbenchInfo.getFormat()` で形式を取得できます。各項目にはこの拡張の現在の関連件数も含まれます。参照のみで、操作はできません（操作そのものは `workbench.commands` / `workbench.tasks` などの権限）
-- `workbench.permissionInfo` 権限（拡張API 1.30.0）では `await touwa.permissionInfo.getAll()` で権限カタログ57件の一覧（分類・導入版・宣言有無で絞り込み可、最大100件）を、`await touwa.permissionInfo.get("commands")` で1件を、`await touwa.permissionInfo.getFormat()` で形式を取得できます。各項目にはこの拡張が宣言しているかも含まれます。参照のみで、権限の付与・剥奪はできません
+- `workbench.permissionInfo` 権限（拡張API 1.30.0）では `await touwa.permissionInfo.getAll()` で権限カタログ58件の一覧（分類・導入版・宣言有無で絞り込み可、最大100件）を、`await touwa.permissionInfo.get("commands")` で1件を、`await touwa.permissionInfo.getFormat()` で形式を取得できます。各項目にはこの拡張が宣言しているかも含まれます。参照のみで、権限の付与・剥奪はできません
 - `workbench.manifestInfo` 権限（拡張API 1.31.0）では `await touwa.manifestInfo.getAll()` でマニフェスト宣言11項目の一覧（分類・必須・宣言有無で絞り込み可、最大100件）を、`await touwa.manifestInfo.get("capabilities")` で1件を、`await touwa.manifestInfo.getFormat()` で形式を取得できます。各項目には上限・形式とこの拡張の宣言状況も含まれます。参照のみで、宣言は変更できません
 - `workbench.compatibilityInfo` 権限（拡張API 1.32.0）では `await touwa.compatibilityInfo.getAll()` で互換判定の規則13件の一覧（分類で絞り込み可、最大100件）を、`await touwa.compatibilityInfo.get("range.caret")` で1件を、`await touwa.compatibilityInfo.getFormat()` で形式を、`await touwa.compatibilityInfo.getSelf()` でこの拡張自身の判定結果（本体版・拡張API版・要件・状態・理由）を取得できます。参照のみで、判定結果や宣言は変更できません
 - `workbench.activationInfo` 権限（拡張API 1.33.0）では `await touwa.activationInfo.getAll()` で有効化まわりの規則15件の一覧（分類で絞り込み可、最大100件）を、`await touwa.activationInfo.get("lifecycle.activate")` で1件を、`await touwa.activationInfo.getFormat()` で形式を、`await touwa.activationInfo.getSelf()` でこの拡張自身の有効化状態（ready・activationEvents・登録／宣言コマンド件数・起動を止める理由）を取得できます。参照のみで、有効化・無効化はできません。`activationEvents` の宣言自体では起動せず、明示的有効化が前提です
@@ -99,6 +99,7 @@ extensions/
 - `workbench.startupInfo` 権限（拡張API 1.35.0）では `await touwa.startupInfo.getAll()` で拡張ホストの起動制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.startupInfo.get("launch.activationTimeout")` で1件を、`await touwa.startupInfo.getFormat()` で形式を、`await touwa.startupInfo.getSelf()` でこの拡張自身の起動状態（起動を止める理由・activate の待ち時間と入口の上限・ログ件数）を取得できます。参照のみで、起動条件や上限は変更できません
 - `workbench.responseInfo` 権限（拡張API 1.36.0）では `await touwa.responseInfo.getAll()` で拡張ホストの応答制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.responseInfo.get("timeout.invoke")` で1件を、`await touwa.responseInfo.getFormat()` で形式を、`await touwa.responseInfo.getSelf()` でこの拡張自身の応答待ち状態（実行の待ち時間・応答待ち件数）を取得できます。参照のみで、応答条件や上限は変更できません
 - `workbench.storageInfo` 権限（拡張API 1.37.0）では `await touwa.storageInfo.getAll()` で拡張の保存制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.storageInfo.get("configuration.entries")` で1件を、`await touwa.storageInfo.getFormat()` で形式を、`await touwa.storageInfo.getSelf()` でこの拡張自身の保存状態（保管と暗号化の利用可否・設定と秘密情報の件数）を取得できます。参照のみで、保存条件や上限は変更できません
+- `workbench.fileOperationInfo` 権限（拡張API 1.38.0）では `await touwa.fileOperationInfo.getAll()` で拡張のファイル操作制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.fileOperationInfo.get("write.size")` で1件を、`await touwa.fileOperationInfo.getFormat()` で形式を、`await touwa.fileOperationInfo.getSelf()` でこの拡張自身のファイル操作可否（ワークスペースの有無・読み書き権限の宣言有無）を取得できます。参照のみで、制限は変更できません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

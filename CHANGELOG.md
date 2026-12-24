@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.45.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.38.0`）: `workbench.fileOperationInfo` 権限に対応するファイル操作制限の情報APIを追加。`touwa.fileOperationInfo.getAll(options?)` は拡張のファイル操作制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.fileOperationInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.fileOperationInfo.getSelf()` はこの拡張自身のファイル操作可否 `{ scope, ready, running, hasWorkspace, canRead, canWrite, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は相対パス・シンボリックリンク・新規ファイルの親フォルダー・ワークスペースの要否、読み取りの対象・大きさ・文字コード、書き込みの大きさ・原子的な置き換え・文字コード・保存イベント、一覧の件数と深さ・除外規則、権限ごとの分離・提供していない操作・Main側での境界検証で、ワークスペースの場所・本文・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは58件
+
+### Changed
+
+- ファイル操作制限まわりの上限（読み取り・書き込みの大きさ、一覧の件数と深さ、除外フォルダー）を `src/shared/file-operation-info.ts` へ集約し、Main 側の読み書き・一覧も同じ値を参照するよう統一。互換判定の情報の例を本体 `1.45.0`・拡張API `~1.38.0` / `1.38.x` へ追随
+
 ## [1.44.0] - 2026-12-24
 
 ### Added
