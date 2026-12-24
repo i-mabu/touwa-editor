@@ -49,6 +49,8 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "startDebugging",
   "createStatusBarItem",
   "showQuickPick",
+  "showInputBox",
+  "withProgress",
   "onDidSaveTextDocument",
   "onDidChangeWorkspace",
 ]);
@@ -66,6 +68,10 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "quickpick",
   "invokeStatusBarItem",
   "resolveQuickPick",
+  "inputbox",
+  "progress",
+  "resolveInputBox",
+  "cancelProgress",
   "emitExtensionEvent",
   "ExtensionHostServices",
 ]);
@@ -79,6 +85,10 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:runStatusBarItem",
   "extensions:quickPick",
   "extensions:quickPickResult",
+  "extensions:inputBox",
+  "extensions:inputBoxResult",
+  "extensions:progress",
+  "extensions:progressCancel",
   "settings:get",
   "settings:set",
 ]);
@@ -95,6 +105,16 @@ requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
 ]);
 
 requireTokens("src/renderer/components/SettingsPanel.tsx", ["SettingsPanel"]);
+
+requireTokens("src/renderer/components/ExtensionInputBox.tsx", [
+  "ExtensionInputBox",
+  "password",
+]);
+
+requireTokens("src/renderer/components/ExtensionProgress.tsx", [
+  "ExtensionProgress",
+  "cancellable",
+]);
 
 requireTokens("src/renderer/App.tsx", [
   "extensions",

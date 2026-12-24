@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.2.0");
+  assert.equal(EXTENSION_API_VERSION, "1.3.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -176,6 +176,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workspace.events",
       "statusbar",
       "quickpick",
+      "inputbox",
+      "progress",
     ],
   );
   assert.deepEqual(
@@ -189,6 +191,12 @@ test("extension API version is independent and capabilities are catalogued", () 
       (capability) => capability.since === "1.2.0",
     ).map((capability) => capability.id),
     ["quickpick"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.3.0",
+    ).map((capability) => capability.id),
+    ["inputbox", "progress"],
   );
 });
 
@@ -224,7 +232,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.2\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.3\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -421,11 +429,13 @@ test("colorTheme setting validates ids and migrates legacy names", async () => {
 
 // 🧩 Extension Host: 明示的に有効化された拡張だけを子プロセスで実行する。
 import {
+  cancelProgress,
   emitExtensionEvent,
   extensionStartBlocker,
   invokeExtensionCommand,
   invokeStatusBarItem,
   loadEnabledExtensions,
+  resolveInputBox,
   resolveQuickPick,
   resolveExtensionEntry,
   saveEnabledExtensions,
@@ -1157,5 +1167,212 @@ test("quick pick and status bar command are capability gated", async () => {
     );
   } finally {
     stopExtension("user", "nopick-ext");
+  }
+});
+
+// 🧩 入力ボックスと進捗表示（拡張API 1.3.0）。
+test("input box and progress resolve with cancellation", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "input-ext",
+    version: "1.0.0",
+    apiVersion: "^1.3.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "input.ask", title: "Ask" },
+        { command: "input.secret", title: "Secret" },
+        { command: "input.work", title: "Work" },
+        { command: "input.bad", title: "Bad" },
+      ],
+    },
+    capabilities: ["commands", "inputbox", "progress"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("input.ask", async () => {
+         const value = await touwa.window.showInputBox({
+           prompt: "名前を入力",
+           placeHolder: "name",
+           value: "initial",
+         });
+         return value === null ? "cancelled" : "got:" + value;
+       });
+       touwa.commands.registerCommand("input.secret", async () => {
+         const value = await touwa.window.showInputBox({
+           prompt: "合言葉",
+           password: true,
+         });
+         return value === null ? "cancelled" : "length:" + value.length;
+       });
+       touwa.commands.registerCommand("input.work", async () => {
+         return touwa.window.withProgress(
+           { title: "処理中", cancellable: true },
+           async (progress, token) => {
+             let cancelled = false;
+             token.onCancellationRequested(() => {
+               cancelled = true;
+             });
+             await progress.report({ message: "開始", increment: 40 });
+             for (let i = 0; i < 100 && !token.isCancellationRequested; i++) {
+               await new Promise((resolve) => setTimeout(resolve, 10));
+             }
+             await progress.report({ increment: 80 });
+             return cancelled && token.isCancellationRequested
+               ? "cancelled"
+               : "done";
+           },
+         );
+       });
+       touwa.commands.registerCommand("input.bad", async () => {
+         await touwa.window.withProgress({ title: "x" }, async (progress) => {
+           await progress.report({ increment: 101 });
+         });
+         return "reported";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "input-ext",
+    "1.10.0",
+  );
+  const inputRequests = [];
+  const progressSnapshots = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 11,
+    onNotification: () => {},
+    onInputBox: (request) => inputRequests.push(request),
+    onProgress: (items) => progressSnapshots.push(items),
+  });
+  const waitFor = async (predicate, label) => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const found = predicate();
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(label + " did not arrive");
+  };
+  try {
+    // 💡 通常入力。別ウィンドウからは解決できない。
+    const asked = invokeExtensionCommand("user", "input-ext", "input.ask");
+    const request = await waitFor(
+      () => inputRequests.find((entry) => entry !== null),
+      "input box",
+    );
+    assert.equal(request.prompt, "名前を入力");
+    assert.equal(request.value, "initial");
+    assert.equal(request.password, false);
+    assert.equal(resolveInputBox(99, request.requestId, "nope"), false);
+    assert.equal(resolveInputBox(11, request.requestId, "touwa"), true);
+    assert.equal(await asked, "got:touwa");
+    inputRequests.length = 0;
+
+    // 💡 パスワード入力は伏せ字指定で届き、キャンセルは null。
+    const secret = invokeExtensionCommand("user", "input-ext", "input.secret");
+    const secretRequest = await waitFor(
+      () => inputRequests.find((entry) => entry !== null),
+      "password input box",
+    );
+    assert.equal(secretRequest.password, true);
+    assert.equal(resolveInputBox(11, secretRequest.requestId, null), true);
+    assert.equal(await secret, "cancelled");
+    inputRequests.length = 0;
+
+    // 💡 進捗表示とキャンセル通知。割合は100で頭打ちになる。
+    const work = invokeExtensionCommand("user", "input-ext", "input.work");
+    const shown = await waitFor(
+      () =>
+        progressSnapshots
+          .flat()
+          .find((item) => item.title === "処理中" && item.percent === 40),
+      "progress",
+    );
+    assert.equal(shown.cancellable, true);
+    assert.equal(shown.message, "開始");
+    assert.equal(cancelProgress(99, shown.id), false);
+    assert.equal(cancelProgress(11, shown.id), true);
+    assert.equal(cancelProgress(11, shown.id), false);
+    assert.equal(await work, "cancelled");
+    const capped = progressSnapshots
+      .flat()
+      .filter((item) => item.id === shown.id)
+      .at(-1);
+    assert.equal(capped.percent, 100);
+    assert.deepEqual(progressSnapshots.at(-1), []);
+
+    // 💡 不正な increment は拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "input-ext", "input.bad"),
+      /increment/,
+    );
+  } finally {
+    stopExtension("user", "input-ext");
+  }
+});
+
+test("input box and progress are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noinput-ext",
+    version: "1.0.0",
+    apiVersion: "^1.3.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "noinput.ask", title: "Ask" },
+        { command: "noinput.work", title: "Work" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("noinput.ask", async () => {
+         await touwa.window.showInputBox({ prompt: "x" });
+         return "shown";
+       });
+       touwa.commands.registerCommand("noinput.work", async () => {
+         await touwa.window.withProgress({ title: "x" }, async () => {});
+         return "done";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "noinput-ext",
+    "1.10.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 12,
+    onNotification: () => {},
+    onInputBox: () => {},
+    onProgress: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "noinput-ext", "noinput.ask"),
+      /inputbox/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "noinput-ext", "noinput.work"),
+      /progress/,
+    );
+  } finally {
+    stopExtension("user", "noinput-ext");
   }
 });

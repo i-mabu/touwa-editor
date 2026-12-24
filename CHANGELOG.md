@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.10.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.3.0`）: `inputbox` 権限に対応する `touwa.window.showInputBox({ prompt, placeHolder, value, password })`（確定で入力文字列、キャンセルは `null`、`password: true` で表示を伏せる）と、`progress` 権限に対応する `touwa.window.withProgress({ title, cancellable }, task)`（`progress.report({ message, increment })`、`token.isCancellationRequested` / `token.onCancellationRequested` つき、拡張ごとに最大4件）を追加
+- 入力ボックスのUI（Enter確定・Escキャンセル）と、右下の非モーダル進捗表示（割合バー／不定表示、キャンセルボタン）を追加し、拡張パネルへ進捗表示の状態を表示
+
+### Changed
+
+- 入力値は要求した拡張だけへ返し、ログや他拡張へ渡さない。表示文字列は制御文字を除いて上限で切り、入力は4096文字まで。クイックピックと入力ボックスは同じウィンドウで同時に1件だけ表示し、無効化・ホスト終了・120秒経過でキャンセルとして閉じる
+- 進捗の割合は `increment` の累計を100で頭打ちにし、キャンセルは所有ウィンドウから `cancellable` なものだけに通知する。進捗表示は自分が開始したものだけ操作でき、無効化・ホスト終了で消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.9.0] - 2026-12-24
 
 ### Added

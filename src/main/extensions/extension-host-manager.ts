@@ -88,6 +88,33 @@ export type ExtensionQuickPickRequest = {
   items: ExtensionQuickPickItem[];
 };
 
+/**
+ * 💡 入力ボックスの表示要求。初期値は拡張が指定したものだけで、
+ * 💡 入力結果は要求した拡張だけへ返し、ログへは残さない。
+ */
+export type ExtensionInputBoxRequest = {
+  requestId: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  prompt: string;
+  placeHolder: string;
+  value: string;
+  password: boolean;
+};
+
+/** 💡 進捗表示の現在形。所有ウィンドウへそのまま渡す。 */
+export type ExtensionProgressItem = {
+  id: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  title: string;
+  message: string;
+  // 💡 0〜100 の累計。increment 未指定の間は null（不定）。
+  percent: number | null;
+  cancellable: boolean;
+  cancelled: boolean;
+};
+
 /** 💡 ステータスバー項目の変化。所有ウィンドウへそのまま渡す。 */
 export type ExtensionStatusBarChange = {
   extensionId: string;
@@ -114,6 +141,7 @@ export type ExtensionHostState = {
   terminals: ExtensionTerminalInfo[];
   debugging: boolean;
   statusBarItems: ExtensionStatusBarItem[];
+  progressItems: ExtensionProgressItem[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -154,6 +182,14 @@ type RunningExtension = {
   onNotification: (notification: ExtensionNotification) => void;
   onStatusBarChange: (change: ExtensionStatusBarChange) => void;
   onQuickPick: ((request: ExtensionQuickPickRequest | null) => void) | null;
+  onInputBox: ((request: ExtensionInputBoxRequest | null) => void) | null;
+  onProgress: ((items: ExtensionProgressItem[]) => void) | null;
+  progressItems: Map<number, ExtensionProgressItem>;
+  pendingInputBox: {
+    requestId: number;
+    resolve: (value: unknown) => void;
+    timer: NodeJS.Timeout;
+  } | null;
   pendingQuickPick: {
     requestId: number;
     canPickMany: boolean;
@@ -190,9 +226,19 @@ const MAX_QUICK_PICK_DETAIL_CHARS = 512;
 const MAX_QUICK_PICK_PLACEHOLDER_CHARS = 128;
 const MAX_QUICK_PICK_VALUE_CHARS = 1024;
 const QUICK_PICK_TIMEOUT_MS = 120_000;
+const MAX_INPUT_BOX_PROMPT_CHARS = 128;
+const MAX_INPUT_BOX_PLACEHOLDER_CHARS = 128;
+const MAX_INPUT_BOX_VALUE_CHARS = 1024;
+const MAX_INPUT_BOX_RESULT_CHARS = 4096;
+const INPUT_BOX_TIMEOUT_MS = 120_000;
+const MAX_PROGRESS_ITEMS_PER_EXTENSION = 4;
+const MAX_PROGRESS_TITLE_CHARS = 128;
+const MAX_PROGRESS_MESSAGE_CHARS = 256;
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
+let nextInputBoxRequestId = 1;
+let nextProgressId = 1;
 const lastErrors = new Map<string, string>();
 
 /** 💡 拡張の同一性キー。同じ ID でもスコープが違えば別物として扱う。 */
@@ -450,6 +496,69 @@ function settleQuickPick(
   return true;
 }
 
+
+/** 💡 表示中の入力ボックスを閉じ、待っている拡張へ結果を返す。 */
+function settleInputBox(
+  entry: RunningExtension,
+  result: unknown,
+): boolean {
+  const pending = entry.pendingInputBox;
+  if (pending === null) return false;
+  entry.pendingInputBox = null;
+  clearTimeout(pending.timer);
+  try {
+    entry.onInputBox?.(null);
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+  pending.resolve(result);
+  return true;
+}
+
+/** 💡 同じウィンドウでモーダル（クイックピック／入力ボックス）が表示中か。 */
+function modalBusy(ownerId: number): boolean {
+  for (const other of running.values()) {
+    if (
+      other.ownerId === ownerId &&
+      (other.pendingQuickPick !== null || other.pendingInputBox !== null)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 💡 自分が開始した進捗表示だけを操作できるようにする。 */
+function requireOwnedProgress(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionProgressItem {
+  const item =
+    typeof id === "number" ? entry.progressItems.get(id) : undefined;
+  if (item === undefined) {
+    throw new Error("この拡張が開始した進捗表示ではありません。");
+  }
+  return item;
+}
+
+/** 💡 所有ウィンドウの進捗表示一覧を配信する。 */
+function notifyProgress(ownerId: number): void {
+  const items: ExtensionProgressItem[] = [];
+  let callback: RunningExtension["onProgress"] = null;
+  for (const entry of running.values()) {
+    if (entry.ownerId !== ownerId) continue;
+    if (callback === null) callback = entry.onProgress;
+    for (const item of entry.progressItems.values()) {
+      items.push({ ...item });
+    }
+  }
+  try {
+    callback?.(items);
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
 /** 💡 ステータスバー項目の現在形を所有ウィンドウへ知らせる。 */
 function notifyStatusBarChange(entry: RunningExtension): void {
   try {
@@ -504,8 +613,13 @@ function asBreakpoints(value: unknown): ExtensionBreakpoint[] {
  * 💡 ステータスバー項目も消し、無効化・ホスト終了のどちらでも残さない。
  */
 function cleanupEntryResources(entry: RunningExtension): void {
-  // 💡 表示中のクイックピックはキャンセルとして閉じる。
+  // 💡 表示中のクイックピック・入力ボックスはキャンセルとして閉じる。
   settleQuickPick(entry, null);
+  settleInputBox(entry, null);
+  if (entry.progressItems.size > 0) {
+    entry.progressItems.clear();
+    notifyProgress(entry.ownerId);
+  }
   if (entry.statusBarItems.size > 0) {
     entry.statusBarItems.clear();
     notifyStatusBarChange(entry);
@@ -764,11 +878,9 @@ async function handleApiCall(
       if (entry.onQuickPick === null) {
         throw new Error("この環境ではクイックピックを利用できません。");
       }
-      // 💡 同じウィンドウでは同時に1件だけ表示する。
-      for (const other of running.values()) {
-        if (other.ownerId === entry.ownerId && other.pendingQuickPick) {
-          throw new Error("クイックピックが既に表示されています。");
-        }
+      // 💡 同じウィンドウではモーダルを同時に1件だけ表示する。
+      if (modalBusy(entry.ownerId)) {
+        throw new Error("クイックピックが既に表示されています。");
       }
       const items = asQuickPickItems(args.items);
       if (
@@ -813,6 +925,118 @@ async function handleApiCall(
           settleQuickPick(entry, null);
         }
       });
+    }
+    case "inputbox.show": {
+      requireCapability(entry, "inputbox");
+      if (entry.onInputBox === null) {
+        throw new Error("この環境では入力ボックスを利用できません。");
+      }
+      if (modalBusy(entry.ownerId)) {
+        throw new Error("入力ボックスが既に表示されています。");
+      }
+      if (
+        args.password !== undefined &&
+        typeof args.password !== "boolean"
+      ) {
+        throw new Error("入力ボックスの password が不正です。");
+      }
+      const initialValue = String(args.value ?? "");
+      if (initialValue.length > MAX_INPUT_BOX_VALUE_CHARS) {
+        throw new Error("入力ボックスの初期値が長すぎます。");
+      }
+      const requestId = nextInputBoxRequestId;
+      nextInputBoxRequestId += 1;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          settleInputBox(entry, null);
+        }, INPUT_BOX_TIMEOUT_MS);
+        timer.unref();
+        entry.pendingInputBox = { requestId, resolve, timer };
+        try {
+          entry.onInputBox?.({
+            requestId,
+            extensionId: entry.info.id,
+            scope: entry.info.scope,
+            prompt: sanitizeStatusBarText(
+              args.prompt,
+              MAX_INPUT_BOX_PROMPT_CHARS,
+            ),
+            placeHolder: sanitizeStatusBarText(
+              args.placeHolder,
+              MAX_INPUT_BOX_PLACEHOLDER_CHARS,
+            ),
+            value: initialValue,
+            password: args.password === true,
+          });
+        } catch {
+          settleInputBox(entry, null);
+        }
+      });
+    }
+    case "progress.start": {
+      requireCapability(entry, "progress");
+      if (entry.onProgress === null) {
+        throw new Error("この環境では進捗表示を利用できません。");
+      }
+      if (entry.progressItems.size >= MAX_PROGRESS_ITEMS_PER_EXTENSION) {
+        throw new Error(
+          `進捗表示は拡張ごとに最大 ${MAX_PROGRESS_ITEMS_PER_EXTENSION} 件までです。`,
+        );
+      }
+      if (
+        args.cancellable !== undefined &&
+        typeof args.cancellable !== "boolean"
+      ) {
+        throw new Error("進捗表示の cancellable が不正です。");
+      }
+      const id = nextProgressId;
+      nextProgressId += 1;
+      const item: ExtensionProgressItem = {
+        id,
+        extensionId: entry.info.id,
+        scope: entry.info.scope,
+        title: sanitizeStatusBarText(args.title, MAX_PROGRESS_TITLE_CHARS),
+        message: "",
+        percent: null,
+        cancellable: args.cancellable === true,
+        cancelled: false,
+      };
+      entry.progressItems.set(id, item);
+      notifyProgress(entry.ownerId);
+      return { id };
+    }
+    case "progress.report": {
+      requireCapability(entry, "progress");
+      const item = requireOwnedProgress(entry, args.id);
+      if (args.message !== undefined) {
+        item.message = sanitizeStatusBarText(
+          args.message,
+          MAX_PROGRESS_MESSAGE_CHARS,
+        );
+      }
+      if (args.increment !== undefined) {
+        if (
+          typeof args.increment !== "number" ||
+          !Number.isFinite(args.increment) ||
+          args.increment < 0 ||
+          args.increment > 100
+        ) {
+          throw new Error("進捗表示の increment が不正です。");
+        }
+        item.percent = Math.min(
+          100,
+          (item.percent ?? 0) + args.increment,
+        );
+      }
+      notifyProgress(entry.ownerId);
+      return { ...item };
+    }
+    case "progress.end": {
+      requireCapability(entry, "progress");
+      const item = requireOwnedProgress(entry, args.id);
+      entry.progressItems.delete(item.id);
+      notifyProgress(entry.ownerId);
+      return true;
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
@@ -894,6 +1118,8 @@ export async function startExtension(options: {
   onNotification: (notification: ExtensionNotification) => void;
   onStatusBarChange?: (change: ExtensionStatusBarChange) => void;
   onQuickPick?: (request: ExtensionQuickPickRequest | null) => void;
+  onInputBox?: (request: ExtensionInputBoxRequest | null) => void;
+  onProgress?: (items: ExtensionProgressItem[]) => void;
   services?: ExtensionHostServices;
 }): Promise<ExtensionHostState> {
   const { info } = options;
@@ -932,6 +1158,10 @@ export async function startExtension(options: {
     onNotification: options.onNotification,
     onStatusBarChange: options.onStatusBarChange ?? (() => {}),
     onQuickPick: options.onQuickPick ?? null,
+    onInputBox: options.onInputBox ?? null,
+    onProgress: options.onProgress ?? null,
+    progressItems: new Map(),
+    pendingInputBox: null,
     pendingQuickPick: null,
   };
   running.set(key, entry);
@@ -1193,6 +1423,56 @@ export function resolveQuickPick(
   return false;
 }
 
+
+/**
+ * 💡 入力ボックスの結果を受け取る。所有ウィンドウからだけ受け付け、
+ * 💡 値は要求した拡張だけへ返し、ログや他拡張へは渡さない。
+ * 💡 value が null ならキャンセル。
+ */
+export function resolveInputBox(
+  ownerId: number,
+  requestId: number,
+  value: string | null,
+): boolean {
+  if (value !== null && value.length > MAX_INPUT_BOX_RESULT_CHARS) {
+    return false;
+  }
+  for (const entry of running.values()) {
+    const pending = entry.pendingInputBox;
+    if (
+      entry.ownerId !== ownerId ||
+      pending === null ||
+      pending.requestId !== requestId
+    ) {
+      continue;
+    }
+    return settleInputBox(entry, value);
+  }
+  return false;
+}
+
+/**
+ * 💡 進捗表示のキャンセル要求。所有ウィンドウからだけ受け付け、
+ * 💡 cancellable なものだけを対象に拡張へ通知する。
+ */
+export function cancelProgress(ownerId: number, progressId: number): boolean {
+  for (const entry of running.values()) {
+    if (entry.ownerId !== ownerId) continue;
+    const item = entry.progressItems.get(progressId);
+    if (item === undefined) continue;
+    if (!item.cancellable || item.cancelled) return false;
+    item.cancelled = true;
+    notifyProgress(ownerId);
+    try {
+      entry.child.send({ type: "progressCancel", progressId });
+    } catch {
+      // 💡 既に切れているホストへは通知できないまま進む。
+    }
+    return true;
+  }
+  return false;
+}
+
 /** 💡 拡張の現在の実行状態を返す。 */
 export function stateOf(key: string, enabled: boolean): ExtensionHostState {
   const entry = running.get(key);
@@ -1204,6 +1484,9 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
     debugging: entry?.debugging === true,
     statusBarItems: entry
       ? [...entry.statusBarItems.values()].map((item) => ({ ...item }))
+      : [],
+    progressItems: entry
+      ? [...entry.progressItems.values()].map((item) => ({ ...item }))
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],
     error: entry?.error ?? lastErrors.get(key) ?? null,

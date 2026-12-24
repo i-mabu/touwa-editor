@@ -16,6 +16,8 @@ import {
 } from "./components/CommandPalette.tsx";
 import { DebugPanel } from "./components/DebugPanel.tsx";
 import { Explorer } from "./components/Explorer.tsx";
+import { ExtensionInputBox } from "./components/ExtensionInputBox.tsx";
+import { ExtensionProgress } from "./components/ExtensionProgress.tsx";
 import { ExtensionQuickPick } from "./components/ExtensionQuickPick.tsx";
 import { ExtensionsPanel } from "./components/ExtensionsPanel.tsx";
 import { GitPanel } from "./components/GitPanel.tsx";
@@ -168,6 +170,18 @@ export default function App() {
       Parameters<typeof window.touwa.extensions.onQuickPick>[0]
     >[0]
   >(null);
+  // 🧩 拡張が表示を要求した入力ボックス（同時に1件だけ）。
+  const [extensionInputBox, setExtensionInputBox] = useState<
+    Parameters<
+      Parameters<typeof window.touwa.extensions.onInputBox>[0]
+    >[0]
+  >(null);
+  // 🧩 拡張の進捗表示（非モーダル、複数可）。
+  const [extensionProgress, setExtensionProgress] = useState<
+    Parameters<
+      Parameters<typeof window.touwa.extensions.onProgress>[0]
+    >[0]
+  >([]);
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -759,6 +773,22 @@ export default function App() {
     () =>
       window.touwa.extensions.onQuickPick((request) => {
         setExtensionQuickPick(request);
+      }),
+    [],
+  );
+
+  useEffect(
+    () =>
+      window.touwa.extensions.onInputBox((request) => {
+        setExtensionInputBox(request);
+      }),
+    [],
+  );
+
+  useEffect(
+    () =>
+      window.touwa.extensions.onProgress((items) => {
+        setExtensionProgress(items);
       }),
     [],
   );
@@ -1525,6 +1555,27 @@ export default function App() {
           }}
         />
       )}
+      {extensionInputBox !== null && (
+        <ExtensionInputBox
+          key={extensionInputBox.requestId}
+          request={extensionInputBox}
+          onResult={(value) => {
+            const requestId = extensionInputBox.requestId;
+            setExtensionInputBox(null);
+            void window.touwa.extensions
+              .inputBoxResult(requestId, value)
+              .catch((error: unknown) => setStatus(errorMessage(error)));
+          }}
+        />
+      )}
+      <ExtensionProgress
+        items={extensionProgress}
+        onCancel={(progressId) => {
+          void window.touwa.extensions
+            .cancelProgress(progressId)
+            .catch((error: unknown) => setStatus(errorMessage(error)));
+        }}
+      />
       {quickOpenOpen && (
         <QuickOpen
           files={quickOpenFiles}

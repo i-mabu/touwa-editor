@@ -1036,3 +1036,67 @@ button.problem-row:hover:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 🧩 拡張の入力ボックスと進捗表示 */
+.inputbox-prompt {
+  padding: 8px 10px 0;
+  color: var(--touwa-muted);
+  font-size: 12px;
+}
+
+.extension-progress-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 40;
+}
+
+.extension-progress {
+  width: 300px;
+  padding: 10px 12px;
+  border: 1px solid var(--touwa-border);
+  border-radius: 6px;
+  background: var(--touwa-surface, var(--touwa-bg));
+  color: var(--touwa-text);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.extension-progress-message {
+  color: var(--touwa-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extension-progress-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--touwa-border);
+  overflow: hidden;
+}
+
+.extension-progress-fill {
+  height: 100%;
+  background: var(--touwa-accent, #4da3ff);
+  transition: width 0.2s ease;
+}
+
+.extension-progress-bar.indeterminate .extension-progress-fill {
+  width: 40%;
+  animation: extension-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes extension-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}

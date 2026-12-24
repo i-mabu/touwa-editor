@@ -32,7 +32,8 @@
 - ✅ 拡張APIの拡大（`terminal.create` / `debug.start` 権限に対応するターミナル作成・デバッグ開始API、所有権つき）
 - ✅ 拡張APIのさらなる拡大（`workspace.events` 権限のイベント購読と `statusbar` 権限のステータスバー表示、拡張API `1.1.0`）
 - ✅ 拡張APIのさらなる拡大（ステータスバー項目のクリック操作と `quickpick` 権限のクイックピック、拡張API `1.2.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.2.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`inputbox` 権限の入力ボックスと `progress` 権限の進捗表示、拡張API `1.3.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.3.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

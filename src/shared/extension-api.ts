@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.2.0";
+export const EXTENSION_API_VERSION = "1.3.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -59,6 +59,16 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       id: "quickpick",
       since: "1.2.0",
       description: "クイックピックで利用者に選択させる",
+    },
+    {
+      id: "inputbox",
+      since: "1.3.0",
+      description: "入力ボックスで利用者に入力させる",
+    },
+    {
+      id: "progress",
+      since: "1.3.0",
+      description: "進捗表示を表示する",
     },
   ];
 

@@ -249,6 +249,21 @@ export function ExtensionsPanel({
                 .join(" / ")}
             </p>
           )}
+          {extension.host.progressItems.length > 0 && (
+            <p className="muted">
+              進捗表示:{" "}
+              {extension.host.progressItems
+                .map(
+                  (item) =>
+                    (item.title || "進捗") +
+                    (item.percent !== null
+                      ? ` ${Math.round(item.percent)}%`
+                      : "") +
+                    (item.cancelled ? "（キャンセル中）" : ""),
+                )
+                .join(" / ")}
+            </p>
+          )}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}

@@ -33,6 +33,8 @@ import {
   extensionKey,
   invokeExtensionCommand,
   invokeStatusBarItem,
+  cancelProgress,
+  resolveInputBox,
   resolveQuickPick,
   loadEnabledExtensions,
   saveEnabledExtensions,
@@ -42,6 +44,8 @@ import {
   stopExtensionsForOwner,
   type ExtensionBreakpoint,
   type ExtensionHostServices,
+  type ExtensionInputBoxRequest,
+  type ExtensionProgressItem,
   type ExtensionQuickPickRequest,
   type ExtensionStatusBarChange,
 } from "../extensions/extension-host-manager.ts";
@@ -569,6 +573,16 @@ export function registerIpc(options: { userDataPath: string }): void {
           sender.send("extensions:quickPick", request);
         }
       },
+      onInputBox: (request: ExtensionInputBoxRequest | null) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:inputBox", request);
+        }
+      },
+      onProgress: (items: ExtensionProgressItem[]) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:progress", items);
+        }
+      },
       services: extensionServices(sender),
     };
   }
@@ -714,6 +728,42 @@ export function registerIpc(options: { userDataPath: string }): void {
         requestId,
         indices as number[] | null,
       );
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:inputBoxResult",
+    async (event, requestId: unknown, value: unknown) => {
+      if (
+        typeof requestId !== "number" ||
+        !Number.isInteger(requestId) ||
+        requestId < 1
+      ) {
+        throw new Error("Invalid input box request.");
+      }
+      if (value !== null && (typeof value !== "string" || value.length > 4096)) {
+        throw new Error("Invalid input box value.");
+      }
+      // 💡 入力値は要求した拡張だけへ返し、ログへは残さない。
+      return resolveInputBox(
+        event.sender.id,
+        requestId,
+        value as string | null,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:progressCancel",
+    async (event, progressId: unknown) => {
+      if (
+        typeof progressId !== "number" ||
+        !Number.isInteger(progressId) ||
+        progressId < 1
+      ) {
+        throw new Error("Invalid progress id.");
+      }
+      return cancelProgress(event.sender.id, progressId);
     },
   );
 

@@ -156,6 +156,7 @@ export type ExtensionHostState = {
   terminals: { id: string; name: string; shell: string; mode: "pty" | "pipe" }[];
   debugging: boolean;
   statusBarItems: ExtensionStatusBarItem[];
+  progressItems: ExtensionProgressItem[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -176,6 +177,27 @@ export type ExtensionQuickPickRequest = {
   placeHolder: string;
   canPickMany: boolean;
   items: { label: string; description: string; detail: string }[];
+};
+
+export type ExtensionInputBoxRequest = {
+  requestId: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  prompt: string;
+  placeHolder: string;
+  value: string;
+  password: boolean;
+};
+
+export type ExtensionProgressItem = {
+  id: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  title: string;
+  message: string;
+  percent: number | null;
+  cancellable: boolean;
+  cancelled: boolean;
 };
 
 export type ExtensionStatusBarChange = {
@@ -419,6 +441,19 @@ const api = {
       indices: number[] | null,
     ): Promise<boolean> =>
       ipcRenderer.invoke("extensions:quickPickResult", requestId, indices),
+    onInputBox: (
+      callback: (event: ExtensionInputBoxRequest | null) => void,
+    ): (() => void) => subscribe("extensions:inputBox", callback),
+    inputBoxResult: (
+      requestId: number,
+      value: string | null,
+    ): Promise<boolean> =>
+      ipcRenderer.invoke("extensions:inputBoxResult", requestId, value),
+    onProgress: (
+      callback: (event: ExtensionProgressItem[]) => void,
+    ): (() => void) => subscribe("extensions:progress", callback),
+    cancelProgress: (progressId: number): Promise<boolean> =>
+      ipcRenderer.invoke("extensions:progressCancel", progressId),
   },
   settings: {
     get: (): Promise<SettingsLoadResult> => ipcRenderer.invoke("settings:get"),

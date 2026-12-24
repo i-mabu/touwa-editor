@@ -26,6 +26,7 @@ type HostMessage =
   | HostInit
   | { type: "invoke"; requestId: number; command: string; argsJson: string }
   | { type: "event"; eventType: string; payloadJson: string }
+  | { type: "progressCancel"; progressId: number }
   | { type: "deactivate" }
   | {
       type: "apiResponse";
@@ -48,6 +49,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
   const handlers = new Map();
   const eventHandlers = new Map();
   const pendingRegistrations = [];
+  const progressTasks = new Map();
   const timers = new Map();
   let nextTimerId = 1;
 
@@ -172,6 +174,70 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     return Object.freeze(item);
   };
 
+  const withProgress = async (options, task) => {
+    requireCapability("progress");
+    if (typeof task !== "function") {
+      throw new Error("進捗表示のタスクは関数で指定してください。");
+    }
+    const opts =
+      options && typeof options === "object" ? options : {};
+    const info = await callApi("progress.start", {
+      title: opts.title === undefined ? "" : String(opts.title),
+      cancellable: opts.cancellable === true,
+    });
+    const state = { cancelled: false, listeners: new Set() };
+    progressTasks.set(info.id, state);
+    const progress = Object.freeze({
+      report: (value) => {
+        requireCapability("progress");
+        const report =
+          value && typeof value === "object" ? value : {};
+        return callApi("progress.report", {
+          id: info.id,
+          message:
+            report.message === undefined
+              ? undefined
+              : String(report.message),
+          increment: report.increment,
+        });
+      },
+    });
+    const token = {};
+    Object.defineProperties(token, {
+      isCancellationRequested: {
+        enumerable: true,
+        get: () => state.cancelled,
+      },
+      onCancellationRequested: {
+        enumerable: true,
+        value: (listener) => {
+          if (typeof listener !== "function") {
+            throw new Error(
+              "キャンセル通知の受け手は関数で指定してください。",
+            );
+          }
+          if (state.cancelled) {
+            Promise.resolve().then(() => listener());
+          } else {
+            state.listeners.add(listener);
+          }
+          return Object.freeze({
+            dispose: () => {
+              state.listeners.delete(listener);
+            },
+          });
+        },
+      },
+    });
+    try {
+      return await task(progress, Object.freeze(token));
+    } finally {
+      progressTasks.delete(info.id);
+      state.listeners.clear();
+      await callApi("progress.end", { id: info.id }).catch(() => null);
+    }
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -241,6 +307,21 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           canPickMany: opts.canPickMany === true,
         });
       },
+      showInputBox: (options) => {
+        requireCapability("inputbox");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("inputbox.show", {
+          prompt: opts.prompt === undefined ? "" : String(opts.prompt),
+          placeHolder:
+            opts.placeHolder === undefined
+              ? ""
+              : String(opts.placeHolder),
+          value: opts.value === undefined ? "" : String(opts.value),
+          password: opts.password === true,
+        });
+      },
+      withProgress: (options, task) => withProgress(options, task),
       createTerminal: async (options) => {
         requireCapability("terminal.create");
         const name =
@@ -435,6 +516,22 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         }
       }
     },
+    dispatchProgressCancel: (progressId) => {
+      const state = progressTasks.get(progressId);
+      if (!state || state.cancelled) return;
+      state.cancelled = true;
+      for (const listener of [...state.listeners]) {
+        try {
+          listener();
+        } catch (error) {
+          bridge(
+            "log",
+            JSON.stringify({ level: "error", text: String(error) }),
+          ).catch(() => {});
+        }
+      }
+      state.listeners.clear();
+    },
     deactivate: async () => {
       const exported = moduleObject.exports;
       const deactivate =
@@ -446,6 +543,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       timers.clear();
       handlers.clear();
       eventHandlers.clear();
+      progressTasks.clear();
     },
     invoke: async (command, argsJson) => {
       const handler = handlers.get(command);
@@ -465,6 +563,7 @@ type BootstrapResult = {
   activate: () => Promise<void>;
   deactivate: () => Promise<void>;
   dispatchEvent: (eventType: string, payloadJson: string) => void;
+  dispatchProgressCancel: (progressId: number) => void;
   invoke: (command: string, argsJson: string) => Promise<string>;
 };
 
@@ -561,6 +660,10 @@ process.on("message", (message: HostMessage) => {
   }
   if (message.type === "event") {
     bootstrap?.dispatchEvent(message.eventType, message.payloadJson);
+    return;
+  }
+  if (message.type === "progressCancel") {
+    bootstrap?.dispatchProgressCancel(message.progressId);
     return;
   }
   if (message.type === "invoke") {
