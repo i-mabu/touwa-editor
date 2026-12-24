@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.39.0");
+  assert.equal(EXTENSION_API_VERSION, "1.40.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -227,6 +227,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.storageInfo",
       "workbench.fileOperationInfo",
       "workbench.searchInfo",
+      "workbench.languageFeatureInfo",
     ],
   );
   assert.deepEqual(
@@ -463,6 +464,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.searchInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.40.0",
+    ).map((capability) => capability.id),
+    ["workbench.languageFeatureInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -497,7 +504,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.39\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.40\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5486,9 +5493,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.39.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.40.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.searchInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.languageFeatureInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7015,18 +7022,18 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 59);
+    assert.equal(all.total, 60);
     assert.equal(all.truncated, false);
-    assert.equal(all.permissions.length, 59);
+    assert.equal(all.permissions.length, 60);
     assert.equal(all.permissions[0].id, "commands");
     assert.equal(all.permissions[0].category, "contribution");
     assert.equal(all.permissions[0].namespace, "commands");
     assert.equal(all.permissions[0].declared, true);
-    assert.equal(all.permissions.at(-1).id, "workbench.searchInfo");
-    assert.equal(all.permissions.at(-1).since, "1.39.0");
+    assert.equal(all.permissions.at(-1).id, "workbench.languageFeatureInfo");
+    assert.equal(all.permissions.at(-1).since, "1.40.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 31);
+    assert.equal(workbench.total, 32);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7054,10 +7061,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 59);
+    assert.equal(counts.total, 60);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 31,
+      storage: 2, editor: 3, workbench: 32,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7070,6 +7077,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.37.0"], 1);
     assert.equal(counts.bySince["1.38.0"], 1);
     assert.equal(counts.bySince["1.39.0"], 1);
+    assert.equal(counts.bySince["1.40.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7340,7 +7348,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.39.0",
+      extensionApiVersion: "1.40.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -8469,5 +8477,167 @@ test("search info is capability gated separately from other permissions", async 
     assert.equal(counts.total, 16);
   } finally {
     stopExtension("user", "nosearchinfo-ext");
+  }
+});
+
+// 📝 言語機能制限の情報（拡張API 1.40.0）。拡張の言語機能制限まわりの
+// 📝 規則とこの拡張自身の提供状況の参照のみで、絶対パスや文書本文や
+// 📝 他の拡張の状態は返さず、制限も変更できないこと。
+test("language feature info is read only and sanitized", async () => {
+  const base = tempDir();
+  fs.writeFileSync(path.join(base, "note.ts"), "zebra-token\n");
+  const manifest = {
+    name: "langfeatureinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.40.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "langfeatureinfo.all", title: "All" },
+        { command: "langfeatureinfo.completion", title: "Completion" },
+        { command: "langfeatureinfo.one", title: "One" },
+        { command: "langfeatureinfo.unknown", title: "Unknown" },
+        { command: "langfeatureinfo.format", title: "Format" },
+        { command: "langfeatureinfo.counts", title: "Counts" },
+        { command: "langfeatureinfo.self", title: "Self" },
+        { command: "langfeatureinfo.badLimit", title: "Bad Limit" },
+        { command: "langfeatureinfo.badCategory", title: "Bad Category" },
+        { command: "langfeatureinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: [
+      "commands", "languages", "workbench.languageFeatureInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.languages.registerCompletionItemProvider("typescript", () => [{ label: "zebra" }]);
+      touwa.languages.registerHoverProvider("typescript", () => "hover");
+      touwa.commands.registerCommand("langfeatureinfo.all", async () => touwa.languageFeatureInfo.getAll());
+      touwa.commands.registerCommand("langfeatureinfo.completion", async () => touwa.languageFeatureInfo.getAll({ category: "completion", maxResults: 2 }));
+      touwa.commands.registerCommand("langfeatureinfo.one", async () => touwa.languageFeatureInfo.get("completion.items"));
+      touwa.commands.registerCommand("langfeatureinfo.unknown", async () => touwa.languageFeatureInfo.get("completion.unknown"));
+      touwa.commands.registerCommand("langfeatureinfo.format", async () => touwa.languageFeatureInfo.getFormat());
+      touwa.commands.registerCommand("langfeatureinfo.counts", async () => touwa.languageFeatureInfo.getCounts());
+      touwa.commands.registerCommand("langfeatureinfo.self", async () => touwa.languageFeatureInfo.getSelf());
+      touwa.commands.registerCommand("langfeatureinfo.badLimit", async () => touwa.languageFeatureInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("langfeatureinfo.badCategory", async () => touwa.languageFeatureInfo.getAll({ category: "panel" }));
+      touwa.commands.registerCommand("langfeatureinfo.badId", async () => touwa.languageFeatureInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.47.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 137, onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "provider.kinds");
+    assert.equal(all.rules.at(-1).id, "access.capabilityGate");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const payload = all.rules.find((rule) => rule.id === "request.payload");
+    assert.deepEqual(payload.limits.map((limit) => [limit.name, limit.value]), [
+      ["wordChars", 256],
+      ["lineChars", 1024],
+      ["pathChars", 1024],
+      ["positionMax", 1000000],
+    ]);
+    const completion = await invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.completion");
+    assert.equal(completion.total, 3);
+    assert.equal(completion.rules.length, 2);
+    assert.equal(completion.truncated, true);
+    const one = await invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.one");
+    assert.equal(one.category, "completion");
+    assert.deepEqual(one.limits, [
+      { name: "completionItemsPerProvider", value: 200, unit: "count", description: "プロバイダーごとの補完候補" },
+      { name: "completionItemsTotal", value: 500, unit: "count", description: "集約後の補完候補" },
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "provider", "selector", "completion", "hover", "definition",
+      "request", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      provider: 3, selector: 2, completion: 3, hover: 2, definition: 2,
+      request: 3, access: 1,
+    });
+    assert.equal(counts.totalLimits, 23);
+    assert.equal(counts.totalExamples, 9);
+    const invoked = await invokeLanguageProviders(137, "completion", {
+      languageId: "typescript", relativePath: "note.ts", line: 1, column: 1,
+      word: "zebra", lineText: "zebra-token",
+    });
+    assert.equal(invoked.completions.length, 1);
+    const self = await invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.self");
+    assert.deepEqual(self, {
+      scope: "user",
+      ready: true,
+      running: true,
+      hasWorkspace: true,
+      canProvideLanguageFeatures: true,
+      providerCount: 2,
+      completionProviderCount: 1,
+      hoverProviderCount: 1,
+      definitionProviderCount: 0,
+      recentRequestCount: 1,
+      registeredCommandCount: 10,
+      declaredCommandCount: 10,
+      capabilityCount: 3,
+    });
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    assert.equal(JSON.stringify(self).includes("zebra"), false);
+    await assert.rejects(invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "langfeatureinfo-ext", "langfeatureinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "langfeatureinfo-ext");
+  }
+});
+
+test("language feature info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nolangfeatureinfo-ext", version: "1.0.0", apiVersion: "^1.40.0", main: "main.js",
+    contributes: { commands: [
+      { command: "nolangfeatureinfo.all", title: "All" },
+      { command: "nolangfeatureinfo.self", title: "Self" },
+      { command: "nolangfeatureinfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "languages", "workbench.searchInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("nolangfeatureinfo.all", async () => touwa.languageFeatureInfo.getAll());
+      touwa.commands.registerCommand("nolangfeatureinfo.self", async () => touwa.languageFeatureInfo.getSelf());
+      touwa.commands.registerCommand("nolangfeatureinfo.ok", async () => touwa.searchInfo.getCounts());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.47.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 138, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "nolangfeatureinfo-ext", "nolangfeatureinfo.all"), /workbench\.languageFeatureInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "nolangfeatureinfo-ext", "nolangfeatureinfo.self"), /workbench\.languageFeatureInfo/);
+    const counts = await invokeExtensionCommand("user", "nolangfeatureinfo-ext", "nolangfeatureinfo.ok");
+    assert.equal(counts.total, 16);
+  } finally {
+    stopExtension("user", "nolangfeatureinfo-ext");
   }
 });

@@ -69,7 +69,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.storageInfo` 権限の拡張の保存制限まわりの規則と自身の保存件数の参照、拡張API `1.37.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.fileOperationInfo` 権限の拡張のファイル操作制限まわりの規則と自身の読み書き可否の参照、拡張API `1.38.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.searchInfo` 権限の拡張の検索制限まわりの規則と自身の検索可否の参照、拡張API `1.39.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.39.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.languageFeatureInfo` 権限の拡張の言語機能制限まわりの規則と自身の提供状況の参照、拡張API `1.40.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.40.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

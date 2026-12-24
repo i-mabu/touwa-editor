@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.47.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.40.0`）: `workbench.languageFeatureInfo` 権限に対応する言語機能制限の情報APIを追加。`touwa.languageFeatureInfo.getAll(options?)` は拡張の言語機能制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.languageFeatureInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.languageFeatureInfo.getSelf()` はこの拡張自身の提供状況 `{ scope, ready, running, hasWorkspace, canProvideLanguageFeatures, providerCount, completionProviderCount, hoverProviderCount, definitionProviderCount, recentRequestCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則はプロバイダーの種類・件数・登録、対象言語・トリガー文字、補完候補の件数・文字列・種類、ホバーの本文・範囲、定義位置の件数とパス・範囲、要求で渡す内容・頻度・応答待ち、権限ごとの分離と検証で、ワークスペースの場所・文書本文・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは60件
+
+### Changed
+
+- 言語機能制限まわりの上限（プロバイダー・対象言語・トリガー文字・補完・ホバー・定義・要求の内容・頻度・応答待ち）を `src/shared/language-feature-info.ts` へ集約し、Main 側の言語機能も同じ値を参照するよう統一。互換判定の情報の例を本体 `1.47.0`・拡張API `~1.40.0` / `1.40.x` へ追随
+
 ## [1.46.0] - 2026-12-24
 
 ### Added
