@@ -19,7 +19,7 @@ npm install
 | ------------------------------ | ------------------------------------------------------------------------ |
 | `npm run dev`                  | electron-vite で開発モード起動（`ELECTRON_RENDERER_URL` は自動設定）     |
 | `npm run typecheck`            | `tsc --noEmit`                                                           |
-| `npm test`                     | 全テスト（`node --test`、130件）                                          |
+| `npm test`                     | 全テスト（`node --test`、132件）                                          |
 | `npm run verify:all`           | 検証スクリプト一式（セキュリティ／ワークスペース／Electron／Phase 2〜4） |
 | `npm run verify:security` など | 個別の検証                                                               |
 | `npm run build`                | `out/` へ本番ビルド                                                      |

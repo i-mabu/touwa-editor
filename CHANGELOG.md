@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.28.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.21.0`）: `workbench.extensions` 権限に対応する拡張と本体の情報APIを追加。`touwa.extensions.getSelf()` は拡張自身の公開情報 `{ id, name, displayName, version, description, publisher, scope, capabilities, commands, activationEvents, engineRequirement, apiVersionRequirement, compatibilityStatus, isSelf, running, ready, registeredCommandCount }` を返し、`touwa.extensions.getAppInfo()` は本体の `{ name, version, extensionApiVersion, capabilities }`（権限カタログつき）を返す。`touwa.extensions.getEnabled(options?)` は所有ウィンドウで有効な拡張の一覧 `{ extensions, truncated, total }`（`maxResults` 最大100件）を返し、`touwa.extensions.get(id, options?)` は1件を返す（無い・同IDが複数ある場合は `null`）
+
+### Changed
+
+- 参照のみで、有効化・無効化・他拡張のコマンド実行は拡張からできない。他拡張の設定値・秘密情報・フォルダー・入口・ログは返さず、他のウィンドウの拡張も見せない。本体版は IPC から注入し、未注入環境では本体情報を参照できない（fail-closed）
+- 上限: 有効な拡張は最大100件、IDは256文字、説明などは1024文字まで、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.27.0] - 2026-12-24
 
 ### Added

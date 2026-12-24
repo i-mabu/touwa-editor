@@ -645,6 +645,7 @@ export function registerIpc(options: { userDataPath: string }): void {
         return { backend };
       },
       stopDebugging: () => stopDebugSession(sender),
+      getAppVersion: () => app.getVersion(),
       getAppSettings: async ({ workspaceRoot }) => {
         // 💡 拡張起動後にワークスペースが切り替わっていたら参照しない。
         if (stateFor(sender).root !== workspaceRoot) {

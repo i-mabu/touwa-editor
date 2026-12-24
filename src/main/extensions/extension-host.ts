@@ -1446,6 +1446,33 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getDebugSession", {});
       },
     }),
+    extensions: Object.freeze({
+      getSelf: () => {
+        requireCapability("workbench.extensions");
+        return callApi("workbench.getSelfExtension", {});
+      },
+      getAppInfo: () => {
+        requireCapability("workbench.extensions");
+        return callApi("workbench.getAppInfo", {});
+      },
+      getEnabled: (options) => {
+        requireCapability("workbench.extensions");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getEnabledExtensions", {
+          maxResults: opts.maxResults,
+        });
+      },
+      get: (id, options) => {
+        requireCapability("workbench.extensions");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getExtension", {
+          id: String(id ?? ""),
+          scope: opts.scope === undefined ? null : String(opts.scope),
+        });
+      },
+    }),
     search: Object.freeze({
       search: (query, options) => {
         requireCapability("workbench.search");

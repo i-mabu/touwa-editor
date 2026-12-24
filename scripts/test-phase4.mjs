@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.20.0");
+  assert.equal(EXTENSION_API_VERSION, "1.21.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -205,6 +205,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.search",
       "workbench.problems",
       "workbench.workspace",
+      "workbench.extensions",
     ],
   );
   assert.deepEqual(
@@ -327,6 +328,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.workspace"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.21.0",
+    ).map((capability) => capability.id),
+    ["workbench.extensions"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -361,7 +368,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.20\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.21\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5288,4 +5295,110 @@ test("workbench workspace is capability gated and fail closed", async () => {
   } finally {
     stopExtension("user", "gatedworkspace-ext");
   }
+});
+
+
+// 🧩 拡張と本体の情報（拡張API 1.21.0）。公開情報だけで、
+// 💡 他拡張の設定値・秘密情報・フォルダーは返さない。
+test("extension and app info are read only and owner scoped", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "info-ext",
+    publisher: "acme",
+    displayName: "Info Ext",
+    description: "Shows info",
+    version: "2.3.4",
+    apiVersion: "^1.21.0",
+    engines: { touwa: "^1.0.0" },
+    main: "main.js",
+    activationEvents: ["onStartup"],
+    contributes: {
+      commands: [
+        { command: "info.self", title: "Self" },
+        { command: "info.app", title: "App" },
+        { command: "info.enabled", title: "Enabled" },
+        { command: "info.limited", title: "Limited" },
+        { command: "info.get", title: "Get" },
+        { command: "info.otherWindow", title: "Other" },
+        { command: "info.badLimit", title: "Bad" },
+      ],
+    },
+    capabilities: ["commands", "workbench.extensions", "configuration", "secrets"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("info.self", async () => touwa.extensions.getSelf());
+      touwa.commands.registerCommand("info.app", async () => touwa.extensions.getAppInfo());
+      touwa.commands.registerCommand("info.enabled", async () => touwa.extensions.getEnabled());
+      touwa.commands.registerCommand("info.limited", async () => touwa.extensions.getEnabled({ maxResults: 1 }));
+      touwa.commands.registerCommand("info.get", async () => touwa.extensions.get("other-ext", { scope: "user" }));
+      touwa.commands.registerCommand("info.otherWindow", async () => touwa.extensions.get("far-ext"));
+      touwa.commands.registerCommand("info.badLimit", async () => touwa.extensions.getEnabled({ maxResults: 0 }));
+    };`);
+  const other = { name: "other-ext", version: "0.1.0", main: "main.js", contributes: { commands: [{ command: "other.run", title: "Run" }] }, capabilities: ["commands"] };
+  const otherDir = writeExtension(base, other, `const touwa = require("touwa"); exports.activate = () => { touwa.commands.registerCommand("other.run", async () => "ok"); };`);
+  const far = { ...other, name: "far-ext" };
+  const farDir = writeExtension(base, far, `exports.activate = () => {};`);
+  const start = async (m, d, ownerId, services) => startExtension({
+    info: parseExtensionManifest(JSON.stringify(m), "user", m.name, "1.28.0"),
+    extensionDir: d, workspaceRoot: null, ownerId, onNotification: () => {}, services,
+  });
+  await start(other, otherDir, 94);
+  await start(far, farDir, 95);
+  await start(manifest, dir, 94, { getAppVersion: () => "1.28.0" });
+  try {
+    const self = await invokeExtensionCommand("user", "acme.info-ext", "info.self");
+    assert.equal(self.id, "acme.info-ext");
+    assert.equal(self.version, "2.3.4");
+    assert.equal(self.isSelf, true);
+    assert.equal(self.registeredCommandCount, 7);
+    assert.equal("folder" in self, false);
+    assert.equal("main" in self, false);
+    const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
+    assert.deepEqual(
+      { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
+      { name: "Touwa Editor", version: "1.28.0", extensionApiVersion: "1.21.0" },
+    );
+    assert.equal(app.capabilities.at(-1).id, "workbench.extensions");
+    const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
+    assert.equal(enabled.total, 2);
+    assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
+    assert.equal(JSON.stringify(enabled).includes(base), false);
+    const limited = await invokeExtensionCommand("user", "acme.info-ext", "info.limited");
+    assert.equal(limited.extensions.length, 1);
+    assert.equal(limited.truncated, true);
+    const got = await invokeExtensionCommand("user", "acme.info-ext", "info.get");
+    assert.equal(got.id, "other-ext");
+    assert.equal(got.isSelf, false);
+    assert.equal(await invokeExtensionCommand("user", "acme.info-ext", "info.otherWindow"), null);
+    await assert.rejects(invokeExtensionCommand("user", "acme.info-ext", "info.badLimit"), /上限は1〜100件/);
+  } finally {
+    stopExtension("user", "acme.info-ext");
+    stopExtension("user", "other-ext");
+    stopExtension("user", "far-ext");
+  }
+});
+
+test("extension info is capability gated and app info fail closed", async () => {
+  const base = tempDir();
+  const code = `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("noi.self", async () => touwa.extensions.getSelf());
+      touwa.commands.registerCommand("noi.app", async () => touwa.extensions.getAppInfo());
+      touwa.commands.registerCommand("noi.ok", async () => "ok");
+    };`;
+  const manifest = { name: "noinfo-ext", version: "1.0.0", apiVersion: "^1.21.0", main: "main.js", contributes: { commands: [{ command: "noi.self", title: "Self" }, { command: "noi.app", title: "App" }, { command: "noi.ok", title: "OK" }] }, capabilities: ["commands"] };
+  const dir = writeExtension(base, manifest, code);
+  await startExtension({ info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.28.0"), extensionDir: dir, workspaceRoot: null, ownerId: 96, onNotification: () => {} });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "noinfo-ext", "noi.self"), /workbench\.extensions/);
+    assert.equal(await invokeExtensionCommand("user", "noinfo-ext", "noi.ok"), "ok");
+  } finally { stopExtension("user", "noinfo-ext"); }
+  const gated = { ...manifest, name: "gatedinfo-ext", capabilities: ["commands", "workbench.extensions"] };
+  const gatedDir = writeExtension(base, gated, code);
+  await startExtension({ info: parseExtensionManifest(JSON.stringify(gated), "user", gated.name, "1.28.0"), extensionDir: gatedDir, workspaceRoot: null, ownerId: 97, onNotification: () => {} });
+  try {
+    assert.equal((await invokeExtensionCommand("user", "gatedinfo-ext", "noi.self")).id, "gatedinfo-ext");
+    await assert.rejects(invokeExtensionCommand("user", "gatedinfo-ext", "noi.app"), /本体情報を参照できません/);
+  } finally { stopExtension("user", "gatedinfo-ext"); }
 });

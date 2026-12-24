@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   EXTENSION_API_VERSION,
+  EXTENSION_CAPABILITIES,
   isKnownExtensionEventType,
   type ExtensionEventType,
 } from "../../shared/extension-api.ts";
@@ -96,6 +97,8 @@ export type ExtensionHostServices = {
   getAppSettings?: (options: {
     workspaceRoot: string | null;
   }) => Promise<Record<string, SettingValue>>;
+  // 💡 本体バージョン。未注入の環境では本体情報を参照できない。
+  getAppVersion?: () => string;
   // 💡 所有ウィンドウのターミナル一覧。未注入の環境では参照できない。
   getTerminals?: (options: {
     workspaceRoot: string;
@@ -836,6 +839,42 @@ export type ExtensionWorkspaceInfo = {
   topLevelDirectories: { name: string; fileCount: number }[];
 };
 
+/** 💡 拡張1件の公開情報。設定値・秘密情報・フォルダーは含めない。 */
+export type ExtensionPublicInfo = {
+  id: string;
+  name: string;
+  displayName: string;
+  version: string;
+  description: string;
+  publisher: string;
+  scope: "user" | "workspace";
+  capabilities: string[];
+  commands: { command: string; title: string }[];
+  activationEvents: string[];
+  engineRequirement: string | null;
+  apiVersionRequirement: string | null;
+  compatibilityStatus: string;
+  isSelf: boolean;
+  running: boolean;
+  ready: boolean;
+  registeredCommandCount: number;
+};
+
+/** 💡 有効な拡張の一覧。所有ウィンドウで実行中のものだけ。 */
+export type ExtensionEnabledResult = {
+  extensions: ExtensionPublicInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 本体の公開情報。設定値や絶対パスは含めない。 */
+export type ExtensionAppInfo = {
+  name: string;
+  version: string;
+  extensionApiVersion: string;
+  capabilities: { id: string; since: string; description: string }[];
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1220,6 +1259,9 @@ const MAX_WORKSPACE_ROOT_ENTRIES = 200;
 const DEFAULT_WORKSPACE_ROOT_ENTRIES = 100;
 const MAX_WORKSPACE_EXTENSIONS = 50;
 const MAX_WORKSPACE_TOP_DIRECTORIES = 50;
+const MAX_ENABLED_EXTENSIONS_RETURNED = 100;
+const MAX_EXTENSION_ID_CHARS = 256;
+const MAX_EXTENSION_TEXT_CHARS = 1024;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -5275,6 +5317,161 @@ async function getWorkbenchWorkspaceEntry(
   });
 }
 
+/** 💡 拡張情報参照の権限と頻度を検証する。ワークスペースは不要。 */
+function requireExtensionInfoOperation(entry: RunningExtension): void {
+  requireCapability(entry, "workbench.extensions");
+  const now = Date.now();
+  entry.workbenchOperationTimes = entry.workbenchOperationTimes.filter(
+    (time) => now - time < WORKBENCH_OPERATION_WINDOW_MS,
+  );
+  if (
+    entry.workbenchOperationTimes.length >=
+    MAX_WORKBENCH_OPERATIONS_PER_WINDOW
+  ) {
+    throw new Error("ワークベンチ操作が頻繁すぎます。");
+  }
+  entry.workbenchOperationTimes.push(now);
+}
+
+/** 💡 マニフェスト情報から公開してよい項目だけを整える。 */
+function asExtensionPublicInfo(
+  requester: RunningExtension,
+  target: RunningExtension,
+): ExtensionPublicInfo {
+  const clean = (value: string, max = MAX_EXTENSION_TEXT_CHARS): string =>
+    sanitizeStatusBarText(value, max).trim();
+  return {
+    id: clean(target.info.id, MAX_EXTENSION_ID_CHARS),
+    name: clean(target.info.name, 128),
+    displayName: clean(target.info.displayName, 128),
+    version: clean(target.info.version, 64),
+    description: clean(target.info.description),
+    publisher: clean(target.info.publisher, 64),
+    scope: target.info.scope,
+    capabilities: target.info.capabilities.slice(0, 100),
+    commands: target.info.commands.slice(0, 64).map((command) => ({
+      command: clean(command.command, MAX_EXTENSION_ID_CHARS),
+      title: clean(command.title, 256),
+    })),
+    activationEvents: target.info.activationEvents
+      .slice(0, 32)
+      .map((event) => clean(event, 128)),
+    engineRequirement:
+      target.info.engineRequirement === null
+        ? null
+        : clean(target.info.engineRequirement, 128),
+    apiVersionRequirement:
+      target.info.apiVersionRequirement === null
+        ? null
+        : clean(target.info.apiVersionRequirement, 128),
+    compatibilityStatus: clean(target.info.compatibilityStatus, 64),
+    isSelf: target.key === requester.key,
+    running: true,
+    ready: target.ready,
+    registeredCommandCount: target.registeredCommands.size,
+  };
+}
+
+/** 💡 拡張自身の公開情報を返す。 */
+function getSelfExtension(entry: RunningExtension): ExtensionPublicInfo {
+  requireExtensionInfoOperation(entry);
+  return asExtensionPublicInfo(entry, entry);
+}
+
+/** 💡 本体の版と権限カタログを返す。未注入なら使えない。 */
+function getAppInfo(entry: RunningExtension): ExtensionAppInfo {
+  requireExtensionInfoOperation(entry);
+  const services = entry.services;
+  if (services === null || services.getAppVersion === undefined) {
+    throw new Error("この環境では本体情報を参照できません。");
+  }
+  const version = services.getAppVersion();
+  if (
+    typeof version !== "string" ||
+    version.trim() === "" ||
+    version.length > 64 ||
+    /[\u0000-\u001f\u007f]/.test(version)
+  ) {
+    throw new Error("この環境では本体情報を参照できません。");
+  }
+  return {
+    name: "Touwa Editor",
+    version: version.trim(),
+    extensionApiVersion: EXTENSION_API_VERSION,
+    capabilities: EXTENSION_CAPABILITIES.map((capability) => ({
+      id: capability.id,
+      since: capability.since,
+      description: capability.description,
+    })),
+  };
+}
+
+/** 💡 所有ウィンドウで有効（実行中）な拡張だけを返す。 */
+function getEnabledExtensions(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionEnabledResult {
+  requireExtensionInfoOperation(entry);
+  let maxResults = MAX_ENABLED_EXTENSIONS_RETURNED;
+  if (args.maxResults !== undefined && args.maxResults !== null) {
+    if (
+      typeof args.maxResults !== "number" ||
+      !Number.isInteger(args.maxResults) ||
+      args.maxResults < 1 ||
+      args.maxResults > MAX_ENABLED_EXTENSIONS_RETURNED
+    ) {
+      throw new Error(
+        `有効な拡張の上限は1〜${MAX_ENABLED_EXTENSIONS_RETURNED}件で指定してください。`,
+      );
+    }
+    maxResults = args.maxResults;
+  }
+  const enabled = [...running.values()]
+    .filter((target) => target.ownerId === entry.ownerId)
+    .sort(
+      (a, b) =>
+        a.info.scope.localeCompare(b.info.scope) ||
+        a.info.id.localeCompare(b.info.id),
+    );
+  return {
+    extensions: enabled
+      .slice(0, maxResults)
+      .map((target) => asExtensionPublicInfo(entry, target)),
+    truncated: enabled.length > maxResults,
+    total: enabled.length,
+  };
+}
+
+/** 💡 所有ウィンドウで有効な拡張1件を返す。無ければ null。 */
+function getExtensionInfo(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionPublicInfo | null {
+  requireExtensionInfoOperation(entry);
+  if (
+    typeof args.id !== "string" ||
+    args.id === "" ||
+    args.id.length > MAX_EXTENSION_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(args.id) ||
+    (args.scope !== null &&
+      args.scope !== undefined &&
+      args.scope !== "user" &&
+      args.scope !== "workspace")
+  ) {
+    throw new Error("拡張IDまたはスコープが不正です。");
+  }
+  const matches = [...running.values()].filter(
+    (target) =>
+      target.ownerId === entry.ownerId &&
+      target.info.id === args.id &&
+      (args.scope === null ||
+        args.scope === undefined ||
+        target.info.scope === args.scope),
+  );
+  if (matches.length !== 1) return null;
+  return asExtensionPublicInfo(entry, matches[0]);
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -6577,6 +6774,18 @@ async function handleApiCall(
     }
     case "workbench.getWorkspaceEntry": {
       return getWorkbenchWorkspaceEntry(entry, args);
+    }
+    case "workbench.getSelfExtension": {
+      return getSelfExtension(entry);
+    }
+    case "workbench.getAppInfo": {
+      return getAppInfo(entry);
+    }
+    case "workbench.getEnabledExtensions": {
+      return getEnabledExtensions(entry, args);
+    }
+    case "workbench.getExtension": {
+      return getExtensionInfo(entry, args);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
