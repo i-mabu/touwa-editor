@@ -373,6 +373,7 @@ export class DebugService {
   private readonly scripts = new Map<string, string>();
   private readonly desiredBreakpoints = new Map<string, number[]>();
   private readonly appliedBreakpointIds = new Map<string, string[]>();
+  private readonly boundScriptBreakpoints = new Set<string>();
   private pausedFrames: RawCallFrame[] | null = null;
   private readonly objectRefs = new Map<number, string>();
   private nextRef = 1;
@@ -441,6 +442,7 @@ export class DebugService {
     this.scripts.clear();
     this.desiredBreakpoints.clear();
     this.appliedBreakpointIds.clear();
+    this.boundScriptBreakpoints.clear();
     this.pausedFrames = null;
     this.objectRefs.clear();
     for (const breakpoint of breakpoints) {
@@ -484,26 +486,7 @@ export class DebugService {
         const url = params.url;
         if (typeof scriptId === "string" && typeof url === "string") {
           this.scripts.set(scriptId, url);
-          // 💡 Bind breakpoints by script id as well: the reported
-          // URL spelling can differ from the canonical file URL
-          // (see scriptUrlMatchesBreakpoint), which would leave an
-          // exact-URL breakpoint unbound and never paused.
-          for (const [breakpointUrl, lines] of this.desiredBreakpoints) {
-            if (!scriptUrlMatchesBreakpoint(breakpointUrl, url)) continue;
-            for (const line of lines) {
-              void this.sendBenign("Debugger.setBreakpoint", {
-                location: { scriptId, lineNumber: line - 1 },
-              }).then((result) => {
-                const id = (result as { breakpointId?: string } | null)
-                  ?.breakpointId;
-                if (typeof id === "string") {
-                  const ids = this.appliedBreakpointIds.get(breakpointUrl) ?? [];
-                  ids.push(id);
-                  this.appliedBreakpointIds.set(breakpointUrl, ids);
-                }
-              });
-            }
-          }
+          void this.bindScriptBreakpoints(scriptId, url);
         }
       });
       cdp.on("Debugger.paused", (params) => {
@@ -527,12 +510,47 @@ export class DebugService {
     }
   }
 
+  /**
+   * 💡 Binds desired breakpoints to a parsed script by script id.
+   * The reported URL spelling can differ from the canonical file URL
+   * (see scriptUrlMatchesBreakpoint), which would leave an exact-URL
+   * breakpoint unbound and never paused.
+   */
+  private async bindScriptBreakpoints(
+    scriptId: string,
+    url: string,
+  ): Promise<void> {
+    for (const [breakpointUrl, lines] of this.desiredBreakpoints) {
+      if (!scriptUrlMatchesBreakpoint(breakpointUrl, url)) continue;
+      for (const line of lines) {
+        const key = `${scriptId}:${breakpointUrl}:${line}`;
+        if (this.boundScriptBreakpoints.has(key)) continue;
+        this.boundScriptBreakpoints.add(key);
+        const result = (await this.sendBenign("Debugger.setBreakpoint", {
+          location: { scriptId, lineNumber: line - 1 },
+        })) as { breakpointId?: string } | null;
+        if (result && typeof result.breakpointId === "string") {
+          const ids = this.appliedBreakpointIds.get(breakpointUrl) ?? [];
+          ids.push(result.breakpointId);
+          this.appliedBreakpointIds.set(breakpointUrl, ids);
+        }
+      }
+    }
+  }
+
   private handlePaused(params: Record<string, unknown>): void {
     const reason = typeof params.reason === "string" ? params.reason : "";
     if (reason === "Break on start") {
       // 💡 The entry pause from --inspect-brk: the program has not run
-      // yet, so resume immediately instead of reporting a pause.
-      void this.sendBenign("Debugger.resume");
+      // yet. Bind breakpoints to already-parsed scripts first (the
+      // scriptParsed binding can race with execution starting), then
+      // resume instead of reporting a pause.
+      void (async () => {
+        for (const [scriptId, url] of this.scripts) {
+          await this.bindScriptBreakpoints(scriptId, url);
+        }
+        await this.sendBenign("Debugger.resume");
+      })();
       return;
     }
     const callFrames = Array.isArray(params.callFrames)
