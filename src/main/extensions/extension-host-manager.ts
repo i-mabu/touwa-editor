@@ -488,6 +488,79 @@ export type ExtensionKeybindingsChange = {
   registrations: ExtensionKeybindingRegistration[];
 };
 
+/** 💡 拡張が提供するカラーテーマのトークン色1件。 */
+export type ExtensionTokenColor = {
+  token: string;
+  foreground: string;
+  background: string;
+  fontStyle: string;
+};
+
+/**
+ * 💡 拡張が提供するカラーテーマ1件。色は検証済みの16進表記だけで、
+ * 💡 CSS・URL・ファイルパス等の外部リソースは受け付けない。id は
+ * 💡 スコープ＋拡張IDで名前空間化した設定保存用の形。
+ */
+export type ExtensionColorTheme = {
+  id: string;
+  label: string;
+  colorScheme: "dark" | "light";
+  monacoBase: "vs" | "vs-dark" | "hc-black";
+  colors: Record<string, string>;
+  editorColors: Record<string, string>;
+  tokenColors: ExtensionTokenColor[];
+};
+
+/** 💡 拡張が登録したカラーテーマ一式。 */
+export type ExtensionColorThemeRegistration = {
+  id: string;
+  themes: ExtensionColorTheme[];
+};
+
+/** 💡 カラーテーマの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionColorThemesChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  registrations: ExtensionColorThemeRegistration[];
+};
+
+/**
+ * 💡 拡張が提供するファイルアイコン1件。画像ファイルやSVGではなく、
+ * 💡 検証済みの短いグリフと16進色だけを受け付ける。
+ */
+export type ExtensionFileIcon = {
+  id: string;
+  label: string;
+  glyph: string;
+  color: string;
+  extensions: string[];
+  fileNames: string[];
+  languages: string[];
+  folder: boolean;
+  defaultFile: boolean;
+  defaultFolder: boolean;
+};
+
+/** 💡 拡張が提供するファイルアイコンテーマ1件。 */
+export type ExtensionIconTheme = {
+  id: string;
+  label: string;
+  icons: ExtensionFileIcon[];
+};
+
+/** 💡 拡張が登録したファイルアイコンテーマ一式。 */
+export type ExtensionIconThemeRegistration = {
+  id: string;
+  themes: ExtensionIconTheme[];
+};
+
+/** 💡 ファイルアイコンテーマの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionIconThemesChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  registrations: ExtensionIconThemeRegistration[];
+};
+
 type StoredExtensionFileWatcher = ExtensionFileWatcher & {
   matcher: RegExp;
   ignoreCreate: boolean;
@@ -521,6 +594,8 @@ export type ExtensionHostState = {
   debugConfigurationProviders: ExtensionDebugConfigurationProvider[];
   snippetRegistrations: ExtensionSnippetRegistration[];
   keybindingRegistrations: ExtensionKeybindingRegistration[];
+  colorThemeRegistrations: ExtensionColorThemeRegistration[];
+  iconThemeRegistrations: ExtensionIconThemeRegistration[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -584,6 +659,10 @@ type RunningExtension = {
     StoredExtensionKeybindingRegistration
   >;
   nextKeybindingRegistrationId: number;
+  colorThemeRegistrations: Map<string, ExtensionColorThemeRegistration>;
+  nextColorThemeRegistrationId: number;
+  iconThemeRegistrations: Map<string, ExtensionIconThemeRegistration>;
+  nextIconThemeRegistrationId: number;
   searchTimes: number[];
   services: ExtensionHostServices | null;
   storage: ExtensionStorage | null;
@@ -618,6 +697,8 @@ type RunningExtension = {
   ) => void;
   onSnippetsChange: (change: ExtensionSnippetsChange) => void;
   onKeybindingsChange: (change: ExtensionKeybindingsChange) => void;
+  onColorThemesChange: (change: ExtensionColorThemesChange) => void;
+  onIconThemesChange: (change: ExtensionIconThemesChange) => void;
   pendingNotifications: Map<
     number,
     {
@@ -775,6 +856,104 @@ const MAX_KEYBINDINGS_PER_EXTENSION = 100;
 const MAX_KEYBINDING_KEY_CHARS = 64;
 const MAX_KEYBINDING_ARGS = 8;
 const MAX_KEYBINDING_ARG_CHARS = 1024;
+const MAX_THEME_REGISTRATIONS_PER_EXTENSION = 4;
+const MAX_THEMES_PER_REGISTRATION = 20;
+const MAX_THEMES_PER_EXTENSION = 50;
+const MAX_THEME_LABEL_CHARS = 64;
+const MAX_TOKEN_COLORS_PER_THEME = 100;
+const MAX_ICON_THEME_REGISTRATIONS_PER_EXTENSION = 4;
+const MAX_ICON_THEMES_PER_REGISTRATION = 20;
+const MAX_ICON_THEMES_PER_EXTENSION = 50;
+const MAX_ICONS_PER_THEME = 200;
+const MAX_ICON_ASSOCIATIONS = 50;
+const MAX_ICON_GLYPH_CODE_POINTS = 8;
+const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const HEX_COLOR_PATTERN =
+  /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const TOKEN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const ICON_EXTENSION_PATTERN = /^[a-z0-9][a-z0-9._+-]{0,63}$/;
+// 💡 テーマで指定できる画面色。CSS変数へ直接つながるキーだけに絞る。
+const THEME_COLOR_KEYS = new Set([
+  "background",
+  "surface",
+  "surfaceAlt",
+  "surfaceRaised",
+  "surfaceCard",
+  "border",
+  "text",
+  "textStrong",
+  "muted",
+  "muted2",
+  "faint",
+  "accent",
+  "hover",
+  "buttonBackground",
+  "buttonBorder",
+  "editorBackground",
+  "editorForeground",
+  "error",
+  "warning",
+  "success",
+  "info",
+  "ignored",
+  "terminalBackground",
+  "statusBackground",
+  "statusText",
+  "statusHover",
+  "bannerBackground",
+  "bannerText",
+  "variableName",
+  "variableValue",
+  "breakpoint",
+  "pausedLine",
+  "overlay",
+  "shadow",
+]);
+const REQUIRED_THEME_COLOR_KEYS = [
+  "background",
+  "text",
+  "accent",
+  "editorBackground",
+  "editorForeground",
+];
+// 💡 Monacoへ渡せるエディタ色。未知のキーは受け付けない。
+const EDITOR_COLOR_KEYS = new Set([
+  "editor.background",
+  "editor.foreground",
+  "editor.lineHighlightBackground",
+  "editor.selectionBackground",
+  "editor.inactiveSelectionBackground",
+  "editor.findMatchBackground",
+  "editor.findMatchHighlightBackground",
+  "editorCursor.foreground",
+  "editorLineNumber.foreground",
+  "editorLineNumber.activeForeground",
+  "editorWidget.background",
+  "editorWidget.border",
+  "editorWhitespace.foreground",
+  "editorIndentGuide.background1",
+  "editorIndentGuide.activeBackground1",
+  "editorBracketMatch.background",
+  "editorBracketMatch.border",
+  "scrollbarSlider.background",
+  "scrollbarSlider.hoverBackground",
+  "scrollbarSlider.activeBackground",
+]);
+// 💡 外部リソースや任意CSSにつながる指定は黙って無視せず拒否する。
+const APPEARANCE_RESOURCE_FIELDS = [
+  "css",
+  "url",
+  "path",
+  "iconPath",
+  "image",
+  "svg",
+  "html",
+  "font",
+  "fontFamily",
+  "backgroundImage",
+  "src",
+  "href",
+];
 // 💡 本体が使うキー。正規化後の形で、拡張の登録を受け付けない。
 const RESERVED_KEYBINDINGS = new Set([
   "f1",
@@ -2447,6 +2626,540 @@ function asKeybindings(
   });
 }
 
+/** 💡 自分が登録したカラーテーマ一式だけを操作できるようにする。 */
+function requireOwnedColorThemeRegistration(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionColorThemeRegistration {
+  const registration =
+    typeof id === "string"
+      ? entry.colorThemeRegistrations.get(id)
+      : undefined;
+  if (registration === undefined) {
+    throw new Error("この拡張が登録したカラーテーマではありません。");
+  }
+  return registration;
+}
+
+/** 💡 カラーテーマ登録を所有ウィンドウへ渡す形へ写す。 */
+function publicColorThemeRegistration(
+  registration: ExtensionColorThemeRegistration,
+): ExtensionColorThemeRegistration {
+  return {
+    id: registration.id,
+    themes: registration.themes.map((theme) => ({
+      ...theme,
+      colors: { ...theme.colors },
+      editorColors: { ...theme.editorColors },
+      tokenColors: theme.tokenColors.map((rule) => ({ ...rule })),
+    })),
+  };
+}
+
+/** 💡 カラーテーマの現在形を所有ウィンドウへ知らせる。 */
+function notifyColorThemesChange(entry: RunningExtension): void {
+  try {
+    entry.onColorThemesChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      registrations: [...entry.colorThemeRegistrations.values()].map(
+        publicColorThemeRegistration,
+      ),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/** 💡 自分が登録したアイコンテーマ一式だけを操作できるようにする。 */
+function requireOwnedIconThemeRegistration(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionIconThemeRegistration {
+  const registration =
+    typeof id === "string" ? entry.iconThemeRegistrations.get(id) : undefined;
+  if (registration === undefined) {
+    throw new Error("この拡張が登録したアイコンテーマではありません。");
+  }
+  return registration;
+}
+
+/** 💡 アイコンテーマ登録を所有ウィンドウへ渡す形へ写す。 */
+function publicIconThemeRegistration(
+  registration: ExtensionIconThemeRegistration,
+): ExtensionIconThemeRegistration {
+  return {
+    id: registration.id,
+    themes: registration.themes.map((theme) => ({
+      ...theme,
+      icons: theme.icons.map((icon) => ({
+        ...icon,
+        extensions: [...icon.extensions],
+        fileNames: [...icon.fileNames],
+        languages: [...icon.languages],
+      })),
+    })),
+  };
+}
+
+/** 💡 アイコンテーマの現在形を所有ウィンドウへ知らせる。 */
+function notifyIconThemesChange(entry: RunningExtension): void {
+  try {
+    entry.onIconThemesChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      registrations: [...entry.iconThemeRegistrations.values()].map(
+        publicIconThemeRegistration,
+      ),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/** 💡 外部リソース指定と未知フィールドを拒否する（fail-closed）。 */
+function rejectAppearanceFields(
+  record: Record<string, unknown>,
+  allowed: readonly string[],
+  label: string,
+): void {
+  for (const field of APPEARANCE_RESOURCE_FIELDS) {
+    if (record[field] !== undefined) {
+      throw new Error(
+        `${label}では ${field} を指定できません。外部リソースは読み込みません。`,
+      );
+    }
+  }
+  for (const field of Object.keys(record)) {
+    if (!allowed.includes(field)) {
+      throw new Error(`${label}の ${field} は指定できません。`);
+    }
+  }
+}
+
+/** 💡 テーマの表示名を検証する。 */
+function asAppearanceLabel(value: unknown, label: string): string {
+  if (typeof value !== "string") {
+    throw new Error(`${label}の label が不正です。`);
+  }
+  const text = sanitizeStatusBarText(value, MAX_THEME_LABEL_CHARS).trim();
+  if (text === "") {
+    throw new Error(`${label}の label が不正です。`);
+  }
+  return text;
+}
+
+/** 💡 16進色だけを受け付け、#RRGGBB / #RRGGBBAA へ正規化する。 */
+function asHexColor(value: unknown, label: string): string {
+  if (typeof value !== "string" || !HEX_COLOR_PATTERN.test(value)) {
+    throw new Error(`${label}の色は16進表記で指定してください。`);
+  }
+  const hex = value.slice(1).toUpperCase();
+  if (hex.length === 3 || hex.length === 4) {
+    return `#${[...hex].map((digit) => digit + digit).join("")}`;
+  }
+  return `#${hex}`;
+}
+
+/** 💡 色の対応表を許可キーと16進色だけで検証する。 */
+function asColorMap(
+  value: unknown,
+  allowed: ReadonlySet<string>,
+  label: string,
+): Record<string, string> {
+  if (value === undefined) return {};
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${label}が不正です。`);
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > allowed.size) {
+    throw new Error(`${label}の色が多すぎます。`);
+  }
+  const colors: Record<string, string> = {};
+  for (const [key, color] of entries) {
+    if (!allowed.has(key)) {
+      throw new Error(`${label}の ${key} は指定できません。`);
+    }
+    colors[key] = asHexColor(color, `${label}の ${key}`);
+  }
+  return colors;
+}
+
+/** 💡 トークン色の配列を検証する。書体は決められた語だけ。 */
+function asTokenColors(value: unknown): ExtensionTokenColor[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_TOKEN_COLORS_PER_THEME) {
+    throw new Error(
+      `トークン色は最大 ${MAX_TOKEN_COLORS_PER_THEME} 件までです。`,
+    );
+  }
+  const allowedStyles = ["italic", "bold", "underline", "strikethrough"];
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("トークン色には token が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    rejectAppearanceFields(
+      record,
+      ["token", "foreground", "background", "fontStyle"],
+      "トークン色",
+    );
+    if (
+      typeof record.token !== "string" ||
+      !TOKEN_PATTERN.test(record.token)
+    ) {
+      throw new Error("トークン色の token が不正です。");
+    }
+    const foreground =
+      record.foreground === undefined
+        ? ""
+        : asHexColor(record.foreground, "トークン色の foreground");
+    const background =
+      record.background === undefined
+        ? ""
+        : asHexColor(record.background, "トークン色の background");
+    let fontStyle = "";
+    if (record.fontStyle !== undefined) {
+      if (typeof record.fontStyle !== "string") {
+        throw new Error("トークン色の fontStyle が不正です。");
+      }
+      const styles = record.fontStyle.trim().split(/\s+/).filter(Boolean);
+      if (
+        styles.length > allowedStyles.length ||
+        styles.some((style) => !allowedStyles.includes(style)) ||
+        new Set(styles).size !== styles.length
+      ) {
+        throw new Error("トークン色の fontStyle が不正です。");
+      }
+      fontStyle = allowedStyles
+        .filter((style) => styles.includes(style))
+        .join(" ");
+    }
+    if (foreground === "" && background === "" && fontStyle === "") {
+      throw new Error(
+        "トークン色には foreground / background / fontStyle のいずれかが必要です。",
+      );
+    }
+    return { token: record.token, foreground, background, fontStyle };
+  });
+}
+
+/**
+ * 💡 カラーテーマの配列を検証する。id はスコープ＋拡張IDで名前空間化し、
+ * 💡 同じ拡張内での重なりと組み込みテーマとの衝突を拒否する。
+ */
+function asColorThemes(
+  entry: RunningExtension,
+  value: unknown,
+): ExtensionColorTheme[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_THEMES_PER_REGISTRATION
+  ) {
+    throw new Error(
+      `カラーテーマは1〜${MAX_THEMES_PER_REGISTRATION}件で指定してください。`,
+    );
+  }
+  const existing = new Set<string>();
+  for (const registration of entry.colorThemeRegistrations.values()) {
+    for (const theme of registration.themes) existing.add(theme.id);
+  }
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("カラーテーマには id と label と colors が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    rejectAppearanceFields(
+      record,
+      [
+        "id",
+        "label",
+        "colorScheme",
+        "monacoBase",
+        "colors",
+        "editorColors",
+        "tokenColors",
+      ],
+      "カラーテーマ",
+    );
+    if (
+      typeof record.id !== "string" ||
+      !APPEARANCE_LOCAL_ID_PATTERN.test(record.id)
+    ) {
+      throw new Error("カラーテーマの id が不正です。");
+    }
+    const id = `extension:${entry.info.scope}:${entry.info.id}:${record.id}`;
+    if (existing.has(id)) {
+      throw new Error(`カラーテーマの id が重なっています: ${record.id}`);
+    }
+    existing.add(id);
+    const colorScheme = record.colorScheme ?? "dark";
+    if (colorScheme !== "dark" && colorScheme !== "light") {
+      throw new Error(
+        "カラーテーマの colorScheme は dark / light のいずれかで指定してください。",
+      );
+    }
+    const monacoBase =
+      record.monacoBase ?? (colorScheme === "light" ? "vs" : "vs-dark");
+    if (
+      monacoBase !== "vs" &&
+      monacoBase !== "vs-dark" &&
+      monacoBase !== "hc-black"
+    ) {
+      throw new Error("カラーテーマの monacoBase が不正です。");
+    }
+    if (
+      (colorScheme === "light" && monacoBase !== "vs") ||
+      (colorScheme === "dark" && monacoBase === "vs")
+    ) {
+      throw new Error("カラーテーマの colorScheme と monacoBase が合いません。");
+    }
+    const colors = asColorMap(record.colors, THEME_COLOR_KEYS, "テーマ色");
+    for (const key of REQUIRED_THEME_COLOR_KEYS) {
+      if (colors[key] === undefined) {
+        throw new Error(`カラーテーマの colors.${key} が必要です。`);
+      }
+    }
+    return {
+      id,
+      label: asAppearanceLabel(record.label, "カラーテーマ"),
+      colorScheme,
+      monacoBase,
+      colors,
+      editorColors: asColorMap(
+        record.editorColors,
+        EDITOR_COLOR_KEYS,
+        "エディタ色",
+      ),
+      tokenColors: asTokenColors(record.tokenColors),
+    };
+  });
+}
+
+/** 💡 アイコンの対応付け（拡張子・ファイル名・言語）を検証する。 */
+function asIconAssociations(
+  value: unknown,
+  kind: "extensions" | "fileNames" | "languages",
+): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_ICON_ASSOCIATIONS) {
+    throw new Error(
+      `アイコンの ${kind} は最大 ${MAX_ICON_ASSOCIATIONS} 件までです。`,
+    );
+  }
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") {
+      throw new Error(`アイコンの ${kind} が不正です。`);
+    }
+    let normalized: string;
+    if (kind === "extensions") {
+      normalized = item.replace(/^\./, "").toLowerCase();
+      if (!ICON_EXTENSION_PATTERN.test(normalized)) {
+        throw new Error("アイコンの extensions が不正です。");
+      }
+    } else if (kind === "languages") {
+      normalized = item;
+      if (!LANGUAGE_ID_PATTERN.test(normalized)) {
+        throw new Error("アイコンの languages が不正です。");
+      }
+    } else {
+      normalized = item;
+      if (
+        normalized === "" ||
+        normalized.length > 128 ||
+        normalized.includes("/") ||
+        normalized.includes("\\") ||
+        /[\u0000-\u001f\u007f]/.test(normalized)
+      ) {
+        throw new Error("アイコンの fileNames が不正です。");
+      }
+    }
+    const duplicateKey =
+      kind === "fileNames" ? normalized.toLowerCase() : normalized;
+    if (
+      result.some(
+        (existing) =>
+          (kind === "fileNames" ? existing.toLowerCase() : existing) ===
+          duplicateKey,
+      )
+    ) {
+      throw new Error(`アイコンの ${kind} が重なっています: ${item}`);
+    }
+    result.push(normalized);
+  }
+  return result;
+}
+
+/** 💡 アイコンテーマ内のアイコン配列を検証する。 */
+function asFileIcons(value: unknown): ExtensionFileIcon[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_ICONS_PER_THEME
+  ) {
+    throw new Error(
+      `アイコンは1〜${MAX_ICONS_PER_THEME}件で指定してください。`,
+    );
+  }
+  const ids = new Set<string>();
+  const associations = new Set<string>();
+  let defaultFiles = 0;
+  let defaultFolders = 0;
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("アイコンには id と glyph が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    rejectAppearanceFields(
+      record,
+      [
+        "id",
+        "label",
+        "glyph",
+        "color",
+        "extensions",
+        "fileNames",
+        "languages",
+        "folder",
+        "defaultFile",
+        "defaultFolder",
+      ],
+      "アイコン",
+    );
+    if (
+      typeof record.id !== "string" ||
+      !APPEARANCE_LOCAL_ID_PATTERN.test(record.id)
+    ) {
+      throw new Error("アイコンの id が不正です。");
+    }
+    if (ids.has(record.id)) {
+      throw new Error(`アイコンの id が重なっています: ${record.id}`);
+    }
+    ids.add(record.id);
+    if (typeof record.glyph !== "string") {
+      throw new Error("アイコンの glyph が不正です。");
+    }
+    const glyph = record.glyph.trim();
+    if (
+      glyph === "" ||
+      [...glyph].length > MAX_ICON_GLYPH_CODE_POINTS ||
+      /[\u0000-\u001f\u007f<>&"'`\\/]/.test(glyph)
+    ) {
+      throw new Error("アイコンの glyph が不正です。");
+    }
+    for (const field of ["folder", "defaultFile", "defaultFolder"]) {
+      if (record[field] !== undefined && typeof record[field] !== "boolean") {
+        throw new Error(`アイコンの ${field} が不正です。`);
+      }
+    }
+    const folder = record.folder === true;
+    const defaultFile = record.defaultFile === true;
+    const defaultFolder = record.defaultFolder === true;
+    if (defaultFile && folder) {
+      throw new Error("既定ファイルアイコンは folder にできません。");
+    }
+    if (defaultFolder && !folder) {
+      throw new Error("既定フォルダーアイコンには folder: true が必要です。");
+    }
+    if (defaultFile) defaultFiles += 1;
+    if (defaultFolder) defaultFolders += 1;
+    if (defaultFiles > 1 || defaultFolders > 1) {
+      throw new Error("既定アイコンはファイル・フォルダーとも1件までです。");
+    }
+    const extensions = asIconAssociations(record.extensions, "extensions");
+    const fileNames = asIconAssociations(record.fileNames, "fileNames");
+    const languages = asIconAssociations(record.languages, "languages");
+    if (folder && (extensions.length > 0 || languages.length > 0)) {
+      throw new Error(
+        "フォルダーアイコンには extensions / languages を指定できません。",
+      );
+    }
+    for (const [kind, values] of [
+      ["extension", extensions],
+      ["fileName", fileNames],
+      ["language", languages],
+    ] as const) {
+      for (const association of values) {
+        const key = `${folder ? "folder" : "file"}:${kind}:${
+          kind === "fileName" ? association.toLowerCase() : association
+        }`;
+        if (associations.has(key)) {
+          throw new Error(
+            `アイコンの対応付けが重なっています: ${association}`,
+          );
+        }
+        associations.add(key);
+      }
+    }
+    return {
+      id: record.id,
+      label:
+        record.label === undefined
+          ? record.id
+          : asAppearanceLabel(record.label, "アイコン"),
+      glyph,
+      color:
+        record.color === undefined
+          ? ""
+          : asHexColor(record.color, "アイコンの color"),
+      extensions,
+      fileNames,
+      languages,
+      folder,
+      defaultFile,
+      defaultFolder,
+    };
+  });
+}
+
+/**
+ * 💡 アイコンテーマの配列を検証する。id はスコープ＋拡張IDで
+ * 💡 名前空間化し、同じ拡張内での重なりを拒否する。
+ */
+function asIconThemes(
+  entry: RunningExtension,
+  value: unknown,
+): ExtensionIconTheme[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_ICON_THEMES_PER_REGISTRATION
+  ) {
+    throw new Error(
+      `アイコンテーマは1〜${MAX_ICON_THEMES_PER_REGISTRATION}件で指定してください。`,
+    );
+  }
+  const existing = new Set<string>();
+  for (const registration of entry.iconThemeRegistrations.values()) {
+    for (const theme of registration.themes) existing.add(theme.id);
+  }
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("アイコンテーマには id と label と icons が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    rejectAppearanceFields(record, ["id", "label", "icons"], "アイコンテーマ");
+    if (
+      typeof record.id !== "string" ||
+      !APPEARANCE_LOCAL_ID_PATTERN.test(record.id)
+    ) {
+      throw new Error("アイコンテーマの id が不正です。");
+    }
+    const id = `extension:${entry.info.scope}:${entry.info.id}:${record.id}`;
+    if (existing.has(id)) {
+      throw new Error(`アイコンテーマの id が重なっています: ${record.id}`);
+    }
+    existing.add(id);
+    return {
+      id,
+      label: asAppearanceLabel(record.label, "アイコンテーマ"),
+      icons: asFileIcons(record.icons),
+    };
+  });
+}
+
 /**
  * 💡 実行形をアプリ側で決めるため、コマンド・作業フォルダー・
  * 💡 環境変数・シェル等の指定は受け付けない（黙って無視もしない）。
@@ -2987,6 +3700,14 @@ function cleanupEntryResources(entry: RunningExtension): void {
   if (entry.keybindingRegistrations.size > 0) {
     entry.keybindingRegistrations.clear();
     notifyKeybindingsChange(entry);
+  }
+  if (entry.colorThemeRegistrations.size > 0) {
+    entry.colorThemeRegistrations.clear();
+    notifyColorThemesChange(entry);
+  }
+  if (entry.iconThemeRegistrations.size > 0) {
+    entry.iconThemeRegistrations.clear();
+    notifyIconThemesChange(entry);
   }
   entry.searchTimes = [];
   const services = entry.services;
@@ -4053,6 +4774,78 @@ async function handleApiCall(
       notifyKeybindingsChange(entry);
       return true;
     }
+    case "themes.registerColorThemes": {
+      requireCapability(entry, "themes");
+      if (
+        entry.colorThemeRegistrations.size >=
+        MAX_THEME_REGISTRATIONS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `カラーテーマの登録は拡張ごとに最大 ${MAX_THEME_REGISTRATIONS_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const themes = asColorThemes(entry, args.themes);
+      const total = [...entry.colorThemeRegistrations.values()].reduce(
+        (sum, registration) => sum + registration.themes.length,
+        themes.length,
+      );
+      if (total > MAX_THEMES_PER_EXTENSION) {
+        throw new Error(
+          `カラーテーマは拡張ごとに合計最大 ${MAX_THEMES_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const registration: ExtensionColorThemeRegistration = {
+        id: `color-themes-${entry.nextColorThemeRegistrationId}`,
+        themes,
+      };
+      entry.nextColorThemeRegistrationId += 1;
+      entry.colorThemeRegistrations.set(registration.id, registration);
+      notifyColorThemesChange(entry);
+      return publicColorThemeRegistration(registration);
+    }
+    case "themes.disposeColorThemes": {
+      requireCapability(entry, "themes");
+      const registration = requireOwnedColorThemeRegistration(entry, args.id);
+      entry.colorThemeRegistrations.delete(registration.id);
+      notifyColorThemesChange(entry);
+      return true;
+    }
+    case "icons.registerFileIconThemes": {
+      requireCapability(entry, "icons");
+      if (
+        entry.iconThemeRegistrations.size >=
+        MAX_ICON_THEME_REGISTRATIONS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `アイコンテーマの登録は拡張ごとに最大 ${MAX_ICON_THEME_REGISTRATIONS_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const themes = asIconThemes(entry, args.themes);
+      const total = [...entry.iconThemeRegistrations.values()].reduce(
+        (sum, registration) => sum + registration.themes.length,
+        themes.length,
+      );
+      if (total > MAX_ICON_THEMES_PER_EXTENSION) {
+        throw new Error(
+          `アイコンテーマは拡張ごとに合計最大 ${MAX_ICON_THEMES_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const registration: ExtensionIconThemeRegistration = {
+        id: `icon-themes-${entry.nextIconThemeRegistrationId}`,
+        themes,
+      };
+      entry.nextIconThemeRegistrationId += 1;
+      entry.iconThemeRegistrations.set(registration.id, registration);
+      notifyIconThemesChange(entry);
+      return publicIconThemeRegistration(registration);
+    }
+    case "icons.disposeFileIconThemes": {
+      requireCapability(entry, "icons");
+      const registration = requireOwnedIconThemeRegistration(entry, args.id);
+      entry.iconThemeRegistrations.delete(registration.id);
+      notifyIconThemesChange(entry);
+      return true;
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -4211,6 +5004,8 @@ export async function startExtension(options: {
   ) => void;
   onSnippetsChange?: (change: ExtensionSnippetsChange) => void;
   onKeybindingsChange?: (change: ExtensionKeybindingsChange) => void;
+  onColorThemesChange?: (change: ExtensionColorThemesChange) => void;
+  onIconThemesChange?: (change: ExtensionIconThemesChange) => void;
   services?: ExtensionHostServices;
   storage?: ExtensionStorage;
 }): Promise<ExtensionHostState> {
@@ -4267,6 +5062,10 @@ export async function startExtension(options: {
     nextSnippetRegistrationId: 1,
     keybindingRegistrations: new Map(),
     nextKeybindingRegistrationId: 1,
+    colorThemeRegistrations: new Map(),
+    nextColorThemeRegistrationId: 1,
+    iconThemeRegistrations: new Map(),
+    nextIconThemeRegistrationId: 1,
     searchTimes: [],
     services: options.services ?? null,
     storage: options.storage ?? null,
@@ -4292,6 +5091,8 @@ export async function startExtension(options: {
       options.onDebugConfigurationProvidersChange ?? (() => {}),
     onSnippetsChange: options.onSnippetsChange ?? (() => {}),
     onKeybindingsChange: options.onKeybindingsChange ?? (() => {}),
+    onColorThemesChange: options.onColorThemesChange ?? (() => {}),
+    onIconThemesChange: options.onIconThemesChange ?? (() => {}),
     pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
@@ -5244,6 +6045,16 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
     keybindingRegistrations: entry
       ? [...entry.keybindingRegistrations.values()].map(
           publicKeybindingRegistration,
+        )
+      : [],
+    colorThemeRegistrations: entry
+      ? [...entry.colorThemeRegistrations.values()].map(
+          publicColorThemeRegistration,
+        )
+      : [],
+    iconThemeRegistrations: entry
+      ? [...entry.iconThemeRegistrations.values()].map(
+          publicIconThemeRegistration,
         )
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],

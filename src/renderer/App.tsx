@@ -35,11 +35,14 @@ import {
   monacoCompletionKind,
   type DebugBreakpoint,
   type Diagnostic,
+  type ExtensionColorTheme,
+  type ExtensionIconTheme,
   type FileEntry,
   type SettingsLoadResult,
 } from "./components/types.ts";
 import {
   COLOR_THEMES,
+  DEFAULT_ICON_THEME_ID,
   resolveColorTheme,
 } from "../shared/color-themes.ts";
 import {
@@ -127,6 +130,62 @@ function validEntryName(name: string | null): name is string {
   );
 }
 
+type ProvidedColorTheme = ExtensionColorTheme & {
+  extensionId: string;
+  scope: "user" | "workspace";
+};
+
+type ProvidedIconTheme = ExtensionIconTheme & {
+  extensionId: string;
+  scope: "user" | "workspace";
+};
+
+// 💡 拡張テーマの色キーを画面のCSS変数へ対応付ける。
+const EXTENSION_THEME_CSS_VARIABLES: Record<string, string> = {
+  background: "--touwa-bg",
+  surface: "--touwa-surface",
+  surfaceAlt: "--touwa-surface-alt",
+  surfaceRaised: "--touwa-surface-raised",
+  surfaceCard: "--touwa-surface-card",
+  border: "--touwa-border",
+  text: "--touwa-text",
+  textStrong: "--touwa-text-strong",
+  muted: "--touwa-muted",
+  muted2: "--touwa-muted-2",
+  faint: "--touwa-faint",
+  accent: "--touwa-accent",
+  hover: "--touwa-hover",
+  buttonBackground: "--touwa-button-bg",
+  buttonBorder: "--touwa-button-border",
+  editorBackground: "--touwa-editor-bg",
+  error: "--touwa-error",
+  warning: "--touwa-warning",
+  success: "--touwa-success",
+  info: "--touwa-info",
+  ignored: "--touwa-ignored",
+  terminalBackground: "--touwa-terminal-bg",
+  statusBackground: "--touwa-status-bg",
+  statusText: "--touwa-status-text",
+  statusHover: "--touwa-status-hover",
+  bannerBackground: "--touwa-banner-bg",
+  bannerText: "--touwa-banner-text",
+  variableName: "--touwa-var-name",
+  variableValue: "--touwa-var-value",
+  breakpoint: "--touwa-breakpoint",
+  pausedLine: "--touwa-paused-line",
+  overlay: "--touwa-overlay",
+  shadow: "--touwa-shadow",
+};
+
+/** 💡 設定用IDをMonacoが扱いやすい安定した内部名へ変換する。 */
+function monacoThemeIdFor(themeId: string): string {
+  let hash = 5381;
+  for (const char of themeId) {
+    hash = ((hash << 5) + hash + char.codePointAt(0)!) >>> 0;
+  }
+  return `touwa-extension-theme-${hash.toString(36)}`;
+}
+
 export default function App() {
   const [root, setRoot] = useState<string | null>(null);
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -187,6 +246,14 @@ export default function App() {
       Parameters<typeof window.touwa.extensions.onProgress>[0]
     >[0]
   >([]);
+  // 🧩 拡張が登録したカラーテーマ（拡張キーごと）。
+  const [extensionColorThemes, setExtensionColorThemes] = useState<
+    Map<string, ProvidedColorTheme[]>
+  >(new Map());
+  // 🧩 拡張が登録したファイルアイコンテーマ（拡張キーごと）。
+  const [extensionIconThemes, setExtensionIconThemes] = useState<
+    Map<string, ProvidedIconTheme[]>
+  >(new Map());
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -995,6 +1062,48 @@ export default function App() {
     }
   }, []);
 
+  // 🧩 拡張のカラーテーマをMonacoへ登録し直す。色はMainで検証済み。
+  const syncExtensionColorThemes = useCallback((): void => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    for (const theme of [...extensionColorThemes.values()].flat()) {
+      const base =
+        COLOR_THEMES.find((candidate) => candidate.monacoBase === theme.monacoBase) ??
+        COLOR_THEMES[0];
+      const accent = theme.colors.accent;
+      monaco.editor.defineTheme(monacoThemeIdFor(theme.id), {
+        base: theme.monacoBase,
+        inherit: true,
+        rules: theme.tokenColors.map((rule) => ({
+          token: rule.token,
+          ...(rule.foreground === "" ? {} : { foreground: rule.foreground }),
+          ...(rule.background === "" ? {} : { background: rule.background }),
+          ...(rule.fontStyle === "" ? {} : { fontStyle: rule.fontStyle }),
+        })),
+        colors: {
+          ...base.monacoColors,
+          "editor.background": theme.colors.editorBackground,
+          "editor.foreground": theme.colors.editorForeground,
+          "editorCursor.foreground": accent,
+          ...(accent.length === 7
+            ? { "editor.selectionBackground": `${accent}55` }
+            : {}),
+          ...(theme.colors.surfaceRaised
+            ? { "editorWidget.background": theme.colors.surfaceRaised }
+            : {}),
+          ...(theme.colors.border
+            ? { "editorWidget.border": theme.colors.border }
+            : {}),
+          ...theme.editorColors,
+        },
+      });
+    }
+  }, [extensionColorThemes]);
+
+  useEffect(() => {
+    syncExtensionColorThemes();
+  }, [syncExtensionColorThemes]);
+
   // 🐛 Breakpoints and decorations
 
   const toggleBreakpoint = useCallback(
@@ -1157,6 +1266,48 @@ export default function App() {
     [],
   );
 
+  useEffect(
+    () =>
+      window.touwa.extensions.onColorThemesChange((change) => {
+        const key = `${change.scope}:${change.extensionId}`;
+        setExtensionColorThemes((current) => {
+          const next = new Map(current);
+          const themes = change.registrations.flatMap((registration) =>
+            registration.themes.map((theme) => ({
+              ...theme,
+              extensionId: change.extensionId,
+              scope: change.scope,
+            })),
+          );
+          if (themes.length === 0) next.delete(key);
+          else next.set(key, themes);
+          return next;
+        });
+      }),
+    [],
+  );
+
+  useEffect(
+    () =>
+      window.touwa.extensions.onIconThemesChange((change) => {
+        const key = `${change.scope}:${change.extensionId}`;
+        setExtensionIconThemes((current) => {
+          const next = new Map(current);
+          const themes = change.registrations.flatMap((registration) =>
+            registration.themes.map((theme) => ({
+              ...theme,
+              extensionId: change.extensionId,
+              scope: change.scope,
+            })),
+          );
+          if (themes.length === 0) next.delete(key);
+          else next.set(key, themes);
+          return next;
+        });
+      }),
+    [],
+  );
+
   // 🧩 有効化済み拡張を起動し、登録済みの言語機能・スニペット・
   // 💡 キーバインドを取り込む。
   useEffect(() => {
@@ -1185,6 +1336,35 @@ export default function App() {
             });
           }
         }
+        const colorThemes = new Map<string, ProvidedColorTheme[]>();
+        const iconThemes = new Map<string, ProvidedIconTheme[]>();
+        for (const extension of result.extensions) {
+          const key = `${extension.scope}:${extension.id}`;
+          const providedColorThemes =
+            extension.host.colorThemeRegistrations.flatMap((registration) =>
+              registration.themes.map((theme) => ({
+                ...theme,
+                extensionId: extension.id,
+                scope: extension.scope,
+              })),
+            );
+          if (providedColorThemes.length > 0) {
+            colorThemes.set(key, providedColorThemes);
+          }
+          const providedIconThemes =
+            extension.host.iconThemeRegistrations.flatMap((registration) =>
+              registration.themes.map((theme) => ({
+                ...theme,
+                extensionId: extension.id,
+                scope: extension.scope,
+              })),
+            );
+          if (providedIconThemes.length > 0) {
+            iconThemes.set(key, providedIconThemes);
+          }
+        }
+        setExtensionColorThemes(colorThemes);
+        setExtensionIconThemes(iconThemes);
         syncExtensionLanguageProviders();
         syncExtensionSnippets();
       })
@@ -1223,6 +1403,7 @@ export default function App() {
         registerLspProviders(monaco);
         syncExtensionLanguageProviders();
         syncExtensionSnippets();
+        syncExtensionColorThemes();
         editor.onDidChangeCursorPosition((event) => {
           setCursor(
             `Ln ${event.position.lineNumber}, Col ${event.position.column}`,
@@ -1257,6 +1438,7 @@ export default function App() {
       registerLspProviders,
       syncExtensionLanguageProviders,
       syncExtensionSnippets,
+      syncExtensionColorThemes,
       toggleBreakpoint,
       refreshDecorations,
       applyPendingJump,
@@ -1396,14 +1578,69 @@ export default function App() {
   const wordWrap: "on" | "off" =
     effective["editor.wordWrap"] === "on" ? "on" : "off";
   const minimapEnabled = effective["editor.minimap.enabled"] === true;
-  const colorTheme = resolveColorTheme(effective["workbench.colorTheme"]);
+  const providedColorThemes = useMemo(
+    () => [...extensionColorThemes.values()].flat(),
+    [extensionColorThemes],
+  );
+  const providedIconThemes = useMemo(
+    () => [...extensionIconThemes.values()].flat(),
+    [extensionIconThemes],
+  );
+  const selectedColorThemeId =
+    typeof effective["workbench.colorTheme"] === "string"
+      ? effective["workbench.colorTheme"]
+      : "touwa-dark";
+  const extensionColorTheme =
+    providedColorThemes.find((theme) => theme.id === selectedColorThemeId) ??
+    null;
+  const colorTheme =
+    extensionColorTheme === null
+      ? resolveColorTheme(selectedColorThemeId)
+      : (COLOR_THEMES.find(
+          (theme) => theme.monacoBase === extensionColorTheme.monacoBase,
+        ) ?? COLOR_THEMES[0]);
+  const activeColorThemeId =
+    extensionColorTheme === null
+      ? colorTheme.id
+      : monacoThemeIdFor(extensionColorTheme.id);
+  const selectedIconThemeId =
+    typeof effective["workbench.iconTheme"] === "string"
+      ? effective["workbench.iconTheme"]
+      : DEFAULT_ICON_THEME_ID;
+  const activeIconTheme =
+    providedIconThemes.find((theme) => theme.id === selectedIconThemeId) ??
+    null;
 
   // 🎨 Mirror the active theme onto the document for the CSS
-  // variables; Monaco receives the same id through the theme prop.
+  // variables; Monaco receives the matching id through the theme prop.
+  // 💡 拡張テーマは検証済みの色だけをCSS変数へ上書きし、切替・無効化
+  // 💡 時は上書きを外して組み込みテーマへ戻す。
   useEffect(() => {
-    document.documentElement.dataset.colorTheme = colorTheme.id;
-    document.documentElement.style.colorScheme = colorTheme.colorScheme;
-  }, [colorTheme]);
+    const rootElement = document.documentElement;
+    rootElement.dataset.colorTheme = colorTheme.id;
+    rootElement.style.colorScheme =
+      extensionColorTheme?.colorScheme ?? colorTheme.colorScheme;
+    if (extensionColorTheme !== null) {
+      for (const [key, variable] of Object.entries(
+        EXTENSION_THEME_CSS_VARIABLES,
+      )) {
+        const color = extensionColorTheme.colors[key];
+        if (color !== undefined) rootElement.style.setProperty(variable, color);
+      }
+      syncExtensionColorThemes();
+      monacoRef.current?.editor.setTheme(activeColorThemeId);
+    }
+    return () => {
+      for (const variable of Object.values(EXTENSION_THEME_CSS_VARIABLES)) {
+        rootElement.style.removeProperty(variable);
+      }
+    };
+  }, [
+    activeColorThemeId,
+    colorTheme,
+    extensionColorTheme,
+    syncExtensionColorThemes,
+  ]);
 
   // 🎛️ Commands and keyboard
 
@@ -1545,6 +1782,36 @@ export default function App() {
             .catch((error: unknown) => setStatus(errorMessage(error)));
         },
       })),
+      ...providedColorThemes.map((theme) => ({
+        id: `color-theme-${theme.id}`,
+        title: `Preferences: Color Theme — ${theme.label}（${theme.extensionId}）`,
+        run: () => {
+          void window.touwa.settings
+            .set("workbench.colorTheme", theme.id)
+            .then(setSettings)
+            .catch((error: unknown) => setStatus(errorMessage(error)));
+        },
+      })),
+      {
+        id: "icon-theme-default",
+        title: "Preferences: File Icon Theme — Touwa Default",
+        run: () => {
+          void window.touwa.settings
+            .set("workbench.iconTheme", DEFAULT_ICON_THEME_ID)
+            .then(setSettings)
+            .catch((error: unknown) => setStatus(errorMessage(error)));
+        },
+      },
+      ...providedIconThemes.map((theme) => ({
+        id: `icon-theme-${theme.id}`,
+        title: `Preferences: File Icon Theme — ${theme.label}（${theme.extensionId}）`,
+        run: () => {
+          void window.touwa.settings
+            .set("workbench.iconTheme", theme.id)
+            .then(setSettings)
+            .catch((error: unknown) => setStatus(errorMessage(error)));
+        },
+      })),
       {
         id: "reload",
         title: "File: Reload from Disk",
@@ -1560,6 +1827,8 @@ export default function App() {
       closeActiveTab,
       showPane,
       reloadActive,
+      providedColorThemes,
+      providedIconThemes,
     ],
   );
 
@@ -1744,6 +2013,7 @@ export default function App() {
                 <Explorer
                   key={explorerKey}
                   entries={entries}
+                  iconTheme={activeIconTheme}
                   activePath={currentTab?.relativePath ?? null}
                   onOpenFile={(entry) => void openFile(entry.relativePath)}
                   onListDir={(dir) => window.touwa.workspace.listDir(dir)}
@@ -1927,6 +2197,8 @@ export default function App() {
             {pane === "settings" && (
               <SettingsPanel
                 result={settings}
+                extensionColorThemes={providedColorThemes}
+                extensionIconThemes={providedIconThemes}
                 onSet={async (key, value) => {
                   setSettings(await window.touwa.settings.set(key, value));
                 }}
@@ -2019,7 +2291,7 @@ export default function App() {
                     path={groupTab.relativePath}
                     language={languageForPath(groupTab.relativePath)}
                     value={groupTab.content}
-                    theme={colorTheme.id}
+                    theme={activeColorThemeId}
                     onChange={handleEditorChange(group.id)}
                     onMount={handleEditorMount(group.id)}
                     options={{

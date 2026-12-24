@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.12.0");
+  assert.equal(EXTENSION_API_VERSION, "1.13.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -191,6 +191,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "debug.configurations",
       "snippets",
       "keybindings",
+      "themes",
+      "icons",
     ],
   );
   assert.deepEqual(
@@ -265,6 +267,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["snippets", "keybindings"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.13.0",
+    ).map((capability) => capability.id),
+    ["themes", "icons"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -299,7 +307,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.12\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.13\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -459,10 +467,22 @@ test("color themes resolve known ids and fall back to the default", () => {
 
 test("colorTheme setting validates ids and migrates legacy names", async () => {
   const def = settingDef("workbench.colorTheme");
-  assert.equal(def.type, "enum");
+  assert.equal(def.type, "string");
   assert.equal(def.scope, "user");
   assert.equal(validateSettingValue(def, "touwa-light"), "touwa-light");
-  assert.throws(() => validateSettingValue(def, "other"), /いずれか/);
+  assert.equal(
+    validateSettingValue(def, "extension:user:acme.theme:midnight"),
+    "extension:user:acme.theme:midnight",
+  );
+  assert.throws(() => validateSettingValue(def, "other"), /形式が不正/);
+  const iconDef = settingDef("workbench.iconTheme");
+  assert.equal(iconDef.scope, "user");
+  assert.equal(validateSettingValue(iconDef, "touwa-default"), "touwa-default");
+  assert.equal(
+    validateSettingValue(iconDef, "extension:workspace:acme.icons:flat"),
+    "extension:workspace:acme.icons:flat",
+  );
+  assert.throws(() => validateSettingValue(iconDef, "flat"), /形式が不正/);
   // 💡 A name saved before themes existed must not invalidate the
   // whole user layer; it migrates to the default.
   const legacy = parseSettingsFile(
@@ -490,7 +510,17 @@ test("colorTheme setting validates ids and migrates legacy names", async () => {
   );
   await assert.rejects(
     setUserSetting(userPath, null, "workbench.colorTheme", "nope"),
-    /いずれか/,
+    /形式が不正/,
+  );
+  const iconApplied = await setUserSetting(
+    userPath,
+    null,
+    "workbench.iconTheme",
+    "extension:user:acme.icons:flat",
+  );
+  assert.equal(
+    iconApplied.effective["workbench.iconTheme"],
+    "extension:user:acme.icons:flat",
   );
 });
 
@@ -3259,5 +3289,237 @@ test("snippets and keybindings are capability gated", async () => {
     );
   } finally {
     stopExtension("user", "nokeys-ext");
+  }
+});
+
+// 🧩 テーマとアイコンの提供（拡張API 1.13.0）。色とグリフは検証済みの
+// 💡 形だけを受け付け、外部リソースは読み込まない。
+test("color and icon themes serve validated appearance only", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "look-ext",
+    version: "1.0.0",
+    apiVersion: "^1.13.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "look.dispose", title: "Dispose" },
+        { command: "look.badColor", title: "Bad color" },
+        { command: "look.resource", title: "Resource" },
+        { command: "look.duplicate", title: "Duplicate" },
+        { command: "look.badIcon", title: "Bad icon" },
+      ],
+    },
+    capabilities: ["commands", "themes", "icons"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let colorThemes = null;
+     let iconThemes = null;
+     const colors = {
+       background: "#101820",
+       surface: "#16202c",
+       text: "#e8f0f8",
+       accent: "#4cc",
+       editorBackground: "#0d141c",
+       editorForeground: "#e8f0f8",
+     };
+     exports.activate = async () => {
+       colorThemes = await touwa.window.registerColorThemes([
+         {
+           id: "midnight",
+           label: "Midnight",
+           colorScheme: "dark",
+           colors,
+           editorColors: { "editor.lineHighlightBackground": "#1c2a3a" },
+           tokenColors: [
+             { token: "keyword", foreground: "#c792ea", fontStyle: "bold italic" },
+           ],
+         },
+       ]);
+       iconThemes = await touwa.window.registerFileIconThemes([
+         {
+           id: "flat",
+           label: "Flat",
+           icons: [
+             { id: "typescript", glyph: "TS", color: "#3178c6", extensions: [".ts", "tsx"], languages: ["typescript"] },
+             { id: "package", glyph: "PKG", fileNames: ["package.json"] },
+             { id: "folder", glyph: "DIR", folder: true, defaultFolder: true },
+             { id: "file", glyph: "·", defaultFile: true },
+           ],
+         },
+       ]);
+       touwa.commands.registerCommand("look.dispose", async () => {
+         await colorThemes.dispose();
+         await iconThemes.dispose();
+         return "disposed";
+       });
+       touwa.commands.registerCommand("look.badColor", async () => {
+         await touwa.window.registerColorThemes([
+           { id: "bad", label: "Bad", colors: { ...colors, accent: "red" } },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("look.resource", async () => {
+         await touwa.window.registerFileIconThemes([
+           {
+             id: "remote",
+             label: "Remote",
+             icons: [{ id: "x", glyph: "X", iconPath: "https://example.invalid/x.svg", extensions: ["x"] }],
+           },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("look.duplicate", async () => {
+         await touwa.window.registerColorThemes([
+           { id: "midnight", label: "Again", colors },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("look.badIcon", async () => {
+         await touwa.window.registerFileIconThemes([
+           {
+             id: "bad-icons",
+             label: "Bad icons",
+             icons: [{ id: "x", glyph: "<svg>", extensions: ["x"] }],
+           },
+         ]);
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "look-ext",
+    "1.20.0",
+  );
+  const colorSnapshots = [];
+  const iconSnapshots = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 71,
+    onNotification: () => {},
+    onColorThemesChange: (change) => colorSnapshots.push(change),
+    onIconThemesChange: (change) => iconSnapshots.push(change),
+  });
+  try {
+    assert.equal(state.colorThemeRegistrations.length, 1);
+    const theme = state.colorThemeRegistrations[0].themes[0];
+    assert.equal(theme.id, "extension:user:look-ext:midnight");
+    assert.equal(theme.monacoBase, "vs-dark");
+    assert.equal(theme.colors.accent, "#44CCCC");
+    assert.equal(theme.tokenColors[0].fontStyle, "italic bold");
+    assert.equal(state.iconThemeRegistrations.length, 1);
+    const iconTheme = state.iconThemeRegistrations[0].themes[0];
+    assert.equal(iconTheme.id, "extension:user:look-ext:flat");
+    assert.deepEqual(iconTheme.icons[0].extensions, ["ts", "tsx"]);
+    assert.equal(iconTheme.icons[2].defaultFolder, true);
+    await assert.rejects(
+      invokeExtensionCommand("user", "look-ext", "look.badColor"),
+      /16進表記/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "look-ext", "look.resource"),
+      /外部リソースは読み込みません/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "look-ext", "look.duplicate"),
+      /id が重なっています/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "look-ext", "look.badIcon"),
+      /glyph が不正/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "look-ext", "look.dispose"),
+      "disposed",
+    );
+    assert.deepEqual(colorSnapshots.at(-1).registrations, []);
+    assert.deepEqual(iconSnapshots.at(-1).registrations, []);
+  } finally {
+    stopExtension("user", "look-ext");
+  }
+});
+
+test("color and icon themes are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nolook-ext",
+    version: "1.0.0",
+    apiVersion: "^1.13.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nolook.theme", title: "Theme" },
+        { command: "nolook.icon", title: "Icon" },
+        { command: "nolook.ok", title: "OK" },
+      ],
+    },
+    capabilities: ["commands", "themes"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     const colors = {
+       background: "#000000",
+       text: "#ffffff",
+       accent: "#ffffff",
+       editorBackground: "#000000",
+       editorForeground: "#ffffff",
+     };
+     exports.activate = () => {
+       touwa.commands.registerCommand("nolook.theme", async () => {
+         await touwa.window.registerColorThemes([
+           { id: "plain", label: "Plain", colors },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("nolook.icon", async () => {
+         await touwa.window.registerFileIconThemes([
+           {
+             id: "plain",
+             label: "Plain",
+             icons: [{ id: "file", glyph: "F", defaultFile: true }],
+           },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("nolook.ok", async () => "ok");
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nolook-ext",
+    "1.20.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 72,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nolook-ext", "nolook.icon"),
+      /icons/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "nolook-ext", "nolook.theme"),
+      "shown",
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "nolook-ext", "nolook.ok"),
+      "ok",
+    );
+  } finally {
+    stopExtension("user", "nolook-ext");
   }
 });

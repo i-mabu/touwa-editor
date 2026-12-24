@@ -701,6 +701,26 @@ export function ExtensionsPanel({
                 .join(" / ")}
             </p>
           )}
+          {extension.host.colorThemeRegistrations.length > 0 && (
+            <p className="muted">
+              カラーテーマ:{" "}
+              {extension.host.colorThemeRegistrations
+                .flatMap((registration) => registration.themes)
+                .map((theme) => theme.label)
+                .join(" / ")}
+              （設定で選択）
+            </p>
+          )}
+          {extension.host.iconThemeRegistrations.length > 0 && (
+            <p className="muted">
+              ファイルアイコンテーマ:{" "}
+              {extension.host.iconThemeRegistrations
+                .flatMap((registration) => registration.themes)
+                .map((theme) => theme.label)
+                .join(" / ")}
+              （設定で選択）
+            </p>
+          )}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}

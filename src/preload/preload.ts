@@ -167,6 +167,8 @@ export type ExtensionHostState = {
   debugConfigurationProviders: ExtensionDebugConfigurationProvider[];
   snippetRegistrations: ExtensionSnippetRegistration[];
   keybindingRegistrations: ExtensionKeybindingRegistration[];
+  colorThemeRegistrations: ExtensionColorThemeRegistration[];
+  iconThemeRegistrations: ExtensionIconThemeRegistration[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -423,6 +425,64 @@ export type ExtensionKeybindingsChange = {
   extensionId: string;
   scope: "user" | "workspace";
   registrations: ExtensionKeybindingRegistration[];
+};
+
+export type ExtensionTokenColor = {
+  token: string;
+  foreground: string;
+  background: string;
+  fontStyle: string;
+};
+
+export type ExtensionColorTheme = {
+  id: string;
+  label: string;
+  colorScheme: "dark" | "light";
+  monacoBase: "vs" | "vs-dark" | "hc-black";
+  colors: Record<string, string>;
+  editorColors: Record<string, string>;
+  tokenColors: ExtensionTokenColor[];
+};
+
+export type ExtensionColorThemeRegistration = {
+  id: string;
+  themes: ExtensionColorTheme[];
+};
+
+export type ExtensionColorThemesChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  registrations: ExtensionColorThemeRegistration[];
+};
+
+export type ExtensionFileIcon = {
+  id: string;
+  label: string;
+  glyph: string;
+  color: string;
+  extensions: string[];
+  fileNames: string[];
+  languages: string[];
+  folder: boolean;
+  defaultFile: boolean;
+  defaultFolder: boolean;
+};
+
+export type ExtensionIconTheme = {
+  id: string;
+  label: string;
+  icons: ExtensionFileIcon[];
+};
+
+export type ExtensionIconThemeRegistration = {
+  id: string;
+  themes: ExtensionIconTheme[];
+};
+
+export type ExtensionIconThemesChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  registrations: ExtensionIconThemeRegistration[];
 };
 
 export type ExtensionNotification = {
@@ -771,6 +831,12 @@ const api = {
     onKeybindingsChange: (
       callback: (event: ExtensionKeybindingsChange) => void,
     ): (() => void) => subscribe("extensions:keybindings", callback),
+    onColorThemesChange: (
+      callback: (event: ExtensionColorThemesChange) => void,
+    ): (() => void) => subscribe("extensions:colorThemes", callback),
+    onIconThemesChange: (
+      callback: (event: ExtensionIconThemesChange) => void,
+    ): (() => void) => subscribe("extensions:iconThemes", callback),
     runKeybinding: (
       scope: "user" | "workspace",
       id: string,

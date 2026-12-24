@@ -11,7 +11,9 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   DEFAULT_COLOR_THEME_ID,
-  isColorThemeId,
+  DEFAULT_ICON_THEME_ID,
+  isColorThemeSettingId,
+  isIconThemeSettingId,
 } from "../../shared/color-themes.ts";
 import {
   SETTING_DEFS,
@@ -55,9 +57,17 @@ export function parseSettingsFile(
     if (
       key === "workbench.colorTheme" &&
       typeof value === "string" &&
-      !isColorThemeId(value)
+      !isColorThemeSettingId(value)
     ) {
       values[key] = DEFAULT_COLOR_THEME_ID;
+      continue;
+    }
+    if (
+      key === "workbench.iconTheme" &&
+      typeof value === "string" &&
+      !isIconThemeSettingId(value)
+    ) {
+      values[key] = DEFAULT_ICON_THEME_ID;
       continue;
     }
     values[key] = validateSettingValue(def, value);

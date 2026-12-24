@@ -66,6 +66,8 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "registerDebugConfigurationProvider",
   "registerSnippets",
   "registerKeybindings",
+  "registerColorThemes",
+  "registerFileIconThemes",
   "showWarningMessage",
   "showErrorMessage",
   "onDidSaveTextDocument",
@@ -110,6 +112,8 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "snippets",
   "keybindings",
   "invokeKeybinding",
+  "themes.registerColorThemes",
+  "icons.registerFileIconThemes",
   "resolveNotification",
   "emitExtensionEvent",
   "ExtensionHostServices",
@@ -153,6 +157,8 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:snippets",
   "extensions:keybindings",
   "extensions:runKeybinding",
+  "extensions:colorThemes",
+  "extensions:iconThemes",
   "extensions:notificationResult",
   "settings:get",
   "settings:set",
@@ -170,6 +176,8 @@ requireTokens("src/preload/preload.ts", [
   "onSnippetsChange",
   "onKeybindingsChange",
   "runKeybinding",
+  "onColorThemesChange",
+  "onIconThemesChange",
 ]);
 
 requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
@@ -207,11 +215,15 @@ requireTokens("src/renderer/App.tsx", [
   "onSnippetsChange",
   "onKeybindingsChange",
   "runKeybinding",
+  "onColorThemesChange",
+  "onIconThemesChange",
   "InsertAsSnippet",
   "settings",
   "resolveColorTheme",
   "dataset.colorTheme",
-  "theme={colorTheme.id}",
+  "theme={activeColorThemeId}",
+  "EXTENSION_THEME_CSS_VARIABLES",
+  "workbench.iconTheme",
 ]);
 
 requireTokens("src/shared/color-themes.ts", [

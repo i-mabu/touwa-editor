@@ -9,12 +9,20 @@
 import { useEffect, useState } from "react";
 import {
   COLOR_THEMES,
+  DEFAULT_ICON_THEME_ID,
   resolveColorTheme,
 } from "../../shared/color-themes.ts";
-import type { SettingValue, SettingsLoadResult } from "./types.ts";
+import type {
+  ExtensionColorTheme,
+  ExtensionIconTheme,
+  SettingValue,
+  SettingsLoadResult,
+} from "./types.ts";
 
 type SettingsPanelProps = {
   result: SettingsLoadResult | null;
+  extensionColorThemes?: (ExtensionColorTheme & { extensionId: string })[];
+  extensionIconThemes?: (ExtensionIconTheme & { extensionId: string })[];
   onSet: (key: string, value: SettingValue) => Promise<void>;
   onReload: () => Promise<void>;
 };
@@ -24,7 +32,13 @@ const FONT_SIZE_MAX = 72;
 const TAB_SIZE_MIN = 1;
 const TAB_SIZE_MAX = 8;
 
-export function SettingsPanel({ result, onSet, onReload }: SettingsPanelProps) {
+export function SettingsPanel({
+  result,
+  extensionColorThemes = [],
+  extensionIconThemes = [],
+  onSet,
+  onReload,
+}: SettingsPanelProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
@@ -86,7 +100,18 @@ export function SettingsPanel({ result, onSet, onReload }: SettingsPanelProps) {
   const fontFamilyText =
     drafts["editor.fontFamily"] ??
     (typeof fontFamilyCurrent === "string" ? fontFamilyCurrent : "");
-  const colorTheme = resolveColorTheme(value("workbench.colorTheme")).id;
+  const selectedColorTheme = value("workbench.colorTheme");
+  const colorTheme =
+    typeof selectedColorTheme === "string" &&
+    extensionColorThemes.some((theme) => theme.id === selectedColorTheme)
+      ? selectedColorTheme
+      : resolveColorTheme(selectedColorTheme).id;
+  const selectedIconTheme = value("workbench.iconTheme");
+  const iconTheme =
+    typeof selectedIconTheme === "string" &&
+    extensionIconThemes.some((theme) => theme.id === selectedIconTheme)
+      ? selectedIconTheme
+      : DEFAULT_ICON_THEME_ID;
   const wordWrap = value("editor.wordWrap") === "on" ? "on" : "off";
   const minimap = value("editor.minimap.enabled") !== false;
 
@@ -204,9 +229,33 @@ export function SettingsPanel({ result, onSet, onReload }: SettingsPanelProps) {
             {theme.label}
           </option>
         ))}
+        {extensionColorThemes.map((theme) => (
+          <option key={theme.id} value={theme.id}>
+            {theme.label}（{theme.extensionId}）
+          </option>
+        ))}
+      </select>
+
+      <label className="field-label" htmlFor="setting-icon-theme">
+        ファイルアイコンテーマ
+      </label>
+      <select
+        id="setting-icon-theme"
+        className="text-input"
+        value={iconTheme}
+        onChange={(event) =>
+          commit("workbench.iconTheme", event.target.value)
+        }
+      >
+        <option value={DEFAULT_ICON_THEME_ID}>Touwa Default</option>
+        {extensionIconThemes.map((theme) => (
+          <option key={theme.id} value={theme.id}>
+            {theme.label}（{theme.extensionId}）
+          </option>
+        ))}
       </select>
       <p className="hint-text">
-        カラーテーマは選択するとすぐにエディターと画面全体へ反映され、ユーザー設定に保存されます。ワークスペース設定（.touwa/settings.json）は読み取り専用で、ユーザー設定より優先されます（カラーテーマはユーザー設定専用のためワークスペースでは指定できません）。
+        カラーテーマとファイルアイコンテーマは選択するとすぐに反映され、ユーザー設定に保存されます。有効化した拡張が提供するテーマも選べます。拡張を無効化している間は組み込み表示へ戻り、再び有効化すると選択が反映されます。ワークスペース設定（.touwa/settings.json）は読み取り専用で、ユーザー設定より優先されます（テーマはユーザー設定専用のためワークスペースでは指定できません）。
       </p>
     </div>
   );

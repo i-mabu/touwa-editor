@@ -71,6 +71,8 @@ import {
   type ExtensionDebugConfigurationProvidersChange,
   type ExtensionSnippetsChange,
   type ExtensionKeybindingsChange,
+  type ExtensionColorThemesChange,
+  type ExtensionIconThemesChange,
 } from "../extensions/extension-host-manager.ts";
 import { createExtensionStorage } from "../extensions/extension-storage.ts";
 import {
@@ -679,6 +681,16 @@ export function registerIpc(options: { userDataPath: string }): void {
       onKeybindingsChange: (change: ExtensionKeybindingsChange) => {
         if (!sender.isDestroyed()) {
           sender.send("extensions:keybindings", change);
+        }
+      },
+      onColorThemesChange: (change: ExtensionColorThemesChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:colorThemes", change);
+        }
+      },
+      onIconThemesChange: (change: ExtensionIconThemesChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:iconThemes", change);
         }
       },
       services: extensionServices(sender),

@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.12.0";
+export const EXTENSION_API_VERSION = "1.13.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -134,6 +134,16 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       id: "keybindings",
       since: "1.12.0",
       description: "宣言済みコマンドへのキーバインドを提供する",
+    },
+    {
+      id: "themes",
+      since: "1.13.0",
+      description: "カラーテーマを提供する",
+    },
+    {
+      id: "icons",
+      since: "1.13.0",
+      description: "ファイルアイコンテーマを提供する",
     },
   ];
 

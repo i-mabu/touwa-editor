@@ -26,7 +26,8 @@
 | `editor.tabSize`         | 数値             | 1〜8                              | 2              | 可                           |
 | `editor.wordWrap`        | `"off"` / `"on"` | —                                 | `"off"`        | 可                           |
 | `editor.minimap.enabled` | 真偽値           | —                                 | `false`        | 可                           |
-| `workbench.colorTheme`   | 列挙             | `"touwa-dark"` / `"touwa-light"` / `"touwa-high-contrast"` | `"touwa-dark"` | **不可**（ユーザー設定専用） |
+| `workbench.colorTheme`   | 文字列（形式検証） | `"touwa-dark"` / `"touwa-light"` / `"touwa-high-contrast"` / 拡張テーマの `extension:<scope>:<拡張ID>:<テーマID>` | `"touwa-dark"` | **不可**（ユーザー設定専用） |
+| `workbench.iconTheme`    | 文字列（形式検証） | `"touwa-default"` / 拡張テーマの `extension:<scope>:<拡張ID>:<テーマID>` | `"touwa-default"` | **不可**（ユーザー設定専用） |
 
 ワークスペース層でユーザー専用キーを指定しても無視されます。
 
@@ -40,5 +41,7 @@
 ## 反映先
 
 - フォントサイズ／フォントファミリー／タブサイズ／ワードラップ／ミニマップは、開いているエディタに即時反映されます
-- `workbench.colorTheme` は選択するとすぐにエディタと画面全体へ反映されます。設定パネルとコマンドパレット（Preferences: Color Theme）から切り替えられます
+- `workbench.colorTheme` は選択するとすぐにエディタと画面全体へ反映されます。設定パネルとコマンドパレット（Preferences: Color Theme）から切り替えられ、有効化した拡張が提供するカラーテーマも選べます
+- `workbench.iconTheme` は選択するとすぐにエクスプローラーへ反映されます。設定パネルとコマンドパレット（Preferences: File Icon Theme）から切り替えられ、有効化した拡張が提供するファイルアイコンテーマも選べます
+- 選択中の拡張テーマが無効化などで利用できない間は組み込み表示（Touwa Dark / Touwa Default）へ戻りますが、保存した選択は消えず、拡張を再び有効化すると反映されます。形式が不正な保存値は既定値へ移行します
 - テーマ実装前に保存された未知のテーマ名は、既定の `"touwa-dark"` へ移行されます（設定ファイル全体は無効化されません）

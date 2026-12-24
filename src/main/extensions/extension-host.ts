@@ -1052,6 +1052,130 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     return registration;
   };
 
+  const registerColorThemes = (themes) => {
+    requireCapability("themes");
+    if (!Array.isArray(themes)) {
+      throw new Error("カラーテーマは配列で指定してください。");
+    }
+    const normalized = themes.map((theme) => {
+      if (!theme || typeof theme !== "object") {
+        throw new Error("カラーテーマには id と label と colors が必要です。");
+      }
+      return {
+        ...theme,
+        colors:
+          theme.colors && typeof theme.colors === "object"
+            ? { ...theme.colors }
+            : theme.colors,
+        editorColors:
+          theme.editorColors && typeof theme.editorColors === "object"
+            ? { ...theme.editorColors }
+            : theme.editorColors,
+        tokenColors: Array.isArray(theme.tokenColors)
+          ? theme.tokenColors.map((rule) =>
+              rule && typeof rule === "object" ? { ...rule } : rule,
+            )
+          : theme.tokenColors,
+      };
+    });
+    const registration = (async () => {
+      const info = await callApi("themes.registerColorThemes", {
+        themes: normalized,
+      });
+      let disposed = false;
+      return Object.freeze({
+        id: info.id,
+        themes: Object.freeze(
+          info.themes.map((theme) =>
+            Object.freeze({
+              ...theme,
+              colors: Object.freeze({ ...theme.colors }),
+              editorColors: Object.freeze({ ...theme.editorColors }),
+              tokenColors: Object.freeze(
+                theme.tokenColors.map((rule) => Object.freeze({ ...rule })),
+              ),
+            }),
+          ),
+        ),
+        dispose: async () => {
+          requireCapability("themes");
+          if (disposed) return false;
+          disposed = true;
+          return callApi("themes.disposeColorThemes", { id: info.id });
+        },
+      });
+    })();
+    pendingRegistrations.push(registration.catch(() => {}));
+    return registration;
+  };
+
+  const registerFileIconThemes = (themes) => {
+    requireCapability("icons");
+    if (!Array.isArray(themes)) {
+      throw new Error("アイコンテーマは配列で指定してください。");
+    }
+    const normalized = themes.map((theme) => {
+      if (!theme || typeof theme !== "object") {
+        throw new Error("アイコンテーマには id と label と icons が必要です。");
+      }
+      return {
+        ...theme,
+        icons: Array.isArray(theme.icons)
+          ? theme.icons.map((icon) =>
+              icon && typeof icon === "object"
+                ? {
+                    ...icon,
+                    extensions: Array.isArray(icon.extensions)
+                      ? [...icon.extensions]
+                      : icon.extensions,
+                    fileNames: Array.isArray(icon.fileNames)
+                      ? [...icon.fileNames]
+                      : icon.fileNames,
+                    languages: Array.isArray(icon.languages)
+                      ? [...icon.languages]
+                      : icon.languages,
+                  }
+                : icon,
+            )
+          : theme.icons,
+      };
+    });
+    const registration = (async () => {
+      const info = await callApi("icons.registerFileIconThemes", {
+        themes: normalized,
+      });
+      let disposed = false;
+      return Object.freeze({
+        id: info.id,
+        themes: Object.freeze(
+          info.themes.map((theme) =>
+            Object.freeze({
+              ...theme,
+              icons: Object.freeze(
+                theme.icons.map((icon) =>
+                  Object.freeze({
+                    ...icon,
+                    extensions: Object.freeze([...icon.extensions]),
+                    fileNames: Object.freeze([...icon.fileNames]),
+                    languages: Object.freeze([...icon.languages]),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        ),
+        dispose: async () => {
+          requireCapability("icons");
+          if (disposed) return false;
+          disposed = true;
+          return callApi("icons.disposeFileIconThemes", { id: info.id });
+        },
+      });
+    })();
+    pendingRegistrations.push(registration.catch(() => {}));
+    return registration;
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -1144,6 +1268,8 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         });
       },
       withProgress: (options, task) => withProgress(options, task),
+      registerColorThemes: (themes) => registerColorThemes(themes),
+      registerFileIconThemes: (themes) => registerFileIconThemes(themes),
       createTerminal: async (options) => {
         requireCapability("terminal.create");
         const name =

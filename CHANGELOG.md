@@ -2,6 +2,20 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.20.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.13.0`）: `themes` 権限に対応する `touwa.window.registerColorThemes(themes)` を追加。テーマは `{ id, label, colorScheme?, monacoBase?, colors, editorColors?, tokenColors? }` で、`colors` は画面全体とエディタの色（`background` / `text` / `accent` / `editorBackground` / `editorForeground` は必須）、`editorColors` は許可した Monaco の色キー、`tokenColors` は `{ token, foreground?, background?, fontStyle? }` を指定する。登録は Promise で返り、解決値の `dispose()` で解除できる。設定パネルとコマンドパレットから選択でき、エディタと画面全体へ即時反映される。拡張パネルには登録状況を表示
+- `icons` 権限に対応する `touwa.window.registerFileIconThemes(themes)` を追加。テーマは `{ id, label, icons }` で、各アイコンは `{ id, label?, glyph, color?, extensions?, fileNames?, languages?, folder?, defaultFile?, defaultFolder? }`。アイコンは短い文字列グリフとしてエクスプローラーへ表示され、ファイル名・複合拡張子・言語ID・フォルダー名で照合する（既定ファイル／フォルダーも指定可）。設定パネルとコマンドパレットから選択できる
+- 設定 `workbench.iconTheme` を追加し、`workbench.colorTheme` と合わせて拡張テーマの名前空間つき id（`extension:<scope>:<拡張ID>:<テーマID>`）を保存できるようにした。どちらもユーザー設定専用で、選択中の拡張が無効な間は組み込み表示へ戻り、再び有効化すると選択が反映される（保存値は消えない）
+
+### Changed
+
+- 色は16進表記（`#RGB` / `#RGBA` / `#RRGGBB` / `#RRGGBBAA`）だけを受け付け、許可していない色キー・未知のフィールド・CSS／URL／パス／SVG／画像などの外部リソース指定は拒否する。アイコンも画像ファイルではなく検証済みの短いグリフ（8文字まで、HTML等に使える記号は不可）と16進の色だけを受け付ける
+- 上限: カラーテーマ／アイコンテーマ登録は拡張ごとに各最大4個・1登録20件・合計各50件、トークン色はテーマごとに最大100件、アイコンはテーマごとに最大200件、関連付けは各50件まで。テーマIDとアイコン関連付けの重なりは拒否する。無効化・ホスト終了でどちらも消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.19.0] - 2026-12-24
 
 ### Added

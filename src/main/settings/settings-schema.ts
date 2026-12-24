@@ -6,8 +6,9 @@
 // never set them, so they are filtered out of the workspace layer.
 
 import {
-  COLOR_THEME_IDS,
   DEFAULT_COLOR_THEME_ID,
+  DEFAULT_ICON_THEME_ID,
+  EXTENSION_THEME_ID_PATTERN,
 } from "../../shared/color-themes.ts";
 
 export type SettingValue = boolean | number | string;
@@ -20,6 +21,7 @@ export type SettingDef = {
   max?: number;
   maxLength?: number;
   values?: string[];
+  pattern?: RegExp;
   scope: "both" | "user";
 };
 
@@ -62,9 +64,21 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   {
     key: "workbench.colorTheme",
-    type: "enum",
+    type: "string",
     default: DEFAULT_COLOR_THEME_ID,
-    values: COLOR_THEME_IDS,
+    maxLength: 256,
+    pattern:
+      /^(?:touwa-dark|touwa-light|touwa-high-contrast|extension:(?:user|workspace):[A-Za-z0-9][A-Za-z0-9._-]{0,127}:[a-z0-9][a-z0-9._-]{0,63})$/,
+    scope: "user",
+  },
+  {
+    key: "workbench.iconTheme",
+    type: "string",
+    default: DEFAULT_ICON_THEME_ID,
+    maxLength: 256,
+    pattern: new RegExp(
+      `^(?:${DEFAULT_ICON_THEME_ID}|${EXTENSION_THEME_ID_PATTERN.source.slice(1, -1)})$`,
+    ),
     scope: "user",
   },
 ];
@@ -111,6 +125,9 @@ export function validateSettingValue(
         throw new Error(
           `${def.key} は ${def.maxLength} 文字以内の範囲で指定してください。`,
         );
+      }
+      if (def.pattern !== undefined && !def.pattern.test(value)) {
+        throw new Error(`${def.key} の形式が不正です。`);
       }
       return value;
     }

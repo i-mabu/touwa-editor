@@ -22,6 +22,35 @@ export interface ColorTheme {
 /** 💡 Theme applied when the setting is missing or unknown. */
 export const DEFAULT_COLOR_THEME_ID = "touwa-dark";
 
+/** 💡 File icon theme applied when no extension theme is selected. */
+export const DEFAULT_ICON_THEME_ID = "touwa-default";
+
+/**
+ * 💡 Extension-provided themes are namespaced by scope and extension
+ * id, so two extensions can use the same local theme id safely.
+ */
+export const EXTENSION_THEME_ID_PATTERN =
+  /^extension:(?:user|workspace):[A-Za-z0-9][A-Za-z0-9._-]{0,127}:[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/** 💡 Whether a setting value can name a built-in or extension theme. */
+export function isColorThemeSettingId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 256 &&
+    (isColorThemeId(value) || EXTENSION_THEME_ID_PATTERN.test(value))
+  );
+}
+
+/** 💡 Whether a setting value can name the default or extension icons. */
+export function isIconThemeSettingId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 256 &&
+    (value === DEFAULT_ICON_THEME_ID ||
+      EXTENSION_THEME_ID_PATTERN.test(value))
+  );
+}
+
 /** 💡 Every built-in theme, in settings-panel order. */
 export const COLOR_THEMES: ColorTheme[] = [
   {

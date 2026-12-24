@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.12.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.13.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -66,6 +66,8 @@ extensions/
 - `debug.configurations` 権限（拡張API 1.11.0）では `touwa.debug.registerDebugConfigurationProvider("node", { provideDebugConfigurations: () => [{ name: "Debug main", program: "src/main.js" }] })` のように、デバッグパネルへ構成を提供できます。種類は `node` / `python` / `go` / `adapter`（debug.json のアダプター id を `adapter` に指定）で、プログラムはワークスペース内の相対パスだけを指定してください
 - `snippets` 権限（拡張API 1.12.0）では `touwa.languages.registerSnippets("typescript", [{ prefix: "clg", body: "console.log($1);$0", description: "Console log" }])` のように、対象言語の補完候補へスニペットを提供できます。`body` は文字列か文字列配列で、`$1`・`$0` などのタブストップが使えます。登録は Promise で返り、解決値の `dispose()` で解除します
 - `keybindings` 権限（拡張API 1.12.0、`commands` 権限も必要）では `touwa.commands.registerKeybindings([{ key: "ctrl+shift+k", command: "myExt.run", args: ["from-key"] }])` のように、マニフェスト宣言済みコマンドへキーを結び付けられます。`when` は `editorFocus`（既定）か `always` で、本体が使うキーと修飾なしの通常キーは登録できません
+- `themes` 権限（拡張API 1.13.0）では `touwa.window.registerColorThemes([{ id: "midnight", label: "Midnight", colorScheme: "dark", colors: { background: "#101820", text: "#e8f0f8", accent: "#44cccc", editorBackground: "#0d141c", editorForeground: "#e8f0f8" }, tokenColors: [{ token: "keyword", foreground: "#c792ea", fontStyle: "italic" }] }])` のようにカラーテーマを提供できます。色は16進表記だけで、CSSや外部リソースは使えません。登録は Promise で返り、解決値の `dispose()` で解除します
+- `icons` 権限（拡張API 1.13.0）では `touwa.window.registerFileIconThemes([{ id: "flat", label: "Flat", icons: [{ id: "typescript", glyph: "TS", color: "#3178c6", extensions: ["ts", "tsx"] }, { id: "file", glyph: "·", defaultFile: true }] }])` のようにファイルアイコンテーマを提供できます。アイコンは画像ではなく短い文字列グリフで、ファイル名・拡張子・言語ID・フォルダー名に関連付けられます
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

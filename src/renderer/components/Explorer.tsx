@@ -5,10 +5,16 @@
 // prompts, validation and IPC calls live in App.
 
 import { useEffect, useState } from "react";
-import type { FileEntry } from "./types.ts";
+import {
+  languageForPath,
+  type ExtensionFileIcon,
+  type ExtensionIconTheme,
+  type FileEntry,
+} from "./types.ts";
 
 type ExplorerProps = {
   entries: FileEntry[];
+  iconTheme?: ExtensionIconTheme | null;
   activePath: string | null;
   onOpenFile: (entry: FileEntry) => void;
   onListDir: (relativeDir: string) => Promise<FileEntry[]>;
@@ -20,10 +26,53 @@ type ExplorerProps = {
 
 type MenuState = { x: number; y: number; entry: FileEntry | null };
 
+/** 💡 選択中のアイコンテーマから、ファイル・フォルダーに合うアイコンを選ぶ。 */
+function iconForEntry(
+  theme: ExtensionIconTheme | null | undefined,
+  entry: FileEntry,
+): ExtensionFileIcon | null {
+  if (!theme) return null;
+  const name = entry.name.toLowerCase();
+  if (entry.kind === "directory") {
+    return (
+      theme.icons.find(
+        (icon) =>
+          icon.folder &&
+          icon.fileNames.some((fileName) => fileName.toLowerCase() === name),
+      ) ??
+      theme.icons.find((icon) => icon.defaultFolder) ??
+      null
+    );
+  }
+  const byFileName = theme.icons.find(
+    (icon) =>
+      !icon.folder &&
+      icon.fileNames.some((fileName) => fileName.toLowerCase() === name),
+  );
+  if (byFileName) return byFileName;
+  const byExtension = theme.icons
+    .filter((icon) => !icon.folder)
+    .flatMap((icon) =>
+      icon.extensions.map((extension) => ({ icon, extension })),
+    )
+    .filter(({ extension }) => name.endsWith(`.${extension}`))
+    .sort((a, b) => b.extension.length - a.extension.length)[0]?.icon;
+  if (byExtension) return byExtension;
+  const language = languageForPath(entry.relativePath);
+  return (
+    theme.icons.find(
+      (icon) => !icon.folder && icon.languages.includes(language),
+    ) ??
+    theme.icons.find((icon) => icon.defaultFile) ??
+    null
+  );
+}
+
 function TreeNode({
   entry,
   depth,
   activePath,
+  iconTheme,
   onOpenFile,
   onListDir,
   openMenu,
@@ -31,6 +80,7 @@ function TreeNode({
   entry: FileEntry;
   depth: number;
   activePath: string | null;
+  iconTheme?: ExtensionIconTheme | null;
   onOpenFile: (entry: FileEntry) => void;
   onListDir: (relativeDir: string) => Promise<FileEntry[]>;
   openMenu: (event: React.MouseEvent, entry: FileEntry) => void;
@@ -64,6 +114,18 @@ function TreeNode({
         <span className="tree-icon">
           {entry.kind === "directory" ? (expanded ? "▾" : "▸") : "·"}
         </span>
+        {(() => {
+          const icon = iconForEntry(iconTheme, entry);
+          return icon ? (
+            <span
+              className="tree-file-icon"
+              title={icon.label}
+              style={icon.color === "" ? undefined : { color: icon.color }}
+            >
+              {icon.glyph}
+            </span>
+          ) : null;
+        })()}
         <span className="tree-name">{entry.name}</span>
       </div>
       {entry.kind === "directory" && expanded && (
@@ -83,6 +145,7 @@ function TreeNode({
               entry={child}
               depth={depth + 1}
               activePath={activePath}
+              iconTheme={iconTheme}
               onOpenFile={onOpenFile}
               onListDir={onListDir}
               openMenu={openMenu}
@@ -96,6 +159,7 @@ function TreeNode({
 
 export function Explorer({
   entries,
+  iconTheme,
   activePath,
   onOpenFile,
   onListDir,
@@ -161,6 +225,7 @@ export function Explorer({
             entry={entry}
             depth={0}
             activePath={activePath}
+            iconTheme={iconTheme}
             onOpenFile={onOpenFile}
             onListDir={onListDir}
             openMenu={openMenu}
