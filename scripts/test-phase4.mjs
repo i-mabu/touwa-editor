@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.18.0");
+  assert.equal(EXTENSION_API_VERSION, "1.19.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -202,6 +202,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.tasks",
       "workbench.debug",
       "workbench.git",
+      "workbench.search",
+      "workbench.problems",
     ],
   );
   assert.deepEqual(
@@ -312,6 +314,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.debug", "workbench.git"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.19.0",
+    ).map((capability) => capability.id),
+    ["workbench.search", "workbench.problems"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -346,7 +354,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.18\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.19\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -4781,5 +4789,266 @@ test("workbench debug and git are capability gated and fail closed", async () =>
     );
   } finally {
     stopExtension("user", "gateddebuggit-ext");
+  }
+});
+
+// 🧩 検索と問題の参照（拡張API 1.19.0）。検索は置換できず、問題は
+// 💡 参照のみで、絶対パスや不正な位置は返さない。
+test("workbench search and problems are read only and sanitized", async () => {
+  const base = tempDir();
+  const workspace = path.join(base, "workspace");
+  fs.mkdirSync(path.join(workspace, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(workspace, "src", "a.ts"),
+    "const needle = 1;\nconst needles = 2;\n// needle here\n",
+  );
+  fs.writeFileSync(path.join(workspace, "src", "b.md"), "needle doc\n");
+  fs.writeFileSync(path.join(workspace, "skip.log"), "needle log\n");
+  const manifest = {
+    name: "search-problems-ext",
+    version: "1.0.0",
+    apiVersion: "^1.19.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "sp.search", title: "Search" },
+        { command: "sp.whole", title: "Whole" },
+        { command: "sp.find", title: "Find" },
+        { command: "sp.problems", title: "Problems" },
+        { command: "sp.counts", title: "Counts" },
+        { command: "sp.badSeverity", title: "Bad severity" },
+      ],
+    },
+    capabilities: [
+      "commands",
+      "diagnostics",
+      "workbench.search",
+      "workbench.problems",
+    ],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = async () => {
+       const collection =
+         await touwa.languages.createDiagnosticCollection("mine");
+       await collection.set("src/a.ts", [
+         { line: 1, column: 7, severity: "warning", message: "own warning" },
+       ]);
+       touwa.commands.registerCommand("sp.search", async () =>
+         touwa.search.search("needle", { excludePattern: "**/*.log" }));
+       touwa.commands.registerCommand("sp.whole", async () =>
+         touwa.search.search("needle", {
+           wholeWord: true,
+           includePattern: "src/**/*.ts",
+         }));
+       touwa.commands.registerCommand("sp.find", async () =>
+         touwa.search.findFiles("src/**/*.ts"));
+       touwa.commands.registerCommand("sp.problems", async () =>
+         touwa.problems.getAll());
+       touwa.commands.registerCommand("sp.counts", async () =>
+         touwa.problems.getCounts());
+       touwa.commands.registerCommand("sp.badSeverity", async () =>
+         touwa.problems.getAll({ severity: "fatal" }));
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "search-problems-ext",
+    "1.26.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: workspace,
+    ownerId: 88,
+    onNotification: () => {},
+    services: {
+      assertWorkspaceCurrent: ({ workspaceRoot }) => {
+        assert.equal(workspaceRoot, workspace);
+      },
+      getProblems: async ({ workspaceRoot }) => {
+        assert.equal(workspaceRoot, workspace);
+        return [
+          {
+            relativePath: "src/a.ts",
+            line: 2,
+            column: 7,
+            severity: "error",
+            code: "TS2304",
+            message: "cannot find name",
+            source: "tsc",
+          },
+          {
+            relativePath: "/etc/passwd",
+            line: 1,
+            column: 1,
+            severity: "error",
+            code: "",
+            message: "outside",
+            source: "tsc",
+          },
+          {
+            relativePath: "src/b.md",
+            line: -1,
+            column: 1,
+            severity: "warning",
+            code: "",
+            message: "bad position",
+            source: "lsp",
+          },
+        ];
+      },
+    },
+  });
+  try {
+    const search = await invokeExtensionCommand(
+      "user",
+      "search-problems-ext",
+      "sp.search",
+    );
+    assert.equal(search.matches.length, 4);
+    assert.equal(search.filesMatched, 2);
+    assert.equal(
+      search.matches.some((match) => match.relativePath === "skip.log"),
+      false,
+    );
+    const whole = await invokeExtensionCommand(
+      "user",
+      "search-problems-ext",
+      "sp.whole",
+    );
+    assert.equal(whole.matches.length, 2);
+    assert.equal(
+      whole.matches.some((match) => match.line === 2),
+      false,
+    );
+    const found = await invokeExtensionCommand(
+      "user",
+      "search-problems-ext",
+      "sp.find",
+    );
+    assert.deepEqual(found.files, ["src/a.ts"]);
+    assert.equal(found.truncated, false);
+
+    const problems = await invokeExtensionCommand(
+      "user",
+      "search-problems-ext",
+      "sp.problems",
+    );
+    assert.equal(problems.total, 2);
+    assert.equal(problems.problems[0].severity, "error");
+    assert.equal(problems.problems[0].source, "tsc");
+    assert.equal(problems.problems[1].severity, "warning");
+    assert.equal(problems.problems[1].message, "own warning");
+    const counts = await invokeExtensionCommand(
+      "user",
+      "search-problems-ext",
+      "sp.counts",
+    );
+    assert.equal(counts.total, 2);
+    assert.equal(counts.bySeverity.error, 1);
+    assert.equal(counts.bySeverity.warning, 1);
+    await assert.rejects(
+      invokeExtensionCommand("user", "search-problems-ext", "sp.badSeverity"),
+      /重要度が不正/,
+    );
+  } finally {
+    stopExtension("user", "search-problems-ext");
+  }
+});
+
+test("workbench search and problems are capability gated and fail closed", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nosearchproblems-ext",
+    version: "1.0.0",
+    apiVersion: "^1.19.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nosp.search", title: "Search" },
+        { command: "nosp.problems", title: "Problems" },
+        { command: "nosp.ok", title: "OK" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const code = `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nosp.search", async () =>
+         touwa.search.search("x"));
+       touwa.commands.registerCommand("nosp.problems", async () =>
+         touwa.problems.getAll());
+       touwa.commands.registerCommand("nosp.ok", async () => "ok");
+     };`;
+  const dir = writeExtension(base, manifest, code);
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nosearchproblems-ext",
+    "1.26.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 89,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nosearchproblems-ext", "nosp.search"),
+      /workbench\.search/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "nosearchproblems-ext", "nosp.problems"),
+      /workbench\.problems/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "nosearchproblems-ext", "nosp.ok"),
+      "ok",
+    );
+  } finally {
+    stopExtension("user", "nosearchproblems-ext");
+  }
+
+  // 💡 権限があっても所有ウィンドウへの経路が無ければ使えない。
+  const gated = {
+    ...manifest,
+    name: "gatedsearchproblems-ext",
+    capabilities: ["commands", "workbench.search", "workbench.problems"],
+  };
+  const gatedDir = writeExtension(base, gated, code);
+  const gatedInfo = parseExtensionManifest(
+    JSON.stringify(gated),
+    "user",
+    "gatedsearchproblems-ext",
+    "1.26.0",
+  );
+  await startExtension({
+    info: gatedInfo,
+    extensionDir: gatedDir,
+    workspaceRoot: base,
+    ownerId: 90,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "gatedsearchproblems-ext", "nosp.search"),
+      /利用できません/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand(
+        "user",
+        "gatedsearchproblems-ext",
+        "nosp.problems",
+      ),
+      /利用できません/,
+    );
+  } finally {
+    stopExtension("user", "gatedsearchproblems-ext");
   }
 });

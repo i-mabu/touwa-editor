@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.26.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.19.0`）: `workbench.search` 権限に対応するワークスペース検索APIを追加。`touwa.search.search(query, options?)` は `{ matches, truncated, filesSearched, filesMatched }`（各項目は `{ relativePath, line, column, lineText }`）を返し、`caseSensitive` / `regex` / `wholeWord` / `includePattern` / `excludePattern` / `maxResults` を指定できる。`touwa.search.findFiles(pattern, maxResults?)` は `{ files, truncated }` を返す
+- `workbench.problems` 権限に対応する問題参照APIを追加。`touwa.problems.getAll(options?)` は所有ウィンドウの問題（tsc・言語サーバー・同じ所有ウィンドウの拡張の診断）`{ problems, truncated, total }`（各項目は `{ relativePath, line, column, endLine, endColumn, severity, message, source, code }`）を重要度順に返し、`severity` / `source` / `relativePath` / `maxResults` で絞り込める。`touwa.problems.getCounts()` は `{ total, bySeverity, bySource }` を返す
+
+### Changed
+
+- 検索は既存の検索・一覧経路（ワークスペース境界検証・除外規則・件数上限）を通し、置換は拡張からできない。問題は参照のみで、絶対パス・不正な位置・未知の重要度は落とし、メッセージ・発生元・コードは上限で切る。他のウィンドウの問題は見せず、ワークスペースが切り替わっていたら検索・参照しない。tsc・言語サーバーの問題は所有ウィンドウごとに控え、ワークスペース切替で捨てる
+- 上限: 検索文字列は200文字、結果は最大500件、一致行は512文字、検索は10秒に10回まで。問題は最大500件、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.25.0] - 2026-12-24
 
 ### Added

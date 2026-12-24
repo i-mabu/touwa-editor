@@ -1446,6 +1446,57 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getDebugSession", {});
       },
     }),
+    search: Object.freeze({
+      search: (query, options) => {
+        requireCapability("workbench.search");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.search", {
+          query: String(query ?? ""),
+          caseSensitive: opts.caseSensitive === true,
+          regex: opts.regex === true,
+          wholeWord: opts.wholeWord === true,
+          maxResults: opts.maxResults,
+          includePattern:
+            opts.includePattern === undefined
+              ? undefined
+              : String(opts.includePattern),
+          excludePattern:
+            opts.excludePattern === undefined
+              ? undefined
+              : String(opts.excludePattern),
+        });
+      },
+      findFiles: (pattern, maxResults) => {
+        requireCapability("workbench.search");
+        return callApi("workbench.findFiles", {
+          pattern: pattern === undefined ? undefined : String(pattern),
+          maxResults,
+        });
+      },
+    }),
+    problems: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.problems");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getProblems", {
+          severity:
+            opts.severity === undefined ? undefined : String(opts.severity),
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+          relativePath:
+            opts.relativePath === undefined
+              ? undefined
+              : String(opts.relativePath),
+          maxResults: opts.maxResults,
+        });
+      },
+      getCounts: () => {
+        requireCapability("workbench.problems");
+        return callApi("workbench.getProblemCounts", {});
+      },
+    }),
     git: Object.freeze({
       getStatus: () => {
         requireCapability("workbench.git");

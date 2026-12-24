@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.18.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.19.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -76,6 +76,8 @@ extensions/
 - `workbench.tasks` 権限（拡張API 1.17.0）では `const { tasks } = await touwa.tasks.getTasks()` でワークスペースタスクのラベル・実行状態・直近結果を取得し、`await touwa.tasks.runTask("build")` でラベル指定の実行を開始し、`await touwa.tasks.stopTask("build")` で自分が開始したタスクだけを止められます。コマンド文字列は指定できず、タスク定義の中身も取得できません
 - `workbench.debug` 権限（拡張API 1.18.0）では `const session = await touwa.debug.getSession()` で所有ウィンドウのデバッグセッション状態（後端・状態・対象ファイル・自分が開始したか、一時停止中のフレーム最大50件）を取得できます。変数の値や出力は取得できません
 - `workbench.git` 権限（拡張API 1.18.0）では `const status = await touwa.git.getStatus()` でブランチと変更一覧（最大200件）を、`const { commits } = await touwa.git.getLog(20)` で履歴（最大50件）を取得できます。参照のみで、ステージ・コミット・プッシュなどはできません
+- `workbench.search` 権限（拡張API 1.19.0）では `const { matches } = await touwa.search.search("needle", { wholeWord: true, excludePattern: "**/*.log" })` でワークスペース検索を実行し、`await touwa.search.findFiles("src/**/*.ts")` でファイル名検索ができます。置換はできません
+- `workbench.problems` 権限（拡張API 1.19.0）では `const { problems } = await touwa.problems.getAll({ severity: "error" })` で所有ウィンドウの問題一覧を、`await touwa.problems.getCounts()` で重要度別・発生元別の件数を取得できます。参照のみで、変更はできません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

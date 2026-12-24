@@ -48,7 +48,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.commands` / `workbench.settings` 権限のコマンドと設定の参照、拡張API `1.16.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.terminals` / `workbench.tasks` 権限のターミナルとタスクの参照・実行、拡張API `1.17.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.debug` / `workbench.git` 権限のデバッグとGitの参照、拡張API `1.18.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.18.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.search` / `workbench.problems` 権限の検索と問題の参照、拡張API `1.19.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.19.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

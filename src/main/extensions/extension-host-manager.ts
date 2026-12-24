@@ -102,6 +102,11 @@ export type ExtensionHostServices = {
   getDebugSession?: (options: {
     workspaceRoot: string;
   }) => Promise<unknown>;
+  // 💡 所有ウィンドウの問題（tsc・言語サーバー）。未注入では参照できない。
+  // 💡 拡張の診断はマネージャーが所有ウィンドウ分を合わせて返す。
+  getProblems?: (options: {
+    workspaceRoot: string;
+  }) => Promise<unknown>;
   // 💡 拡張起動後にワークスペースが切り替わっていないか確かめる。
   assertWorkspaceCurrent?: (options: {
     workspaceRoot: string;
@@ -754,6 +759,55 @@ export type ExtensionGitLogResult = {
   commits: ExtensionGitCommit[];
 };
 
+/** 💡 ワークスペース検索の一致1件。本文は一致行だけを上限で切る。 */
+export type ExtensionSearchMatch = {
+  relativePath: string;
+  line: number;
+  column: number;
+  lineText: string;
+};
+
+/** 💡 ワークスペース検索の結果。置換は含まない。 */
+export type ExtensionSearchResult = {
+  matches: ExtensionSearchMatch[];
+  truncated: boolean;
+  filesSearched: number;
+  filesMatched: number;
+};
+
+/** 💡 ファイル名検索の結果。 */
+export type ExtensionFindFilesResult = {
+  files: string[];
+  truncated: boolean;
+};
+
+/** 💡 問題（診断）1件。パスはワークスペース内の相対パスだけ。 */
+export type ExtensionProblem = {
+  relativePath: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  severity: ExtensionDiagnosticSeverity;
+  message: string;
+  source: string;
+  code: string;
+};
+
+/** 💡 問題の一覧。上限で切ると truncated が立つ。 */
+export type ExtensionProblemsResult = {
+  problems: ExtensionProblem[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 問題の重要度別・発生元別の件数。 */
+export type ExtensionProblemCounts = {
+  total: number;
+  bySeverity: Record<ExtensionDiagnosticSeverity, number>;
+  bySource: { source: string; count: number }[];
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1129,6 +1183,10 @@ const MAX_DEBUG_FRAMES_RETURNED = 50;
 const MAX_GIT_ENTRIES_RETURNED = 200;
 const MAX_GIT_LOG_LIMIT = 50;
 const DEFAULT_GIT_LOG_LIMIT = 20;
+const MAX_PROBLEMS_RETURNED = 500;
+const MAX_PROBLEM_MESSAGE_CHARS = 512;
+const MAX_PROBLEM_SOURCE_CHARS = 64;
+const MAX_PROBLEM_CODE_CHARS = 64;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -4293,7 +4351,9 @@ function requireWorkbenchOperation(
     | "workbench.terminals"
     | "workbench.tasks"
     | "workbench.debug"
-    | "workbench.git",
+    | "workbench.git"
+    | "workbench.search"
+    | "workbench.problems",
 ): string {
   requireCapability(entry, capability);
   const workspaceRoot = requireWorkspaceRoot(entry);
@@ -4708,6 +4768,308 @@ async function getWorkbenchGitLog(
             ? Math.floor(commit.authorTime)
             : 0,
       })),
+  };
+}
+
+/** 💡 単語境界か。単語全体一致の判定に使う。 */
+function isWordCharacter(value: string | undefined): boolean {
+  return value !== undefined && /[\p{L}\p{N}_]/u.test(value);
+}
+
+/**
+ * 💡 ワークスペース検索を実行する。既存の検索経路（境界検証・除外
+ * 💡 規則・件数上限）を通し、置換は提供しない。include / exclude は
+ * 💡 既存の glob 規則、wholeWord は一致の前後が単語文字でないものだけ。
+ */
+async function runWorkbenchSearch(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionSearchResult> {
+  const workspaceRoot = requireWorkbenchOperation(entry, "workbench.search");
+  if (
+    typeof args.query !== "string" ||
+    args.query === "" ||
+    args.query.length > MAX_SEARCH_QUERY_CHARS ||
+    args.query.includes("\0")
+  ) {
+    throw new Error(
+      `検索文字列は1〜${MAX_SEARCH_QUERY_CHARS}文字で指定してください。`,
+    );
+  }
+  for (const flag of ["caseSensitive", "regex", "wholeWord"]) {
+    if (args[flag] !== undefined && typeof args[flag] !== "boolean") {
+      throw new Error("検索オプションが不正です。");
+    }
+  }
+  const maxResults = asMaxResults(args.maxResults);
+  const include =
+    args.includePattern === undefined || args.includePattern === null
+      ? null
+      : asGlobMatcher(args.includePattern).matcher;
+  const exclude =
+    args.excludePattern === undefined || args.excludePattern === null
+      ? null
+      : asGlobMatcher(args.excludePattern).matcher;
+  if (args.regex === true) {
+    try {
+      new RegExp(args.query);
+    } catch {
+      throw new Error("検索の正規表現が不正です。");
+    }
+  }
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const now = Date.now();
+  entry.searchTimes = entry.searchTimes.filter(
+    (time) => now - time < SEARCH_WINDOW_MS,
+  );
+  if (entry.searchTimes.length >= MAX_SEARCHES_PER_WINDOW) {
+    throw new Error("検索が頻繁すぎます。少し待ってから実行してください。");
+  }
+  entry.searchTimes.push(now);
+  const result = await searchWorkspace(workspaceRoot, args.query, {
+    caseSensitive: args.caseSensitive === true,
+    regex: args.regex === true,
+  });
+  const queryLength =
+    args.regex === true ? null : args.query.length;
+  const filtered = result.matches.filter((match) => {
+    if (include !== null && !include.test(match.relativePath)) return false;
+    if (exclude !== null && exclude.test(match.relativePath)) return false;
+    if (args.wholeWord === true) {
+      const start = match.column - 1;
+      // 💡 正規表現では一致長が分からないため、単語文字の並びを一致とみなす。
+      let end = start;
+      while (isWordCharacter(match.lineText[end])) end += 1;
+      const length = queryLength ?? Math.max(end - start, 1);
+      if (
+        isWordCharacter(match.lineText[start - 1]) ||
+        isWordCharacter(match.lineText[start + length])
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+  const matches = filtered.slice(0, maxResults).map((match) => ({
+    relativePath: match.relativePath,
+    line: match.line,
+    column: match.column,
+    lineText: match.lineText.slice(0, MAX_SEARCH_LINE_CHARS),
+  }));
+  return {
+    matches,
+    truncated: result.truncated || filtered.length > matches.length,
+    filesSearched: result.filesSearched,
+    filesMatched: new Set(filtered.map((match) => match.relativePath)).size,
+  };
+}
+
+/** 💡 ファイル名を glob で検索する。既存の一覧経路（除外規則）を通す。 */
+async function runWorkbenchFindFiles(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionFindFilesResult> {
+  const workspaceRoot = requireWorkbenchOperation(entry, "workbench.search");
+  const { matcher } = asGlobMatcher(args.pattern);
+  const maxResults = asMaxResults(args.maxResults);
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const files = (await listWorkspaceFiles(workspaceRoot)).filter((file) =>
+    matcher.test(file),
+  );
+  return {
+    files: files.slice(0, maxResults),
+    truncated: files.length > maxResults,
+  };
+}
+
+/** 💡 問題の重要度を検証する。未知の値は error として扱わない。 */
+function asProblemSeverity(
+  value: unknown,
+): ExtensionDiagnosticSeverity | null {
+  return value === "error" ||
+    value === "warning" ||
+    value === "information" ||
+    value === "hint"
+    ? value
+    : null;
+}
+
+/**
+ * 💡 所有ウィンドウの問題を集める。tsc・言語サーバー分は注入された
+ * 💡 サービスから、拡張の診断は同じ所有ウィンドウの拡張分を合わせる。
+ * 💡 絶対パス・不正な位置・上限を超える文字列は落とすか切る。
+ */
+async function collectProblems(
+  entry: RunningExtension,
+): Promise<ExtensionProblem[]> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.problems",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const services = entry.services;
+  if (services === null || services.getProblems === undefined) {
+    throw new Error(
+      "この環境ではワークベンチの参照・実行を利用できません。",
+    );
+  }
+  const problems: ExtensionProblem[] = [];
+  const push = (raw: unknown, fallbackSource: string): void => {
+    if (typeof raw !== "object" || raw === null) return;
+    const record = raw as Record<string, unknown>;
+    const severity = asProblemSeverity(record.severity);
+    if (severity === null) return;
+    const relativePath =
+      record.relativePath === ""
+        ? ""
+        : isWorkspaceRelativePath(record.relativePath)
+          ? record.relativePath
+          : null;
+    if (relativePath === null) return;
+    const position = (value: unknown): number | null =>
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value <= MAX_EDITOR_POSITION
+        ? value
+        : null;
+    const line = position(record.line);
+    const column = position(record.column);
+    if (line === null || column === null) return;
+    const endLine = position(record.endLine) ?? line;
+    const endColumn = position(record.endColumn) ?? column;
+    const message = sanitizeStatusBarText(
+      record.message,
+      MAX_PROBLEM_MESSAGE_CHARS,
+    ).trim();
+    if (message === "") return;
+    const source =
+      sanitizeStatusBarText(record.source, MAX_PROBLEM_SOURCE_CHARS).trim() ||
+      fallbackSource;
+    problems.push({
+      relativePath,
+      line,
+      column,
+      endLine: Math.max(endLine, line),
+      endColumn,
+      severity,
+      message,
+      source,
+      code: sanitizeStatusBarText(record.code, MAX_PROBLEM_CODE_CHARS).trim(),
+    });
+  };
+  const raw = await services.getProblems({ workspaceRoot });
+  if (Array.isArray(raw)) {
+    for (const item of raw) push(item, "problems");
+  }
+  for (const other of running.values()) {
+    if (other.ownerId !== entry.ownerId) continue;
+    for (const collection of other.diagnosticCollections.values()) {
+      for (const diagnostic of collection.diagnostics) {
+        push(diagnostic, collection.name);
+      }
+    }
+  }
+  const order: Record<ExtensionDiagnosticSeverity, number> = {
+    error: 0,
+    warning: 1,
+    information: 2,
+    hint: 3,
+  };
+  problems.sort(
+    (a, b) =>
+      order[a.severity] - order[b.severity] ||
+      a.relativePath.localeCompare(b.relativePath) ||
+      a.line - b.line ||
+      a.column - b.column,
+  );
+  return problems;
+}
+
+/** 💡 問題の一覧を絞り込んで返す。参照のみで変更はできない。 */
+async function getWorkbenchProblems(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionProblemsResult> {
+  let severity: ExtensionDiagnosticSeverity | null = null;
+  if (args.severity !== undefined && args.severity !== null) {
+    severity = asProblemSeverity(args.severity);
+    if (severity === null) {
+      throw new Error("問題の重要度が不正です。");
+    }
+  }
+  let source: string | null = null;
+  if (args.source !== undefined && args.source !== null) {
+    if (
+      typeof args.source !== "string" ||
+      args.source === "" ||
+      args.source.length > MAX_PROBLEM_SOURCE_CHARS ||
+      /[\u0000-\u001f\u007f]/.test(args.source)
+    ) {
+      throw new Error("問題の発生元が不正です。");
+    }
+    source = args.source;
+  }
+  let relativePath: string | null = null;
+  if (args.relativePath !== undefined && args.relativePath !== null) {
+    if (!isWorkspaceRelativePath(args.relativePath)) {
+      throw new Error(
+        "問題のパスはワークスペース内の相対パスで指定してください。",
+      );
+    }
+    relativePath = args.relativePath;
+  }
+  let maxResults = MAX_PROBLEMS_RETURNED;
+  if (args.maxResults !== undefined && args.maxResults !== null) {
+    if (
+      typeof args.maxResults !== "number" ||
+      !Number.isInteger(args.maxResults) ||
+      args.maxResults < 1 ||
+      args.maxResults > MAX_PROBLEMS_RETURNED
+    ) {
+      throw new Error(
+        `問題の上限は1〜${MAX_PROBLEMS_RETURNED}件で指定してください。`,
+      );
+    }
+    maxResults = args.maxResults;
+  }
+  const all = await collectProblems(entry);
+  const filtered = all.filter(
+    (problem) =>
+      (severity === null || problem.severity === severity) &&
+      (source === null || problem.source === source) &&
+      (relativePath === null || problem.relativePath === relativePath),
+  );
+  return {
+    problems: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/** 💡 問題の重要度別・発生元別の件数を返す。 */
+async function getWorkbenchProblemCounts(
+  entry: RunningExtension,
+): Promise<ExtensionProblemCounts> {
+  const all = await collectProblems(entry);
+  const bySeverity: Record<ExtensionDiagnosticSeverity, number> = {
+    error: 0,
+    warning: 0,
+    information: 0,
+    hint: 0,
+  };
+  const sources = new Map<string, number>();
+  for (const problem of all) {
+    bySeverity[problem.severity] += 1;
+    sources.set(problem.source, (sources.get(problem.source) ?? 0) + 1);
+  }
+  return {
+    total: all.length,
+    bySeverity,
+    bySource: [...sources.entries()]
+      .map(([source, count]) => ({ source, count }))
+      .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source))
+      .slice(0, 50),
   };
 }
 
@@ -5995,6 +6357,18 @@ async function handleApiCall(
     }
     case "workbench.getGitLog": {
       return getWorkbenchGitLog(entry, args.limit);
+    }
+    case "workbench.search": {
+      return runWorkbenchSearch(entry, args);
+    }
+    case "workbench.findFiles": {
+      return runWorkbenchFindFiles(entry, args);
+    }
+    case "workbench.getProblems": {
+      return getWorkbenchProblems(entry, args);
+    }
+    case "workbench.getProblemCounts": {
+      return getWorkbenchProblemCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

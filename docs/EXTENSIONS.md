@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.18.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.19.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の34個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0、`tabs` は拡張API 1.15.0、`workbench.commands` と `workbench.settings` は拡張API 1.16.0、`workbench.terminals` と `workbench.tasks` は拡張API 1.17.0、`workbench.debug` と `workbench.git` は拡張API 1.18.0 で導入されました。
+既知の権限は以下の36個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0、`tabs` は拡張API 1.15.0、`workbench.commands` と `workbench.settings` は拡張API 1.16.0、`workbench.terminals` と `workbench.tasks` は拡張API 1.17.0、`workbench.debug` と `workbench.git` は拡張API 1.18.0、`workbench.search` と `workbench.problems` は拡張API 1.19.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -110,6 +110,8 @@
 - `workbench.tasks`
 - `workbench.debug`
 - `workbench.git`
+- `workbench.search`
+- `workbench.problems`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -178,6 +180,10 @@ exports.deactivate = () => {};
 | `touwa.debug.getSession()` | `workbench.debug` | 所有ウィンドウのデバッグセッション状態 `{ active, backend, status, reason, relativePath, ownedByExtension, frames, framesTruncated }` を返す。`backend` は `builtin` / `dap` / `null`、`status` は `idle` / `running` / `paused` / `terminated`。`frames` は一時停止中のみで各項目は `{ name, relativePath, line, column }`、最大50件まで。変数の値や出力は含めず、他のウィンドウのセッションは見せない。ワークスペースが切り替わっていたら参照しない |
 | `touwa.git.getStatus()` | `workbench.git` | Git の状態 `{ isRepository, branch, upstream, ahead, behind, entries, truncated }` を返す。各項目は `{ relativePath, originalPath, indexStatus, worktreeStatus, kind }` で最大200件まで。パスはワークスペース内の相対パスだけで、参照のみ（ステージ・コミット・プッシュなどはできない） |
 | `touwa.git.getLog(limit?)` | `workbench.git` | Git の履歴 `{ commits }` を新しい順に返す。各項目は `{ hash, shortHash, subject, authorName, authorTime }` で、メールアドレスは含めない。`limit` は既定20件・1から50までの整数。操作は拡張ごとに10秒100回まで |
+| `touwa.search.search(query, options?)` | `workbench.search` | ワークスペース検索を実行し `{ matches, truncated, filesSearched, filesMatched }` を返す。各項目は `{ relativePath, line, column, lineText }`。options は `caseSensitive` / `regex` / `wholeWord` / `includePattern` / `excludePattern` / `maxResults`（最大500件）。既存の境界検証・除外規則を通り、置換はできない。検索は10秒に10回まで |
+| `touwa.search.findFiles(pattern, maxResults?)` | `workbench.search` | ファイル名を glob（`*` / `**` / `?` のみ）で検索し `{ files, truncated }` を返す。最大500件 |
+| `touwa.problems.getAll(options?)` | `workbench.problems` | 所有ウィンドウの問題（tsc・言語サーバー・同じ所有ウィンドウの拡張の診断）`{ problems, truncated, total }` を重要度順に返す。各項目は `{ relativePath, line, column, endLine, endColumn, severity, message, source, code }`。options は `severity` / `source` / `relativePath` / `maxResults`（最大500件）。参照のみで、絶対パス・不正な位置は落とす |
+| `touwa.problems.getCounts()` | `workbench.problems` | 問題の件数 `{ total, bySeverity, bySource }` を返す。操作は拡張ごとに10秒100回まで |
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |

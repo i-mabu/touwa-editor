@@ -29,7 +29,10 @@ import {
   type DebugFrame,
   type DebugHandlers,
 } from "../debug/debug-service.ts";
-import { runDiagnostics } from "../diagnostics/diagnostics-service.ts";
+import {
+  runDiagnostics,
+  type Diagnostic,
+} from "../diagnostics/diagnostics-service.ts";
 import {
   emitExtensionEvent,
   extensionKey,
@@ -141,6 +144,10 @@ type TerminalOwnerInfo = {
 type SenderState = {
   root: string | null;
   watcher: { close: () => void } | null;
+  // 💡 拡張API（workbench.problems）へ返す問題の控え。所有ウィンドウ
+  // 💡 ごとに分け、ワークスペース切替で捨てる。
+  tscProblems: Diagnostic[];
+  lspProblems: Map<string, Diagnostic[]>;
 };
 
 export function registerIpc(options: { userDataPath: string }): void {
@@ -191,7 +198,7 @@ export function registerIpc(options: { userDataPath: string }): void {
   function stateFor(sender: WebContents): SenderState {
     let state = senders.get(sender.id);
     if (state) return state;
-    state = { root: null, watcher: null };
+    state = { root: null, watcher: null, tscProblems: [], lspProblems: new Map() };
     senders.set(sender.id, state);
     const senderId = sender.id;
     sender.once("destroyed", () => {
@@ -360,6 +367,8 @@ export function registerIpc(options: { userDataPath: string }): void {
     const entries = await listWorkspace(root);
     state.watcher?.close();
     state.root = root;
+    state.tscProblems = [];
+    state.lspProblems.clear();
     const sender = event.sender;
     state.watcher = createWorkspaceWatcher(root, (change: WorkspaceChange) => {
       if (!sender.isDestroyed()) sender.send("workspace:changed", change);
@@ -543,9 +552,12 @@ export function registerIpc(options: { userDataPath: string }): void {
 
   // 🩺 Diagnostics, tasks, extensions, settings
 
-  ipcMain.handle("diagnostics:run", async (event) =>
-    runDiagnostics(requireRoot(event.sender)),
-  );
+  ipcMain.handle("diagnostics:run", async (event) => {
+    const result = await runDiagnostics(requireRoot(event.sender));
+    // 💡 問題の参照APIへ返すため、所有ウィンドウごとに控える。
+    stateFor(event.sender).tscProblems = result.diagnostics;
+    return result;
+  });
 
   ipcMain.handle("tasks:list", async (event) =>
     loadTasks(requireRoot(event.sender)),
@@ -697,6 +709,20 @@ export function registerIpc(options: { userDataPath: string }): void {
             column: frame.column,
           })),
         };
+      },
+      getProblems: async ({ workspaceRoot }) => {
+        // 💡 拡張起動後にワークスペースが切り替わっていたら参照しない。
+        // 💡 他のウィンドウの問題も見せない。拡張の診断はマネージャー側。
+        const state = stateFor(sender);
+        if (state.root !== workspaceRoot) {
+          throw new Error(
+            "ワークスペースが切り替わっているため問題を参照できません。",
+          );
+        }
+        return [
+          ...state.tscProblems,
+          ...[...state.lspProblems.values()].flat(),
+        ].map((problem) => ({ ...problem }));
       },
       assertWorkspaceCurrent: ({ workspaceRoot }) => {
         if (stateFor(sender).root !== workspaceRoot) {
@@ -1320,6 +1346,12 @@ export function registerIpc(options: { userDataPath: string }): void {
     const owners = lspDocOwners.get(relativePath);
     if (!owners) return;
     for (const senderId of owners) {
+      // 💡 問題の参照APIへ返すため、所有ウィンドウごとに控える。
+      const state = senders.get(senderId);
+      if (state) {
+        if (diagnostics.length === 0) state.lspProblems.delete(relativePath);
+        else state.lspProblems.set(relativePath, diagnostics);
+      }
       sendTo(senderId, "lsp:diagnostics", { relativePath, diagnostics });
     }
   });
