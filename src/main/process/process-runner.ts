@@ -18,6 +18,7 @@ export type ProcessRunOptions = {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   maxOutputBytes?: number;
+  killGraceMs?: number;
   signal?: AbortSignal;
 };
 
@@ -126,6 +127,14 @@ export async function runProcess(
   validateCwd(options.cwd);
   const timeoutMs = clampTimeout(options.timeoutMs);
   const maxOutputBytes = clampMaxOutput(options.maxOutputBytes);
+  const killGraceMs = options.killGraceMs ?? KILL_GRACE_MS;
+  if (
+    typeof killGraceMs !== "number" ||
+    !Number.isFinite(killGraceMs) ||
+    killGraceMs < 0
+  ) {
+    throw new Error("Invalid kill grace.");
+  }
   const startedAt = Date.now();
   if (options.signal?.aborted) {
     return {
@@ -174,7 +183,7 @@ export async function runProcess(
         } catch {
           // 💡 Already gone.
         }
-      }, KILL_GRACE_MS);
+      }, killGraceMs);
       killTimer.unref();
     }
 

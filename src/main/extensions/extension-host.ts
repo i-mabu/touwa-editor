@@ -1693,6 +1693,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getDiagnosticSelf", {});
       },
     }),
+    taskExecutionInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.taskExecutionInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getTaskExecutionRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.taskExecutionInfo");
+        return callApi("workbench.getTaskExecutionRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.taskExecutionInfo");
+        return callApi("workbench.getTaskExecutionFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.taskExecutionInfo");
+        return callApi("workbench.getTaskExecutionCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.taskExecutionInfo");
+        return callApi("workbench.getTaskExecutionSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

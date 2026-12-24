@@ -16,6 +16,7 @@ import {
   type ProcessRunResult,
 } from "../process/process-runner.ts";
 import { assertWorkspacePath } from "../workspace/path-security.ts";
+import { TASK_EXECUTION_LIMITS } from "../../shared/task-execution-info.ts";
 
 export type TaskDef = {
   label: string;
@@ -42,10 +43,11 @@ export type TaskRunResult = {
   durationMs: number;
 };
 
-const MAX_TASKS = 20;
-const MAX_LABEL_LENGTH = 100;
-const MAX_TASK_ARGS = 64;
-const TASK_TIMEOUT_MS = 120_000;
+const MAX_TASKS = TASK_EXECUTION_LIMITS.workspaceTasks;
+const MAX_LABEL_LENGTH = TASK_EXECUTION_LIMITS.taskLabelChars;
+const MAX_TASK_ARGS = TASK_EXECUTION_LIMITS.workspaceArgs;
+const MAX_TASK_ARG_LENGTH = TASK_EXECUTION_LIMITS.workspaceArgChars;
+const TASK_TIMEOUT_MS = TASK_EXECUTION_LIMITS.timeoutMs;
 
 // 🛑 One AbortController per running label, so stop can find it.
 const runningTasks = new Map<string, AbortController>();
@@ -121,7 +123,7 @@ export function parseTasksFile(text: string): TaskDef[] {
       args.length > MAX_TASK_ARGS ||
       args.some(
         (arg) =>
-          typeof arg !== "string" || arg.length > 32_768 || arg.includes("\0"),
+          typeof arg !== "string" || arg.length > MAX_TASK_ARG_LENGTH || arg.includes("\0"),
       )
     ) {
       throw new Error("タスクの args が不正です。");
@@ -194,6 +196,8 @@ export async function runTaskDefinition(
       args: definition.args,
       cwd,
       timeoutMs: TASK_TIMEOUT_MS,
+      maxOutputBytes: TASK_EXECUTION_LIMITS.outputBytesPerStream,
+      killGraceMs: TASK_EXECUTION_LIMITS.killGraceMs,
       signal: controller.signal,
     });
     return {

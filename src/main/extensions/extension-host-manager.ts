@@ -231,6 +231,15 @@ import {
   type DiagnosticRuleInfo,
 } from "../../shared/diagnostic-info.ts";
 import {
+  TASK_EXECUTION_CATEGORY_VALUES,
+  TASK_EXECUTION_LIMITS,
+  TASK_EXECUTION_RULES,
+  TASK_EXECUTION_RULE_FIELDS,
+  taskExecutionRuleForId,
+  type TaskExecutionCategoryId,
+  type TaskExecutionRuleInfo,
+} from "../../shared/task-execution-info.ts";
+import {
   STORAGE_CATEGORY_VALUES,
   STORAGE_RULES,
   STORAGE_RULE_FIELDS,
@@ -2000,6 +2009,50 @@ export type ExtensionDiagnosticSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 タスク実行制限まわりの規則の一覧。 */
+export type ExtensionTaskExecutionListResult = {
+  rules: TaskExecutionRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 タスク実行制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionTaskExecutionFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: TaskExecutionCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 タスク実行制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionTaskExecutionCounts = {
+  total: number;
+  byCategory: Record<TaskExecutionCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のタスク実行状況。コマンド文字列・引数の値・出力・
+ * 💡 他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionTaskExecutionSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canProvideTasks: boolean;
+  canRunWorkbenchTasks: boolean;
+  providerCount: number;
+  providedTaskCount: number;
+  runningProvidedTaskCount: number;
+  runningWorkbenchTaskCount: number;
+  lastResultCount: number;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2328,16 +2381,19 @@ const MAX_LANGUAGE_REQUESTS_PER_WINDOW =
 const LANGUAGE_REQUEST_WINDOW_MS = LANGUAGE_FEATURE_LIMITS.requestWindowMs;
 const LANGUAGE_REQUEST_TIMEOUT_MS = LANGUAGE_FEATURE_LIMITS.requestTimeoutMs;
 const LANGUAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_+.#-]{0,63}$/;
-const MAX_TASK_PROVIDERS_PER_EXTENSION = 8;
+const MAX_TASK_PROVIDERS_PER_EXTENSION =
+  TASK_EXECUTION_LIMITS.providersPerExtension;
 const MAX_DEBUG_CONFIGURATION_PROVIDERS_PER_EXTENSION = 8;
-const MAX_PROVIDED_TASKS_PER_PROVIDER = 50;
-const MAX_PROVIDED_TASKS_TOTAL = 200;
+const MAX_PROVIDED_TASKS_PER_PROVIDER =
+  TASK_EXECUTION_LIMITS.providedTasksPerProvider;
+const MAX_PROVIDED_TASKS_TOTAL = TASK_EXECUTION_LIMITS.providedTasksTotal;
 const MAX_PROVIDED_DEBUG_CONFIGURATIONS_PER_PROVIDER = 50;
 const MAX_PROVIDED_DEBUG_CONFIGURATIONS_TOTAL = 200;
-const MAX_PROVIDED_LABEL_CHARS = 128;
-const MAX_PROVIDED_DETAIL_CHARS = 256;
-const MAX_PROVIDED_TASK_ARGS = 16;
-const MAX_PROVIDED_TASK_ARG_CHARS = 256;
+const MAX_PROVIDED_LABEL_CHARS = TASK_EXECUTION_LIMITS.providedLabelChars;
+const MAX_PROVIDED_DETAIL_CHARS = TASK_EXECUTION_LIMITS.detailChars;
+const MAX_PROVIDED_TASK_ARGS = TASK_EXECUTION_LIMITS.providedArgs;
+const MAX_PROVIDED_TASK_ARG_CHARS =
+  TASK_EXECUTION_LIMITS.providedArgChars;
 const MAX_PROVIDED_WORK_REQUESTS_PER_WINDOW =
   RESPONSE_LIMITS.providedWorkRequestsPerWindow;
 const PROVIDED_WORK_WINDOW_MS = RESPONSE_LIMITS.providedWorkWindowMs;
@@ -2477,6 +2533,9 @@ const MAX_LANGUAGE_FEATURE_TEXT_CHARS = 512;
 const MAX_DIAGNOSTIC_RULES_RETURNED = 100;
 const MAX_DIAGNOSTIC_RULE_ID_CHARS = 64;
 const MAX_DIAGNOSTIC_TEXT_CHARS = 512;
+const MAX_TASK_EXECUTION_RULES_RETURNED = 100;
+const MAX_TASK_EXECUTION_RULE_ID_CHARS = 64;
+const MAX_TASK_EXECUTION_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -4846,7 +4905,7 @@ async function asProvidedTasks(
       if (
         typeof record.taskLabel !== "string" ||
         record.taskLabel === "" ||
-        record.taskLabel.length > 100 ||
+        record.taskLabel.length > TASK_EXECUTION_LIMITS.taskLabelChars ||
         /[\u0000-\u001f\u007f]/.test(record.taskLabel)
       ) {
         throw new Error(
@@ -10428,6 +10487,160 @@ function getDiagnosticSelf(
   };
 }
 
+/** 💡 タスク実行制限まわりの規則を公開用に整える。 */
+function asTaskExecutionRuleInfo(
+  rule: TaskExecutionRuleInfo,
+): TaskExecutionRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_TASK_EXECUTION_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_TASK_EXECUTION_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 タスク実行制限まわりの規則の一覧上限を検証する。 */
+function taskExecutionListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_TASK_EXECUTION_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_TASK_EXECUTION_RULES_RETURNED
+  ) {
+    throw new Error(
+      `タスク実行制限まわりの規則の上限は1〜${MAX_TASK_EXECUTION_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 タスク実行制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getTaskExecutionRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionTaskExecutionListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.taskExecutionInfo");
+  const maxResults = taskExecutionListLimit(args.maxResults);
+  let category: TaskExecutionCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = TASK_EXECUTION_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as TaskExecutionCategoryId)
+    ) {
+      throw new Error("タスク実行制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as TaskExecutionCategoryId;
+  }
+  const filtered = TASK_EXECUTION_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asTaskExecutionRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでタスク実行制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getTaskExecutionRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): TaskExecutionRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.taskExecutionInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_TASK_EXECUTION_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("タスク実行制限まわりの規則のIDが不正です。");
+  }
+  const rule = taskExecutionRuleForId(id.trim());
+  return rule === null ? null : asTaskExecutionRuleInfo(rule);
+}
+
+/** 💡 タスク実行制限まわりの形式と上限を返す。 */
+function getTaskExecutionFormat(
+  entry: RunningExtension,
+): ExtensionTaskExecutionFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.taskExecutionInfo");
+  return {
+    fields: TASK_EXECUTION_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: TASK_EXECUTION_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_TASK_EXECUTION_RULES_RETURNED,
+    maxRuleIdChars: MAX_TASK_EXECUTION_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 タスク実行制限まわりの規則の件数を分類で集計する。 */
+function getTaskExecutionCounts(
+  entry: RunningExtension,
+): ExtensionTaskExecutionCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.taskExecutionInfo");
+  const counts: ExtensionTaskExecutionCounts = {
+    total: TASK_EXECUTION_RULES.length,
+    byCategory: {
+      provider: 0,
+      definition: 0,
+      execution: 0,
+      output: 0,
+      concurrency: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of TASK_EXECUTION_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のタスク実行状況を返す。コマンド文字列・引数の値・
+ * 💡 出力・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getTaskExecutionSelf(
+  entry: RunningExtension,
+): ExtensionTaskExecutionSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.taskExecutionInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canProvideTasks: entry.info.capabilities.includes("tasks"),
+    canRunWorkbenchTasks: entry.info.capabilities.includes("workbench.tasks"),
+    providerCount: entry.taskProviders.size,
+    providedTaskCount: entry.providedTasks.size,
+    runningProvidedTaskCount: entry.runningProvidedTasks.size,
+    runningWorkbenchTaskCount: entry.runningWorkbenchTasks.size,
+    lastResultCount: entry.lastWorkbenchTaskResults.size,
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -12066,6 +12279,21 @@ async function handleApiCall(
     }
     case "workbench.getDiagnosticSelf": {
       return getDiagnosticSelf(entry);
+    }
+    case "workbench.getTaskExecutionRules": {
+      return getTaskExecutionRules(entry, args);
+    }
+    case "workbench.getTaskExecutionRule": {
+      return getTaskExecutionRule(entry, args);
+    }
+    case "workbench.getTaskExecutionFormat": {
+      return getTaskExecutionFormat(entry);
+    }
+    case "workbench.getTaskExecutionCounts": {
+      return getTaskExecutionCounts(entry);
+    }
+    case "workbench.getTaskExecutionSelf": {
+      return getTaskExecutionSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
