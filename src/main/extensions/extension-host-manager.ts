@@ -76,11 +76,18 @@ import {
 } from "../../shared/workbench-commands.ts";
 import {
   KEYBINDING_MODIFIER_ALIASES,
+  KEYBINDING_SNIPPET_CATEGORY_VALUES,
+  KEYBINDING_SNIPPET_LIMITS,
+  KEYBINDING_SNIPPET_RULES,
+  KEYBINDING_SNIPPET_RULE_FIELDS,
+  keybindingSnippetRuleForId,
   KEYBINDING_REGISTRATION_FIELDS,
   KEYBINDING_WHEN_VALUES,
   SNIPPET_REGISTRATION_FIELDS,
   builtinKeybindingInfos,
   type BuiltinKeybindingInfo,
+  type KeybindingSnippetCategoryId,
+  type KeybindingSnippetRuleInfo,
   type RegistrationFieldInfo,
 } from "../../shared/keybinding-snippet-info.ts";
 import {
@@ -2654,6 +2661,49 @@ export type ExtensionCommandSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 キーバインド・スニペット制限まわりの規則の一覧。 */
+export type ExtensionKeybindingSnippetListResult = {
+  rules: KeybindingSnippetRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 キーバインド・スニペット制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionKeybindingSnippetFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: KeybindingSnippetCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 キーバインド・スニペット制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionKeybindingSnippetCounts = {
+  total: number;
+  byCategory: Record<KeybindingSnippetCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のキーバインド・スニペット登録状況。キー・コマンドID・
+ * 💡 引数の値・prefix・本文・他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionKeybindingSnippetSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canRegisterKeybindings: boolean;
+  canRegisterSnippets: boolean;
+  declaredCommandCount: number;
+  keybindingRegistrationCount: number;
+  keybindingCount: number;
+  snippetRegistrationCount: number;
+  snippetCount: number;
+  builtinKeybindingCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3016,21 +3066,32 @@ const DEBUG_PROGRAM_EXTENSIONS: Record<string, readonly string[]> = {
   python: [".py"],
   go: [".go"],
 };
-const MAX_SNIPPET_REGISTRATIONS_PER_EXTENSION = 4;
-const MAX_SNIPPETS_PER_REGISTRATION = 100;
-const MAX_SNIPPETS_PER_EXTENSION = 200;
-const MAX_SNIPPET_LABEL_CHARS = 64;
-const MAX_SNIPPET_PREFIX_CHARS = 64;
-const MAX_SNIPPET_BODY_CHARS = 4096;
-const MAX_SNIPPET_DESCRIPTION_CHARS = 256;
-const MAX_SNIPPET_DETAIL_CHARS = 256;
+const MAX_SNIPPET_REGISTRATIONS_PER_EXTENSION =
+  KEYBINDING_SNIPPET_LIMITS.snippetRegistrationsPerExtension;
+const MAX_SNIPPETS_PER_REGISTRATION =
+  KEYBINDING_SNIPPET_LIMITS.snippetsPerRegistration;
+const MAX_SNIPPETS_PER_EXTENSION =
+  KEYBINDING_SNIPPET_LIMITS.snippetsPerExtension;
+const MAX_SNIPPET_LABEL_CHARS = KEYBINDING_SNIPPET_LIMITS.snippetLabelChars;
+const MAX_SNIPPET_PREFIX_CHARS =
+  KEYBINDING_SNIPPET_LIMITS.snippetPrefixChars;
+const MAX_SNIPPET_BODY_CHARS = KEYBINDING_SNIPPET_LIMITS.snippetBodyChars;
+const MAX_SNIPPET_DESCRIPTION_CHARS =
+  KEYBINDING_SNIPPET_LIMITS.snippetDescriptionChars;
+const MAX_SNIPPET_DETAIL_CHARS =
+  KEYBINDING_SNIPPET_LIMITS.snippetDetailChars;
 const SNIPPET_PREFIX_PATTERN = /^[^\s\u0000-\u001f\u007f]{1,64}$/;
-const MAX_KEYBINDING_REGISTRATIONS_PER_EXTENSION = 4;
-const MAX_KEYBINDINGS_PER_REGISTRATION = 50;
-const MAX_KEYBINDINGS_PER_EXTENSION = 100;
-const MAX_KEYBINDING_KEY_CHARS = 64;
-const MAX_KEYBINDING_ARGS = COMMAND_LIMITS.keybindingArgs;
-const MAX_KEYBINDING_ARG_CHARS = COMMAND_LIMITS.keybindingArgChars;
+const MAX_KEYBINDING_REGISTRATIONS_PER_EXTENSION =
+  KEYBINDING_SNIPPET_LIMITS.keybindingRegistrationsPerExtension;
+const MAX_KEYBINDINGS_PER_REGISTRATION =
+  KEYBINDING_SNIPPET_LIMITS.keybindingsPerRegistration;
+const MAX_KEYBINDINGS_PER_EXTENSION =
+  KEYBINDING_SNIPPET_LIMITS.keybindingsPerExtension;
+const MAX_KEYBINDING_KEY_CHARS =
+  KEYBINDING_SNIPPET_LIMITS.keybindingKeyChars;
+const MAX_KEYBINDING_ARGS = KEYBINDING_SNIPPET_LIMITS.keybindingArgs;
+const MAX_KEYBINDING_ARG_CHARS =
+  KEYBINDING_SNIPPET_LIMITS.keybindingArgChars;
 const MAX_THEME_REGISTRATIONS_PER_EXTENSION = 4;
 const MAX_THEMES_PER_REGISTRATION = 20;
 const MAX_THEMES_PER_EXTENSION = 50;
@@ -3178,6 +3239,9 @@ const MAX_CONFIGURATION_SECRETS_RULE_TEXT_CHARS = 512;
 const MAX_COMMAND_RULES_RETURNED = 100;
 const MAX_COMMAND_RULE_ID_CHARS = 64;
 const MAX_COMMAND_RULE_TEXT_CHARS = 512;
+const MAX_KEYBINDING_SNIPPET_RULES_RETURNED = 100;
+const MAX_KEYBINDING_SNIPPET_RULE_ID_CHARS = 64;
+const MAX_KEYBINDING_SNIPPET_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -4790,7 +4854,8 @@ function asKeybindingKey(value: unknown, allowReserved = false): string {
     .toLowerCase()
     .split("+")
     .map((part) => part.trim());
-  if (parts.some((part) => part === "") || parts.length > 5) {
+  if (parts.some((part) => part === "") ||
+    parts.length > KEYBINDING_SNIPPET_LIMITS.keybindingKeyParts) {
     throw new Error("キーバインドの key が不正です。");
   }
   const modifiers = new Set<string>();
@@ -13141,6 +13206,168 @@ function getCommandSelf(
   };
 }
 
+/** 💡 キーバインド・スニペット制限まわりの規則を公開用に整える。 */
+function asKeybindingSnippetRuleInfo(
+  rule: KeybindingSnippetRuleInfo,
+): KeybindingSnippetRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_KEYBINDING_SNIPPET_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_KEYBINDING_SNIPPET_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 キーバインド・スニペット制限まわりの規則の一覧上限を検証する。 */
+function keybindingSnippetRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_KEYBINDING_SNIPPET_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_KEYBINDING_SNIPPET_RULES_RETURNED
+  ) {
+    throw new Error(
+      `キーバインド・スニペット制限まわりの規則の上限は1〜${MAX_KEYBINDING_SNIPPET_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 キーバインド・スニペット制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getKeybindingSnippetRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionKeybindingSnippetListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindingSnippetInfo");
+  const maxResults = keybindingSnippetRuleListLimit(args.maxResults);
+  let category: KeybindingSnippetCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = KEYBINDING_SNIPPET_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as KeybindingSnippetCategoryId)
+    ) {
+      throw new Error(
+        "キーバインド・スニペット制限まわりの規則の分類が不正です。",
+      );
+    }
+    category = args.category as KeybindingSnippetCategoryId;
+  }
+  const filtered = KEYBINDING_SNIPPET_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asKeybindingSnippetRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでキーバインド・スニペット制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getKeybindingSnippetRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): KeybindingSnippetRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindingSnippetInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_KEYBINDING_SNIPPET_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("キーバインド・スニペット制限まわりの規則のIDが不正です。");
+  }
+  const rule = keybindingSnippetRuleForId(id.trim());
+  return rule === null ? null : asKeybindingSnippetRuleInfo(rule);
+}
+
+/** 💡 キーバインド・スニペット制限まわりの形式と上限を返す。 */
+function getKeybindingSnippetFormat(
+  entry: RunningExtension,
+): ExtensionKeybindingSnippetFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindingSnippetInfo");
+  return {
+    fields: KEYBINDING_SNIPPET_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: KEYBINDING_SNIPPET_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_KEYBINDING_SNIPPET_RULES_RETURNED,
+    maxRuleIdChars: MAX_KEYBINDING_SNIPPET_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 キーバインド・スニペット制限まわりの規則の件数を分類で集計する。 */
+function getKeybindingSnippetCounts(
+  entry: RunningExtension,
+): ExtensionKeybindingSnippetCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindingSnippetInfo");
+  const counts: ExtensionKeybindingSnippetCounts = {
+    total: KEYBINDING_SNIPPET_RULES.length,
+    byCategory: {
+      keybinding: 0,
+      snippet: 0,
+      registration: 0,
+      conflict: 0,
+      lifecycle: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of KEYBINDING_SNIPPET_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のキーバインド・スニペット登録状況を返す。キー・コマンドID・引数の値・prefix・本文・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getKeybindingSnippetSelf(
+  entry: RunningExtension,
+): ExtensionKeybindingSnippetSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindingSnippetInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canRegisterKeybindings: entry.info.capabilities.includes("keybindings"),
+    canRegisterSnippets: entry.info.capabilities.includes("snippets"),
+    declaredCommandCount: entry.info.commands.length,
+    keybindingRegistrationCount: entry.keybindingRegistrations.size,
+    keybindingCount: [...entry.keybindingRegistrations.values()].reduce(
+      (sum, registration) => sum + registration.bindings.length,
+      0,
+    ),
+    snippetRegistrationCount: entry.snippetRegistrations.size,
+    snippetCount: [...entry.snippetRegistrations.values()].reduce(
+      (sum, registration) => sum + registration.snippets.length,
+      0,
+    ),
+    builtinKeybindingCount: KEYBINDING_SNIPPET_LIMITS.builtinKeybindings,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -14979,6 +15206,21 @@ async function handleApiCall(
     }
     case "workbench.getCommandSelf": {
       return getCommandSelf(entry);
+    }
+    case "workbench.getKeybindingSnippetRules": {
+      return getKeybindingSnippetRules(entry, args);
+    }
+    case "workbench.getKeybindingSnippetRule": {
+      return getKeybindingSnippetRule(entry, args);
+    }
+    case "workbench.getKeybindingSnippetFormat": {
+      return getKeybindingSnippetFormat(entry);
+    }
+    case "workbench.getKeybindingSnippetCounts": {
+      return getKeybindingSnippetCounts(entry);
+    }
+    case "workbench.getKeybindingSnippetSelf": {
+      return getKeybindingSnippetSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

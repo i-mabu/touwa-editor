@@ -2083,6 +2083,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getCommandSelf", {});
       },
     }),
+    keybindingSnippetInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.keybindingSnippetInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getKeybindingSnippetRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.keybindingSnippetInfo");
+        return callApi("workbench.getKeybindingSnippetRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.keybindingSnippetInfo");
+        return callApi("workbench.getKeybindingSnippetFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.keybindingSnippetInfo");
+        return callApi("workbench.getKeybindingSnippetCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.keybindingSnippetInfo");
+        return callApi("workbench.getKeybindingSnippetSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

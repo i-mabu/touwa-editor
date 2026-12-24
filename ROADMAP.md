@@ -84,7 +84,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.webviewInfo` 権限の拡張の Webview 制限まわりの規則と自身の Webview 状況の参照、拡張API `1.52.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.configurationSecretsInfo` 権限の拡張の設定・シークレット制限まわりの規則と自身の設定・シークレット状況の参照、拡張API `1.53.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.commandInfo` 権限の拡張のコマンド制限まわりの規則と自身のコマンド状況の参照、拡張API `1.54.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.54.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.keybindingSnippetInfo` 権限の拡張のキーバインド・スニペット制限まわりの規則と自身の登録状況の参照、拡張API `1.55.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.55.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

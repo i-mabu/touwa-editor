@@ -5,7 +5,10 @@
 
 import { ACTIVATION_LIMITS } from "./activation-info.ts";
 import { DISPLAY_LIMITS } from "./display-info.ts";
-import type { RegistrationFieldInfo } from "./keybinding-snippet-info.ts";
+import {
+  KEYBINDING_SNIPPET_LIMITS,
+  type RegistrationFieldInfo,
+} from "./keybinding-snippet-info.ts";
 import { MANIFEST_LIMITS } from "./manifest-info.ts";
 import { STATUSBAR_LIMITS } from "./statusbar-info.ts";
 import { WORKBENCH_COMMANDS } from "./workbench-commands.ts";
@@ -18,8 +21,8 @@ export const COMMAND_LIMITS = {
   workbenchCommands: WORKBENCH_COMMANDS.length,
   workbenchCommandIdChars: WORKBENCH_LIMITS.commandIdChars,
   invokeTimeoutMs: ACTIVATION_LIMITS.invokeTimeoutMs,
-  keybindingArgs: 8,
-  keybindingArgChars: 1024,
+  keybindingArgs: KEYBINDING_SNIPPET_LIMITS.keybindingArgs,
+  keybindingArgChars: KEYBINDING_SNIPPET_LIMITS.keybindingArgChars,
   treeCommandArgs: DISPLAY_LIMITS.treeCommandArgs,
   treeCommandArgChars: DISPLAY_LIMITS.treeCommandArgChars,
   notificationActions: DISPLAY_LIMITS.notificationActions,

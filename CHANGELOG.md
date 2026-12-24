@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.62.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.55.0`）: `workbench.keybindingSnippetInfo` 権限に対応するキーバインド・スニペット制限の情報APIを追加。`touwa.keybindingSnippetInfo.getAll(options?)` は拡張のキーバインド・スニペット制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.keybindingSnippetInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.keybindingSnippetInfo.getSelf()` はこの拡張自身の登録状況 `{ scope, ready, running, hasWorkspace, canRegisterKeybindings, canRegisterSnippets, declaredCommandCount, keybindingRegistrationCount, keybindingCount, snippetRegistrationCount, snippetCount, builtinKeybindingCount, capabilityCount }` を返す。規則はキーの形式・修飾キーの要否・有効な場面・宣言済みコマンドへの結び付け・引数、対象言語・prefix と label・本文・説明と補足、登録件数の上限・登録の破棄と所有、本体キーとの競合・同じ拡張内での重なり、無効化・終了時の片付け、権限ごとの分離と所有で、キー・コマンドID・引数の値・prefix・本文・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは75件
+
+### Changed
+
+- キーバインド・スニペット制限まわりの上限（登録回数・登録件数・合計件数・キーと各項目の文字数・引数の個数と文字数・対象言語数）を `src/shared/keybinding-snippet-info.ts` へ集約し、Main 側の登録検証とコマンド制限の情報も同じ値を参照するよう統一。互換判定の情報の例を本体 `1.62.0`・拡張API `~1.55.0` / `1.55.x` へ追随
+
 ## [1.61.0] - 2026-12-24
 
 ### Added
