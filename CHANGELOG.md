@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.9.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.2.0`）: ステータスバー項目のクリック操作（`touwa.window.createStatusBarItem({ text, tooltip, command })`、戻り値の `command` 代入で付け外し可能）と、`quickpick` 権限に対応する `touwa.window.showQuickPick(items, { placeHolder, canPickMany })`（候補は文字列または `{ label, description, detail, value }`、最大200件、単一・複数選択、キャンセルは `null`）を追加
+- クイックピックの選択UI（絞り込み入力、矢印キー・Enter・Esc、複数選択のチェックと確定ボタン）を追加し、拡張パネルへステータスバー項目のクリック先コマンドを表示
+
+### Changed
+
+- クリックで実行できるのは、マニフェストに宣言済みで `commands` 権限も宣言したコマンドだけ。実行直前にも Main 側で再検証し、所有ウィンドウ以外からの操作は拒否する
+- クイックピックの候補 `value` は Main 側だけに保持し、所有ウィンドウへは表示文字列と添字だけを渡す。表示文字列は制御文字を除いて上限で切り、同じウィンドウでは同時に1件だけ表示し、無効化・ホスト終了・120秒経過でキャンセルとして閉じる
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.8.0] - 2026-12-24
 
 ### Added

@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.1.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.2.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の8つです。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0 で導入されました。
+既知の権限は以下の9つです。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -84,6 +84,7 @@
 - `debug.start`
 - `workspace.events`
 - `statusbar`
+- `quickpick`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -126,7 +127,8 @@ exports.deactivate = () => {};
 | `touwa.debug.startDebugging(relativePath, breakpoints)` | `debug.start` | 本体のデバッグ開始と同じ経路（`debug.json` 定義 → 内蔵 CDP → 検出できた既知アダプター、境界検証つき）でセッションを開始。ブレークポイントは最大500件。セッションは同時に1つ |
 | `touwa.debug.stopDebugging()` | `debug.start` | 自分が開始したデバッグセッションだけを停止。開始していない場合は `false` |
 | `touwa.workspace.onDidSaveTextDocument(handler)` ほか `onDidChangeFiles` / `onDidCreateFiles` / `onDidDeleteFiles` / `onDidRenameFiles` / `onDidChangeWorkspace` | `workspace.events` | 保存・外部変更・作成・削除・名前変更・ワークスペース切替を購読。ペイロードは相対パス（名前変更は `newRelativePath` も）や `hasWorkspace` など最小限の情報のみで、本文・絶対パスは含まない。戻り値の `dispose()` で解除 |
-| `touwa.window.createStatusBarItem({ text, tooltip })` | `statusbar` | ステータスバーへ項目を表示（拡張ごとに最大4個、テキスト128文字・ツールチップ256文字まで、制御文字は除去）。戻り値の `text` / `tooltip` 代入、`show()` / `hide()` / `dispose()` は自分が作成した項目にだけ使え、無効化で自動的に消える |
+| `touwa.window.createStatusBarItem({ text, tooltip, command })` | `statusbar`（`command` 指定時は `commands` も） | ステータスバーへ項目を表示（拡張ごとに最大4個、テキスト128文字・ツールチップ256文字まで、制御文字は除去）。戻り値の `text` / `tooltip` / `command` 代入、`show()` / `hide()` / `dispose()` は自分が作成した項目にだけ使え、無効化で自動的に消える。クリックで実行できるのはマニフェスト宣言済みコマンドだけで、実行直前にも Main 側で再検証する |
+| `touwa.window.showQuickPick(items, { placeHolder, canPickMany })` | `quickpick` | クイックピック（選択UI）を表示。候補は文字列または `{ label, description, detail, value }` で最大200件（表示文字列は制御文字を除去して上限で切る）。単一選択は選んだ候補（`index` / `label` / `description` / `detail` / `value`）、複数選択（`canPickMany: true`）はその配列、キャンセルは `null` を返す。`value` は文字列・数値・真偽値・null のみで Main 側だけに保持され、所有ウィンドウへは表示文字列だけが渡る。同じウィンドウでは同時に1件だけで、無効化・ホスト終了・120秒経過でキャンセルになる |
 | `touwa.extension.id` / `touwa.apiVersion` | なし | 自分のIDと拡張API版 |
 
 起動は10秒、コマンド実行は30秒でタイムアウトします。ホストが異常終了してもエディタ本体には影響せず、エラーは拡張パネルに表示されます。

@@ -1007,3 +1007,32 @@ button.problem-row:hover:not(:disabled) {
   padding: 8px 10px;
   color: var(--touwa-faint);
 }
+
+.quickpick-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.quickpick-detail {
+  color: var(--touwa-muted);
+  font-size: 12px;
+}
+
+.quickpick-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--touwa-border);
+  color: var(--touwa-muted);
+  font-size: 12px;
+}
+
+.quickpick-footer span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

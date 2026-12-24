@@ -64,6 +64,28 @@ export type ExtensionStatusBarItem = {
   text: string;
   tooltip: string;
   visible: boolean;
+  // 💡 クリックで実行するコマンド。マニフェスト宣言済みのものだけ。
+  command: string | null;
+};
+
+/** 💡 クイックピックの候補。所有ウィンドウへ渡すのは表示用だけ。 */
+export type ExtensionQuickPickItem = {
+  label: string;
+  description: string;
+  detail: string;
+};
+
+/**
+ * 💡 クイックピックの表示要求。候補の value は Main 側だけに保持し、
+ * 💡 所有ウィンドウへは表示文字列と添字だけを渡す。
+ */
+export type ExtensionQuickPickRequest = {
+  requestId: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  placeHolder: string;
+  canPickMany: boolean;
+  items: ExtensionQuickPickItem[];
 };
 
 /** 💡 ステータスバー項目の変化。所有ウィンドウへそのまま渡す。 */
@@ -131,6 +153,16 @@ type RunningExtension = {
   >;
   onNotification: (notification: ExtensionNotification) => void;
   onStatusBarChange: (change: ExtensionStatusBarChange) => void;
+  onQuickPick: ((request: ExtensionQuickPickRequest | null) => void) | null;
+  pendingQuickPick: {
+    requestId: number;
+    canPickMany: boolean;
+    items: (ExtensionQuickPickItem & {
+      value: string | number | boolean | null;
+    })[];
+    resolve: (value: unknown) => void;
+    timer: NodeJS.Timeout;
+  } | null;
 };
 
 const ACTIVATION_TIMEOUT_MS = 10_000;
@@ -150,8 +182,17 @@ const MAX_STATUS_BAR_ITEMS_PER_EXTENSION = 4;
 const MAX_STATUS_BAR_TEXT_CHARS = 128;
 const MAX_STATUS_BAR_TOOLTIP_CHARS = 256;
 const MAX_EVENT_SUBSCRIPTIONS_PER_TYPE = 32;
+const MAX_COMMAND_CHARS = 256;
+const MAX_QUICK_PICK_ITEMS = 200;
+const MAX_QUICK_PICK_LABEL_CHARS = 128;
+const MAX_QUICK_PICK_DESCRIPTION_CHARS = 256;
+const MAX_QUICK_PICK_DETAIL_CHARS = 512;
+const MAX_QUICK_PICK_PLACEHOLDER_CHARS = 128;
+const MAX_QUICK_PICK_VALUE_CHARS = 1024;
+const QUICK_PICK_TIMEOUT_MS = 120_000;
 
 const running = new Map<string, RunningExtension>();
+let nextQuickPickRequestId = 1;
 const lastErrors = new Map<string, string>();
 
 /** 💡 拡張の同一性キー。同じ ID でもスコープが違えば別物として扱う。 */
@@ -304,6 +345,111 @@ function sanitizeStatusBarText(value: unknown, maxChars: number): string {
     .slice(0, maxChars);
 }
 
+/**
+ * 💡 クリックで実行できるのは、マニフェスト宣言済みで `commands`
+ * 💡 権限も宣言したコマンドだけ。それ以外は拒否する（fail-closed）。
+ */
+function asStatusBarCommand(
+  entry: RunningExtension,
+  value: unknown,
+): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_COMMAND_CHARS ||
+    !entry.info.capabilities.includes("commands") ||
+    !entry.info.commands.some((declared) => declared.command === value)
+  ) {
+    throw new Error(
+      "ステータスバー項目のコマンドは、マニフェストに宣言済みのコマンドだけを指定できます。",
+    );
+  }
+  return value;
+}
+
+/** 💡 クイックピック候補を検証する。value は単純な値だけ受け付ける。 */
+function asQuickPickItems(
+  value: unknown,
+): (ExtensionQuickPickItem & {
+  value: string | number | boolean | null;
+})[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_QUICK_PICK_ITEMS
+  ) {
+    throw new Error(
+      `クイックピックの候補は1〜${MAX_QUICK_PICK_ITEMS}件で指定してください。`,
+    );
+  }
+  return value.map((item) => {
+    const record =
+      typeof item === "string"
+        ? { label: item }
+        : typeof item === "object" && item !== null
+          ? (item as Record<string, unknown>)
+          : null;
+    if (record === null || typeof record.label !== "string") {
+      throw new Error("クイックピックの候補には label が必要です。");
+    }
+    const label = sanitizeStatusBarText(
+      record.label,
+      MAX_QUICK_PICK_LABEL_CHARS,
+    ).trim();
+    if (label === "") {
+      throw new Error("クイックピックの候補には label が必要です。");
+    }
+    const rawValue = record.value === undefined ? label : record.value;
+    if (
+      rawValue !== null &&
+      typeof rawValue !== "boolean" &&
+      typeof rawValue !== "number" &&
+      typeof rawValue !== "string"
+    ) {
+      throw new Error(
+        "クイックピックの value は文字列・数値・真偽値・null だけを指定できます。",
+      );
+    }
+    if (
+      (typeof rawValue === "string" &&
+        rawValue.length > MAX_QUICK_PICK_VALUE_CHARS) ||
+      (typeof rawValue === "number" && !Number.isFinite(rawValue))
+    ) {
+      throw new Error("クイックピックの value が不正です。");
+    }
+    return {
+      label,
+      description: sanitizeStatusBarText(
+        record.description,
+        MAX_QUICK_PICK_DESCRIPTION_CHARS,
+      ),
+      detail: sanitizeStatusBarText(
+        record.detail,
+        MAX_QUICK_PICK_DETAIL_CHARS,
+      ),
+      value: rawValue,
+    };
+  });
+}
+
+/** 💡 表示中のクイックピックを閉じ、待っている拡張へ結果を返す。 */
+function settleQuickPick(
+  entry: RunningExtension,
+  result: unknown,
+): boolean {
+  const pending = entry.pendingQuickPick;
+  if (pending === null) return false;
+  entry.pendingQuickPick = null;
+  clearTimeout(pending.timer);
+  try {
+    entry.onQuickPick?.(null);
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+  pending.resolve(result);
+  return true;
+}
+
 /** 💡 ステータスバー項目の現在形を所有ウィンドウへ知らせる。 */
 function notifyStatusBarChange(entry: RunningExtension): void {
   try {
@@ -358,6 +504,8 @@ function asBreakpoints(value: unknown): ExtensionBreakpoint[] {
  * 💡 ステータスバー項目も消し、無効化・ホスト終了のどちらでも残さない。
  */
 function cleanupEntryResources(entry: RunningExtension): void {
+  // 💡 表示中のクイックピックはキャンセルとして閉じる。
+  settleQuickPick(entry, null);
   if (entry.statusBarItems.size > 0) {
     entry.statusBarItems.clear();
     notifyStatusBarChange(entry);
@@ -571,6 +719,7 @@ async function handleApiCall(
           MAX_STATUS_BAR_TOOLTIP_CHARS,
         ),
         visible: true,
+        command: asStatusBarCommand(entry, args.command),
       };
       entry.statusBarItems.set(id, item);
       notifyStatusBarChange(entry);
@@ -591,6 +740,9 @@ async function handleApiCall(
           MAX_STATUS_BAR_TOOLTIP_CHARS,
         );
       }
+      if (args.command !== undefined) {
+        item.command = asStatusBarCommand(entry, args.command);
+      }
       if (args.visible !== undefined) {
         if (typeof args.visible !== "boolean") {
           throw new Error("ステータスバー項目の表示指定が不正です。");
@@ -606,6 +758,61 @@ async function handleApiCall(
       entry.statusBarItems.delete(item.id);
       notifyStatusBarChange(entry);
       return true;
+    }
+    case "quickpick.show": {
+      requireCapability(entry, "quickpick");
+      if (entry.onQuickPick === null) {
+        throw new Error("この環境ではクイックピックを利用できません。");
+      }
+      // 💡 同じウィンドウでは同時に1件だけ表示する。
+      for (const other of running.values()) {
+        if (other.ownerId === entry.ownerId && other.pendingQuickPick) {
+          throw new Error("クイックピックが既に表示されています。");
+        }
+      }
+      const items = asQuickPickItems(args.items);
+      if (
+        args.canPickMany !== undefined &&
+        typeof args.canPickMany !== "boolean"
+      ) {
+        throw new Error("クイックピックの canPickMany が不正です。");
+      }
+      const canPickMany = args.canPickMany === true;
+      const requestId = nextQuickPickRequestId;
+      nextQuickPickRequestId += 1;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          settleQuickPick(entry, null);
+        }, QUICK_PICK_TIMEOUT_MS);
+        timer.unref();
+        entry.pendingQuickPick = {
+          requestId,
+          canPickMany,
+          items,
+          resolve,
+          timer,
+        };
+        try {
+          entry.onQuickPick?.({
+            requestId,
+            extensionId: entry.info.id,
+            scope: entry.info.scope,
+            placeHolder: sanitizeStatusBarText(
+              args.placeHolder,
+              MAX_QUICK_PICK_PLACEHOLDER_CHARS,
+            ),
+            canPickMany,
+            // 💡 value は Main 側だけに保持し、表示用だけを渡す。
+            items: items.map(({ label, description, detail }) => ({
+              label,
+              description,
+              detail,
+            })),
+          });
+        } catch {
+          settleQuickPick(entry, null);
+        }
+      });
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
@@ -686,6 +893,7 @@ export async function startExtension(options: {
   ownerId: number;
   onNotification: (notification: ExtensionNotification) => void;
   onStatusBarChange?: (change: ExtensionStatusBarChange) => void;
+  onQuickPick?: (request: ExtensionQuickPickRequest | null) => void;
   services?: ExtensionHostServices;
 }): Promise<ExtensionHostState> {
   const { info } = options;
@@ -723,6 +931,8 @@ export async function startExtension(options: {
     pendingInvokes: new Map(),
     onNotification: options.onNotification,
     onStatusBarChange: options.onStatusBarChange ?? (() => {}),
+    onQuickPick: options.onQuickPick ?? null,
+    pendingQuickPick: null,
   };
   running.set(key, entry);
   lastErrors.delete(key);
@@ -909,6 +1119,78 @@ export async function invokeExtensionCommand(
       argsJson: JSON.stringify(args),
     });
   });
+}
+
+/**
+ * 💡 ステータスバー項目のクリック。項目に結び付いた宣言済みコマンド
+ * 💡 だけを実行し、所有ウィンドウ以外からの操作は拒否する。
+ */
+export async function invokeStatusBarItem(
+  ownerId: number,
+  scope: "user" | "workspace",
+  id: string,
+  itemId: string,
+): Promise<unknown> {
+  const entry = running.get(extensionKey(scope, id));
+  if (!entry || !entry.ready || entry.ownerId !== ownerId) {
+    throw new Error("拡張が起動していません。有効化してから実行してください。");
+  }
+  requireCapability(entry, "statusbar");
+  const item = requireOwnedStatusBarItem(entry, itemId);
+  if (!item.visible || item.command === null) {
+    throw new Error("このステータスバー項目にはコマンドが結び付いていません。");
+  }
+  // 💡 実行直前にも宣言済みかを再検証する。
+  const command = asStatusBarCommand(entry, item.command);
+  if (command === null) {
+    throw new Error("このステータスバー項目にはコマンドが結び付いていません。");
+  }
+  return invokeExtensionCommand(scope, id, command);
+}
+
+/**
+ * 💡 クイックピックの選択結果を受け取る。所有ウィンドウからの
+ * 💡 添字だけを受け付け、value は Main 側の保持分から返す。
+ * 💡 indices が null ならキャンセル。
+ */
+export function resolveQuickPick(
+  ownerId: number,
+  requestId: number,
+  indices: number[] | null,
+): boolean {
+  for (const entry of running.values()) {
+    const pending = entry.pendingQuickPick;
+    if (
+      entry.ownerId !== ownerId ||
+      pending === null ||
+      pending.requestId !== requestId
+    ) {
+      continue;
+    }
+    if (indices === null) return settleQuickPick(entry, null);
+    const unique = [...new Set(indices)];
+    if (
+      unique.length !== indices.length ||
+      unique.some(
+        (index) =>
+          !Number.isInteger(index) ||
+          index < 0 ||
+          index >= pending.items.length,
+      ) ||
+      (!pending.canPickMany && unique.length > 1)
+    ) {
+      return false;
+    }
+    const picked = unique.map((index) => ({
+      index,
+      ...pending.items[index],
+    }));
+    return settleQuickPick(
+      entry,
+      pending.canPickMany ? picked : (picked[0] ?? null),
+    );
+  }
+  return false;
 }
 
 /** 💡 拡張の現在の実行状態を返す。 */

@@ -48,6 +48,7 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "createTerminal",
   "startDebugging",
   "createStatusBarItem",
+  "showQuickPick",
   "onDidSaveTextDocument",
   "onDidChangeWorkspace",
 ]);
@@ -62,6 +63,9 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "debug.start",
   "workspace.events",
   "statusbar",
+  "quickpick",
+  "invokeStatusBarItem",
+  "resolveQuickPick",
   "emitExtensionEvent",
   "ExtensionHostServices",
 ]);
@@ -72,6 +76,9 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:runCommand",
   "extensions:notification",
   "extensions:statusBar",
+  "extensions:runStatusBarItem",
+  "extensions:quickPick",
+  "extensions:quickPickResult",
   "settings:get",
   "settings:set",
 ]);

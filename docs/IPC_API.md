@@ -62,6 +62,9 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | `extensions:runCommand` | `scope, id, command` | コマンドの戻り値 | 起動済み拡張の登録済みコマンドを実行 |
 | `extensions:notification`（イベント） | `ExtensionNotification` | — | 拡張の `window.showInformationMessage` を所有ウィンドウへ配信 |
 | `extensions:statusBar`（イベント） | `ExtensionStatusBarChange` | — | 拡張のステータスバー項目の現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
+| `extensions:runStatusBarItem` | `scope, id, itemId` | コマンドの戻り値 | ステータスバー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを実行し、所有ウィンドウ以外は拒否 |
+| `extensions:quickPick`（イベント） | `ExtensionQuickPickRequest \| null` | — | クイックピックの表示要求を所有ウィンドウへ配信（候補の表示文字列のみ、`value` は含まない）。`null` で閉じる |
+| `extensions:quickPickResult` | `requestId, indices \| null` | `boolean` | クイックピックの選択結果を添字で返す。`null` はキャンセル。所有ウィンドウ以外・範囲外の添字は受け付けない |
 | `settings:get`    | なし                                              | `SettingsLoadResult`   | `{ effective, errors: { user, workspace } }`    |
 | `settings:set`    | `key: string, value: boolean \| number \| string` | `SettingsLoadResult`   | ユーザー層にのみ書き込む                        |
 

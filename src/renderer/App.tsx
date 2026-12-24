@@ -16,6 +16,7 @@ import {
 } from "./components/CommandPalette.tsx";
 import { DebugPanel } from "./components/DebugPanel.tsx";
 import { Explorer } from "./components/Explorer.tsx";
+import { ExtensionQuickPick } from "./components/ExtensionQuickPick.tsx";
 import { ExtensionsPanel } from "./components/ExtensionsPanel.tsx";
 import { GitPanel } from "./components/GitPanel.tsx";
 import { ProblemsPanel } from "./components/ProblemsPanel.tsx";
@@ -149,8 +150,24 @@ export default function App() {
   const [pendingJump, setPendingJump] = useState<PendingJump | null>(null);
   // 🧩 拡張がステータスバーへ表示する項目（拡張キーごと）。
   const [extensionStatusItems, setExtensionStatusItems] = useState<
-    Map<string, { text: string; tooltip: string }[]>
+    Map<
+      string,
+      {
+        id: string;
+        scope: "user" | "workspace";
+        extensionId: string;
+        text: string;
+        tooltip: string;
+        command: string | null;
+      }[]
+    >
   >(new Map());
+  // 🧩 拡張が表示を要求したクイックピック（同時に1件だけ）。
+  const [extensionQuickPick, setExtensionQuickPick] = useState<
+    Parameters<
+      Parameters<typeof window.touwa.extensions.onQuickPick>[0]
+    >[0]
+  >(null);
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -722,11 +739,26 @@ export default function App() {
           const key = `${change.scope}:${change.extensionId}`;
           const visible = change.items
             .filter((item) => item.visible && item.text !== "")
-            .map((item) => ({ text: item.text, tooltip: item.tooltip }));
+            .map((item) => ({
+              id: item.id,
+              scope: change.scope,
+              extensionId: change.extensionId,
+              text: item.text,
+              tooltip: item.tooltip,
+              command: item.command,
+            }));
           if (visible.length === 0) next.delete(key);
           else next.set(key, visible);
           return next;
         });
+      }),
+    [],
+  );
+
+  useEffect(
+    () =>
+      window.touwa.extensions.onQuickPick((request) => {
+        setExtensionQuickPick(request);
       }),
     [],
   );
@@ -1438,15 +1470,33 @@ export default function App() {
       <footer className="statusbar">
         <span className="status-message">{status}</span>
         {[...extensionStatusItems.entries()].flatMap(([key, items]) =>
-          items.map((item, index) => (
-            <span
-              key={`${key}:${index}`}
-              className="extension-status-item"
-              title={item.tooltip || undefined}
-            >
-              {item.text}
-            </span>
-          )),
+          items.map((item) =>
+            item.command !== null ? (
+              <button
+                key={`${key}:${item.id}`}
+                className="extension-status-item"
+                title={item.tooltip || item.command}
+                onClick={() => {
+                  void window.touwa.extensions
+                    .runStatusBarItem(item.scope, item.extensionId, item.id)
+                    .then(() => setStatus(`Ran ${item.command}`))
+                    .catch((error: unknown) =>
+                      setStatus(errorMessage(error)),
+                    );
+                }}
+              >
+                {item.text}
+              </button>
+            ) : (
+              <span
+                key={`${key}:${item.id}`}
+                className="extension-status-item"
+                title={item.tooltip || undefined}
+              >
+                {item.text}
+              </span>
+            ),
+          ),
         )}
         <span>{unsavedCount > 0 ? `${unsavedCount} unsaved` : "Saved"}</span>
         <span>UTF-8</span>
@@ -1460,6 +1510,19 @@ export default function App() {
         <CommandPalette
           commands={commands}
           onClose={() => setPaletteOpen(false)}
+        />
+      )}
+      {extensionQuickPick !== null && (
+        <ExtensionQuickPick
+          key={extensionQuickPick.requestId}
+          request={extensionQuickPick}
+          onResult={(indices) => {
+            const requestId = extensionQuickPick.requestId;
+            setExtensionQuickPick(null);
+            void window.touwa.extensions
+              .quickPickResult(requestId, indices)
+              .catch((error: unknown) => setStatus(errorMessage(error)));
+          }}
         />
       )}
       {quickOpenOpen && (

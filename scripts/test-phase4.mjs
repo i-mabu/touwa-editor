@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.1.0");
+  assert.equal(EXTENSION_API_VERSION, "1.2.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -175,6 +175,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "debug.start",
       "workspace.events",
       "statusbar",
+      "quickpick",
     ],
   );
   assert.deepEqual(
@@ -182,6 +183,12 @@ test("extension API version is independent and capabilities are catalogued", () 
       (capability) => capability.since === "1.1.0",
     ).map((capability) => capability.id),
     ["workspace.events", "statusbar"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.2.0",
+    ).map((capability) => capability.id),
+    ["quickpick"],
   );
 });
 
@@ -217,7 +224,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.1\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.2\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -417,7 +424,9 @@ import {
   emitExtensionEvent,
   extensionStartBlocker,
   invokeExtensionCommand,
+  invokeStatusBarItem,
   loadEnabledExtensions,
+  resolveQuickPick,
   resolveExtensionEntry,
   saveEnabledExtensions,
   startExtension,
@@ -949,5 +958,204 @@ test("extension host denies events and status bar without capabilities", async (
     );
   } finally {
     stopExtension("user", "quiet-ext");
+  }
+});
+
+
+// 🧩 ステータスバーのクリックとクイックピック（拡張API 1.2.0）。
+test("status bar click runs declared command and quick pick resolves", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "pick-ext",
+    version: "1.0.0",
+    apiVersion: "^1.2.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "pick.one", title: "Pick One" },
+        { command: "pick.many", title: "Pick Many" },
+        { command: "pick.bad", title: "Pick Bad" },
+        { command: "pick.empty", title: "Pick Empty" },
+      ],
+    },
+    capabilities: ["commands", "statusbar", "quickpick"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = async () => {
+       await touwa.window.createStatusBarItem({
+         text: "pick",
+         tooltip: "choose",
+         command: "pick.one",
+       });
+       touwa.commands.registerCommand("pick.one", async () => {
+         const picked = await touwa.window.showQuickPick(
+           [
+             { label: "Alpha", description: "first", value: "a" },
+             { label: "Beta", detail: "second", value: 2 },
+           ],
+           { placeHolder: "選んでください" },
+         );
+         return picked === null ? "cancelled" : picked.label + ":" + picked.value;
+       });
+       touwa.commands.registerCommand("pick.many", async () => {
+         const picked = await touwa.window.showQuickPick(
+           ["x", "y", "z"],
+           { canPickMany: true },
+         );
+         return picked === null
+           ? "cancelled"
+           : picked.map((item) => item.label).join(",");
+       });
+       touwa.commands.registerCommand("pick.bad", async () => {
+         await touwa.window.createStatusBarItem({
+           text: "bad",
+           command: "pick.undeclared",
+         });
+         return "created";
+       });
+       touwa.commands.registerCommand("pick.empty", async () => {
+         await touwa.window.showQuickPick([]);
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "pick-ext",
+    "1.9.0",
+  );
+  const requests = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 7,
+    onNotification: () => {},
+    onQuickPick: (request) => requests.push(request),
+  });
+  const waitRequest = async () => {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const request = requests.find((entry) => entry !== null);
+      if (request) return request;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error("quick pick request did not arrive");
+  };
+  try {
+    assert.equal(state.statusBarItems[0].command, "pick.one");
+    // 💡 別ウィンドウからのクリックは拒否される。
+    await assert.rejects(
+      invokeStatusBarItem(99, "user", "pick-ext", state.statusBarItems[0].id),
+      /起動していません/,
+    );
+    // 💡 クリックで宣言済みコマンドが実行され、クイックピックが開く。
+    const clicked = invokeStatusBarItem(
+      7,
+      "user",
+      "pick-ext",
+      state.statusBarItems[0].id,
+    );
+    const request = await waitRequest();
+    assert.equal(request.placeHolder, "選んでください");
+    assert.equal(request.canPickMany, false);
+    // 💡 value は所有ウィンドウへ渡らない。
+    assert.deepEqual(request.items, [
+      { label: "Alpha", description: "first", detail: "" },
+      { label: "Beta", description: "", detail: "second" },
+    ]);
+    // 💡 別ウィンドウ・範囲外の添字は受け付けない。
+    assert.equal(resolveQuickPick(99, request.requestId, [1]), false);
+    assert.equal(resolveQuickPick(7, request.requestId, [9]), false);
+    assert.equal(resolveQuickPick(7, request.requestId, [1]), true);
+    assert.equal(await clicked, "Beta:2");
+    requests.length = 0;
+
+    // 💡 複数選択。
+    const many = invokeExtensionCommand("user", "pick-ext", "pick.many");
+    const manyRequest = await waitRequest();
+    assert.equal(manyRequest.canPickMany, true);
+    assert.equal(resolveQuickPick(7, manyRequest.requestId, [0, 2]), true);
+    assert.equal(await many, "x,z");
+    requests.length = 0;
+
+    // 💡 キャンセルは null。
+    const cancelled = invokeExtensionCommand("user", "pick-ext", "pick.one");
+    const cancelRequest = await waitRequest();
+    assert.equal(resolveQuickPick(7, cancelRequest.requestId, null), true);
+    assert.equal(await cancelled, "cancelled");
+
+    // 💡 未宣言コマンドの結び付けと空の候補は拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "pick-ext", "pick.bad"),
+      /宣言済み/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "pick-ext", "pick.empty"),
+      /候補は1〜200件/,
+    );
+  } finally {
+    stopExtension("user", "pick-ext");
+  }
+});
+
+test("quick pick and status bar command are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nopick-ext",
+    version: "1.0.0",
+    apiVersion: "^1.2.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nopick.pick", title: "Pick" },
+        { command: "nopick.item", title: "Item" },
+      ],
+    },
+    capabilities: ["commands", "statusbar"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nopick.pick", async () => {
+         await touwa.window.showQuickPick(["a"]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("nopick.item", async () => {
+         const item = await touwa.window.createStatusBarItem({ text: "hi" });
+         return item.command;
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nopick-ext",
+    "1.9.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 8,
+    onNotification: () => {},
+    onQuickPick: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nopick-ext", "nopick.pick"),
+      /quickpick/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "nopick-ext", "nopick.item"),
+      null,
+    );
+  } finally {
+    stopExtension("user", "nopick-ext");
   }
 });

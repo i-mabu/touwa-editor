@@ -32,6 +32,8 @@ import {
   emitExtensionEvent,
   extensionKey,
   invokeExtensionCommand,
+  invokeStatusBarItem,
+  resolveQuickPick,
   loadEnabledExtensions,
   saveEnabledExtensions,
   startExtension,
@@ -40,6 +42,7 @@ import {
   stopExtensionsForOwner,
   type ExtensionBreakpoint,
   type ExtensionHostServices,
+  type ExtensionQuickPickRequest,
   type ExtensionStatusBarChange,
 } from "../extensions/extension-host-manager.ts";
 import {
@@ -561,6 +564,11 @@ export function registerIpc(options: { userDataPath: string }): void {
           sender.send("extensions:statusBar", change);
         }
       },
+      onQuickPick: (request: ExtensionQuickPickRequest | null) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:quickPick", request);
+        }
+      },
       services: extensionServices(sender),
     };
   }
@@ -666,6 +674,46 @@ export function registerIpc(options: { userDataPath: string }): void {
       }
       stateFor(event.sender);
       return invokeExtensionCommand(ref.scope, ref.id, command);
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:runStatusBarItem",
+    async (event, scope: unknown, id: unknown, itemId: unknown) => {
+      const ref = asExtensionRef(scope, id);
+      if (typeof itemId !== "string" || itemId.length > 64) {
+        throw new Error("Invalid status bar item.");
+      }
+      // 💡 実行できるのは項目に結び付いた宣言済みコマンドだけ。
+      return invokeStatusBarItem(event.sender.id, ref.scope, ref.id, itemId);
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:quickPickResult",
+    async (event, requestId: unknown, indices: unknown) => {
+      if (
+        typeof requestId !== "number" ||
+        !Number.isInteger(requestId) ||
+        requestId < 1
+      ) {
+        throw new Error("Invalid quick pick request.");
+      }
+      if (
+        indices !== null &&
+        (!Array.isArray(indices) ||
+          indices.length > 200 ||
+          indices.some(
+            (index) => typeof index !== "number" || !Number.isInteger(index),
+          ))
+      ) {
+        throw new Error("Invalid quick pick selection.");
+      }
+      return resolveQuickPick(
+        event.sender.id,
+        requestId,
+        indices as number[] | null,
+      );
     },
   );
 

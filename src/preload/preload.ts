@@ -166,6 +166,16 @@ export type ExtensionStatusBarItem = {
   text: string;
   tooltip: string;
   visible: boolean;
+  command: string | null;
+};
+
+export type ExtensionQuickPickRequest = {
+  requestId: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  placeHolder: string;
+  canPickMany: boolean;
+  items: { label: string; description: string; detail: string }[];
 };
 
 export type ExtensionStatusBarChange = {
@@ -395,6 +405,20 @@ const api = {
     onStatusBarChange: (
       callback: (event: ExtensionStatusBarChange) => void,
     ): (() => void) => subscribe("extensions:statusBar", callback),
+    runStatusBarItem: (
+      scope: "user" | "workspace",
+      id: string,
+      itemId: string,
+    ): Promise<unknown> =>
+      ipcRenderer.invoke("extensions:runStatusBarItem", scope, id, itemId),
+    onQuickPick: (
+      callback: (event: ExtensionQuickPickRequest | null) => void,
+    ): (() => void) => subscribe("extensions:quickPick", callback),
+    quickPickResult: (
+      requestId: number,
+      indices: number[] | null,
+    ): Promise<boolean> =>
+      ipcRenderer.invoke("extensions:quickPickResult", requestId, indices),
   },
   settings: {
     get: (): Promise<SettingsLoadResult> => ipcRenderer.invoke("settings:get"),

@@ -241,7 +241,11 @@ export function ExtensionsPanel({
             <p className="muted">
               ステータスバー:{" "}
               {extension.host.statusBarItems
-                .map((item) => item.text || "（空）")
+                .map(
+                  (item) =>
+                    (item.text || "（空）") +
+                    (item.command ? `（クリック: ${item.command}）` : ""),
+                )
                 .join(" / ")}
             </p>
           )}

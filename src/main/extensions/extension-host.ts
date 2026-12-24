@@ -99,6 +99,19 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     });
   };
 
+  const checkStatusBarCommand = (command) => {
+    if (command === undefined || command === null || command === "") {
+      return null;
+    }
+    requireCapability("commands");
+    if (typeof command !== "string" || !declaredCommands.has(command)) {
+      throw new Error(
+        "ステータスバー項目のコマンドは、マニフェストに宣言済みのコマンドだけを指定できます。",
+      );
+    }
+    return command;
+  };
+
   const createStatusBarItem = async (options) => {
     requireCapability("statusbar");
     const opts =
@@ -106,9 +119,11 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     const info = await callApi("statusbar.create", {
       text: opts.text === undefined ? "" : String(opts.text),
       tooltip: opts.tooltip === undefined ? "" : String(opts.tooltip),
+      command: checkStatusBarCommand(opts.command),
     });
     let text = info.text;
     let tooltip = info.tooltip;
+    let command = info.command ?? null;
     let disposed = false;
     const update = (patch) => {
       requireCapability("statusbar");
@@ -143,6 +158,14 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         set: (value) => {
           tooltip = String(value);
           update({ tooltip }).catch(() => {});
+        },
+      },
+      command: {
+        enumerable: true,
+        get: () => command,
+        set: (value) => {
+          command = checkStatusBarCommand(value);
+          update({ command }).catch(() => {});
         },
       },
     });
@@ -186,6 +209,38 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("notify", { message: String(message) });
       },
       createStatusBarItem: (options) => createStatusBarItem(options),
+      showQuickPick: (items, options) => {
+        requireCapability("quickpick");
+        if (!Array.isArray(items)) {
+          throw new Error("クイックピックの候補は配列で指定してください。");
+        }
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("quickpick.show", {
+          items: items.map((item) => {
+            if (typeof item === "string") return { label: item };
+            if (!item || typeof item !== "object") {
+              throw new Error(
+                "クイックピックの候補には label が必要です。",
+              );
+            }
+            const normalized = { label: String(item.label ?? "") };
+            if (item.description !== undefined) {
+              normalized.description = String(item.description);
+            }
+            if (item.detail !== undefined) {
+              normalized.detail = String(item.detail);
+            }
+            if (item.value !== undefined) normalized.value = item.value;
+            return normalized;
+          }),
+          placeHolder:
+            opts.placeHolder === undefined
+              ? ""
+              : String(opts.placeHolder),
+          canPickMany: opts.canPickMany === true,
+        });
+      },
       createTerminal: async (options) => {
         requireCapability("terminal.create");
         const name =

@@ -3,7 +3,7 @@
 ## 実行方法
 
 ```sh
-npm test            # 全テスト（node --test、92件）
+npm test            # 全テスト（node --test、94件）
 npm run verify:all  # 検証スクリプト一式
 ```
 
