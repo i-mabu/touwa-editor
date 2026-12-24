@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.53.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.46.0`）: `workbench.notificationInfo` 権限に対応する通知制限の情報APIを追加。`touwa.notificationInfo.getAll(options?)` は拡張の通知制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.notificationInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.notificationInfo.getSelf()` はこの拡張自身の通知状況 `{ scope, ready, running, hasWorkspace, canNotify, pendingCount, pendingActionCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は本文・重要度・ボタンなし通知、ボタンの個数・表示名・コマンド、同時表示・時間切れ・結果、所有ウィンドウへの配信と失敗、確定・片付け・選択受け付け、権限ごとの分離と所有で、本文・ボタン表示名・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは66件
+
+### Changed
+
+- 通知制限まわりの上限（本文・ボタンの個数と表示名・同時表示・時間切れ）を `src/shared/notification-info.ts` へ集約し、表示系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.53.0`・拡張API `~1.46.0` / `1.46.x` へ追随
+
 ## [1.52.0] - 2026-12-24
 
 ### Added
