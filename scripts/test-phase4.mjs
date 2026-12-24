@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.13.0");
+  assert.equal(EXTENSION_API_VERSION, "1.14.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -193,6 +193,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "keybindings",
       "themes",
       "icons",
+      "editor",
     ],
   );
   assert.deepEqual(
@@ -273,6 +274,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["themes", "icons"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.14.0",
+    ).map((capability) => capability.id),
+    ["editor"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -307,7 +314,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.13\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.14\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -541,6 +548,7 @@ import {
   invokeTreeItem,
   invokeKeybinding,
   loadEnabledExtensions,
+  resolveEditorRequest,
   resolveInputBox,
   resolveNotification,
   resolveQuickPick,
@@ -3521,5 +3529,223 @@ test("color and icon themes are capability gated", async () => {
     );
   } finally {
     stopExtension("user", "nolook-ext");
+  }
+});
+
+// 🧩 エディタ操作（拡張API 1.14.0）。対象は所有ウィンドウの現在の
+// 💡 エディタだけで、結果の形は Main で検証する。
+test("editor operations reach only the owning window", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "editor-ext",
+    version: "1.0.0",
+    apiVersion: "^1.14.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "editor.inspect", title: "Inspect" },
+        { command: "editor.edit", title: "Edit" },
+        { command: "editor.select", title: "Select" },
+        { command: "editor.reveal", title: "Reveal" },
+        { command: "editor.badRange", title: "Bad range" },
+        { command: "editor.tooLong", title: "Too long" },
+      ],
+    },
+    capabilities: ["commands", "editor"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("editor.inspect", async () =>
+         touwa.window.getActiveTextEditor());
+       touwa.commands.registerCommand("editor.edit", async () =>
+         touwa.window.editActiveTextEditor({ text: "HELLO" }));
+       touwa.commands.registerCommand("editor.select", async () =>
+         touwa.window.setEditorSelection({
+           startLine: 2, startColumn: 1, endLine: 2, endColumn: 5,
+         }));
+       touwa.commands.registerCommand("editor.reveal", async () =>
+         touwa.window.revealEditorLine(3));
+       touwa.commands.registerCommand("editor.badRange", async () =>
+         touwa.window.setEditorSelection({
+           startLine: 2, startColumn: 5, endLine: 2, endColumn: 1,
+         }));
+       touwa.commands.registerCommand("editor.tooLong", async () =>
+         touwa.window.editActiveTextEditor({ text: "x".repeat(100001) }));
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "editor-ext",
+    "1.21.0",
+  );
+  const requests = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 73,
+    onNotification: () => {},
+    onEditorRequest: (request) => {
+      requests.push(request);
+      // 💡 所有ウィンドウの代わりに結果を返す。workspaceRoot は
+      // 💡 Main 側の確認用で、要求には含まれる。
+      const selection = {
+        startLine: 1,
+        startColumn: 1,
+        endLine: 1,
+        endColumn: 6,
+        text: "hello",
+        textTruncated: false,
+      };
+      const result =
+        request.kind === "getActive"
+          ? {
+              relativePath: "note.txt",
+              languageId: "plaintext",
+              lineCount: 3,
+              isDirty: false,
+              selection,
+            }
+          : { applied: true, selection };
+      // 💡 他ウィンドウからの結果は受け付けない。
+      assert.equal(
+        resolveEditorRequest(99, request.requestId, result),
+        false,
+      );
+      assert.equal(
+        resolveEditorRequest(73, request.requestId, result),
+        true,
+      );
+    },
+  });
+  try {
+    const active = await invokeExtensionCommand(
+      "user",
+      "editor-ext",
+      "editor.inspect",
+    );
+    assert.equal(active.relativePath, "note.txt");
+    assert.equal(active.selection.text, "hello");
+    const edited = await invokeExtensionCommand(
+      "user",
+      "editor-ext",
+      "editor.edit",
+    );
+    assert.equal(edited.applied, true);
+    assert.equal(requests.at(-1).text, "HELLO");
+    assert.equal(requests.at(-1).range, null);
+    await invokeExtensionCommand("user", "editor-ext", "editor.select");
+    assert.equal(requests.at(-1).range.endColumn, 5);
+    await invokeExtensionCommand("user", "editor-ext", "editor.reveal");
+    assert.equal(requests.at(-1).line, 3);
+    await assert.rejects(
+      invokeExtensionCommand("user", "editor-ext", "editor.badRange"),
+      /開始が終了より後/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "editor-ext", "editor.tooLong"),
+      /長すぎます/,
+    );
+  } finally {
+    stopExtension("user", "editor-ext");
+  }
+});
+
+test("editor operations are capability gated and fail closed", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noeditor-ext",
+    version: "1.0.0",
+    apiVersion: "^1.14.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "noeditor.inspect", title: "Inspect" },
+        { command: "noeditor.ok", title: "OK" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("noeditor.inspect", async () =>
+         touwa.window.getActiveTextEditor());
+       touwa.commands.registerCommand("noeditor.ok", async () => "ok");
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "noeditor-ext",
+    "1.21.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 74,
+    onNotification: () => {},
+    onEditorRequest: () => {
+      throw new Error("must not be called");
+    },
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "noeditor-ext", "noeditor.inspect"),
+      /editor/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "noeditor-ext", "noeditor.ok"),
+      "ok",
+    );
+  } finally {
+    stopExtension("user", "noeditor-ext");
+  }
+
+  // 💡 権限があっても所有ウィンドウへの経路が無ければ使えない。
+  const gated = {
+    ...manifest,
+    name: "gated-ext",
+    capabilities: ["commands", "editor"],
+    contributes: {
+      commands: [{ command: "gated.inspect", title: "Inspect" }],
+    },
+  };
+  const gatedDir = writeExtension(
+    base,
+    gated,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("gated.inspect", async () =>
+         touwa.window.getActiveTextEditor());
+     };`,
+  );
+  const gatedInfo = parseExtensionManifest(
+    JSON.stringify(gated),
+    "user",
+    "gated-ext",
+    "1.21.0",
+  );
+  await startExtension({
+    info: gatedInfo,
+    extensionDir: gatedDir,
+    workspaceRoot: base,
+    ownerId: 75,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "gated-ext", "gated.inspect"),
+      /エディタ操作を利用できません/,
+    );
+  } finally {
+    stopExtension("user", "gated-ext");
   }
 });

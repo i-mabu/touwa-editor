@@ -44,6 +44,7 @@ import {
   invokeKeybinding,
   deliverWebviewMessage,
   cancelProgress,
+  resolveEditorRequest,
   resolveInputBox,
   resolveNotification,
   resolveQuickPick,
@@ -65,6 +66,7 @@ import {
   type ExtensionWebviewChange,
   type ExtensionWebviewMessage,
   type ExtensionDiagnosticsChange,
+  type ExtensionEditorRequest,
   type ExtensionLanguageProviderKind,
   type ExtensionLanguageProvidersChange,
   type ExtensionTaskProvidersChange,
@@ -693,6 +695,22 @@ export function registerIpc(options: { userDataPath: string }): void {
           sender.send("extensions:iconThemes", change);
         }
       },
+      onEditorRequest: (request: ExtensionEditorRequest) => {
+        // 💡 拡張起動後にワークスペースが切り替わっていたら操作しない。
+        // 💡 workspaceRoot 自体は所有ウィンドウへ渡さない。
+        const { workspaceRoot, ...publicRequest } = request;
+        if (stateFor(sender).root !== workspaceRoot || sender.isDestroyed()) {
+          resolveEditorRequest(
+            sender.id,
+            request.requestId,
+            request.kind === "getActive"
+              ? null
+              : { applied: false, selection: null },
+          );
+          return;
+        }
+        sender.send("extensions:editorRequest", publicRequest);
+      },
       services: extensionServices(sender),
       storage: extensionStorage,
     };
@@ -914,6 +932,21 @@ export function registerIpc(options: { userDataPath: string }): void {
         requestId,
         value as string | null,
       );
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:editorResult",
+    async (event, requestId: unknown, result: unknown) => {
+      if (
+        typeof requestId !== "number" ||
+        !Number.isInteger(requestId) ||
+        requestId < 1
+      ) {
+        throw new Error("Invalid editor request.");
+      }
+      // 💡 結果の形と所有ウィンドウの検証は Main 側で行う。
+      return resolveEditorRequest(event.sender.id, requestId, result);
     },
   );
 

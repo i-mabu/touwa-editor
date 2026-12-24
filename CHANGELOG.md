@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.21.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.14.0`）: `editor` 権限に対応するエディタ操作APIを追加。`touwa.window.getActiveTextEditor()` は現在開いているエディタの `{ relativePath, languageId, lineCount, isDirty, selection }`（`selection` は `{ startLine, startColumn, endLine, endColumn, text, textTruncated }`、対象が無ければ `null`）を返し、`touwa.window.editActiveTextEditor({ text, range? })` は選択範囲（`range` 指定時はその範囲）を置換する（空文字で削除）。`touwa.window.setEditorSelection(range)` で選択範囲を設定し、`touwa.window.revealEditorLine(line)` で指定行を表示する。いずれも `{ applied, selection }` を返し、対象エディタが無い場合は `applied: false`
+
+### Changed
+
+- エディタ操作の対象は所有ウィンドウで現在開いているエディタだけで、ワークスペースが切り替わっていたら操作しない。編集はタブの内容への反映までで、ファイルへの保存は利用者の保存操作（既存のワークスペース境界検証を通る経路）に委ねる。本文全体や絶対パスは拡張へ渡さず、選択範囲の文字列は10万文字で切って `textTruncated` を立てる
+- 上限: 書き込む文字列は10万文字まで（NUL 不可）、範囲の行・列は1始まりで開始が終了以下、操作は拡張ごとに10秒100回・同時応答待ち4件・応答5秒まで。無効化・ホスト終了で応答待ちは打ち切る
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.20.0] - 2026-12-24
 
 ### Added

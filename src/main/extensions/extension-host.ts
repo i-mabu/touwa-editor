@@ -1270,6 +1270,27 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       withProgress: (options, task) => withProgress(options, task),
       registerColorThemes: (themes) => registerColorThemes(themes),
       registerFileIconThemes: (themes) => registerFileIconThemes(themes),
+      getActiveTextEditor: () => {
+        requireCapability("editor");
+        return callApi("editor.getActive", {});
+      },
+      editActiveTextEditor: (options) => {
+        requireCapability("editor");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("editor.editActive", {
+          text: opts.text === undefined ? undefined : String(opts.text),
+          range: opts.range === undefined ? null : opts.range,
+        });
+      },
+      setEditorSelection: (selection) => {
+        requireCapability("editor");
+        return callApi("editor.setSelection", { selection });
+      },
+      revealEditorLine: (line) => {
+        requireCapability("editor");
+        return callApi("editor.revealLine", { line });
+      },
       createTerminal: async (options) => {
         requireCapability("terminal.create");
         const name =

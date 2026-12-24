@@ -1213,6 +1213,99 @@ export default function App() {
     [],
   );
 
+  // 🧩 拡張からのエディタ操作。対象はこのウィンドウで現在開いている
+  // 💡 エディタだけで、編集はタブの内容へ反映する（保存は利用者の
+  // 💡 保存操作に委ね、既存の境界検証を通る経路だけがファイルへ書く）。
+  useEffect(
+    () =>
+      window.touwa.extensions.onEditorRequest((request) => {
+        const empty =
+          request.kind === "getActive"
+            ? null
+            : { applied: false, selection: null };
+        const group = activeGroup(groupsRef.current);
+        const tab = group?.tabs.find(
+          (entry) => entry.id === group.activeTabId,
+        );
+        const editor = group ? editorsRef.current.get(group.id) : undefined;
+        const monaco = monacoRef.current;
+        const model = editor?.getModel() ?? null;
+        if (!tab || !editor || !monaco || !model) {
+          void window.touwa.extensions
+            .editorResult(request.requestId, empty)
+            .catch(() => undefined);
+          return;
+        }
+        const selectionOf = () => {
+          const selection =
+            editor.getSelection() ?? new monaco.Selection(1, 1, 1, 1);
+          const text = model.getValueInRange(selection);
+          return {
+            startLine: selection.startLineNumber,
+            startColumn: selection.startColumn,
+            endLine: selection.endLineNumber,
+            endColumn: selection.endColumn,
+            text: text.slice(0, 100_000),
+            textTruncated: text.length > 100_000,
+          };
+        };
+        let result: unknown = empty;
+        if (request.kind === "getActive") {
+          result = {
+            relativePath: tab.relativePath,
+            languageId: languageForPath(tab.relativePath),
+            lineCount: model.getLineCount(),
+            isDirty: model.getValue() !== tab.savedContent,
+            selection: selectionOf(),
+          };
+        } else if (request.kind === "editActive" && request.text !== null) {
+          const range =
+            request.range === null
+              ? (editor.getSelection() ?? new monaco.Selection(1, 1, 1, 1))
+              : model.validateRange(
+                  new monaco.Range(
+                    request.range.startLine,
+                    request.range.startColumn,
+                    request.range.endLine,
+                    request.range.endColumn,
+                  ),
+                );
+          editor.pushUndoStop();
+          const applied = editor.executeEdits("touwa-extension", [
+            { range, text: request.text, forceMoveMarkers: true },
+          ]);
+          editor.pushUndoStop();
+          editor.focus();
+          result = { applied, selection: applied ? selectionOf() : null };
+        } else if (request.kind === "setSelection" && request.range !== null) {
+          const range = model.validateRange(
+            new monaco.Range(
+              request.range.startLine,
+              request.range.startColumn,
+              request.range.endLine,
+              request.range.endColumn,
+            ),
+          );
+          editor.setSelection(range);
+          editor.revealRangeInCenterIfOutsideViewport(range);
+          editor.focus();
+          result = { applied: true, selection: selectionOf() };
+        } else if (request.kind === "revealLine" && request.line !== null) {
+          const line = Math.min(
+            Math.max(1, request.line),
+            model.getLineCount(),
+          );
+          editor.revealLineInCenter(line);
+          editor.focus();
+          result = { applied: true, selection: selectionOf() };
+        }
+        void window.touwa.extensions
+          .editorResult(request.requestId, result)
+          .catch(() => undefined);
+      }),
+    [],
+  );
+
   useEffect(
     () =>
       window.touwa.extensions.onProgress((items) => {

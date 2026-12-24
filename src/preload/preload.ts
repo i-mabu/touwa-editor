@@ -201,6 +201,23 @@ export type ExtensionInputBoxRequest = {
   password: boolean;
 };
 
+export type ExtensionEditorRange = {
+  startLine: number;
+  startColumn: number;
+  endLine: number;
+  endColumn: number;
+};
+
+export type ExtensionEditorRequest = {
+  requestId: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  kind: "getActive" | "editActive" | "setSelection" | "revealLine";
+  text: string | null;
+  range: ExtensionEditorRange | null;
+  line: number | null;
+};
+
 export type ExtensionProgressItem = {
   id: number;
   extensionId: string;
@@ -731,6 +748,14 @@ const api = {
       value: string | null,
     ): Promise<boolean> =>
       ipcRenderer.invoke("extensions:inputBoxResult", requestId, value),
+    onEditorRequest: (
+      callback: (event: ExtensionEditorRequest) => void,
+    ): (() => void) => subscribe("extensions:editorRequest", callback),
+    editorResult: (
+      requestId: number,
+      result: unknown,
+    ): Promise<boolean> =>
+      ipcRenderer.invoke("extensions:editorResult", requestId, result),
     onProgress: (
       callback: (event: ExtensionProgressItem[]) => void,
     ): (() => void) => subscribe("extensions:progress", callback),

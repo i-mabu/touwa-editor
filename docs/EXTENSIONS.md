@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.13.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.14.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の26個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0 で導入されました。
+既知の権限は以下の27個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -102,6 +102,7 @@
 - `keybindings`
 - `themes`
 - `icons`
+- `editor`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -153,6 +154,9 @@ exports.deactivate = () => {};
 | `touwa.commands.registerKeybindings(bindings)` | `keybindings`（`commands` も） | キーバインドを提供する（登録は拡張ごとに最大4個、1登録50件・合計100件）。`bindings` は `{ key, command, args?, when? }` の配列で、`key` は修飾キー＋1キーの形（例: `ctrl+shift+k`、`alt+f9`。修飾は `ctrl` / `meta` / `alt` / `shift` で別名も可、通常キーは ctrl / meta / alt のいずれか必須、ファンクションキーは単独可）。`when` は `editorFocus`（既定）か `always`。実行できるのはマニフェスト宣言済みコマンドだけで、`args`（文字列・数値・真偽値・null の最大8件）は Main 側だけに保持して所有ウィンドウへ渡さず、実行直前にも宣言を再検証する。本体が使うキー（F1、Ctrl/Cmd+P・S・W・B・G・,・`、Ctrl/Cmd+Shift+S・E・F・G・M・D・X、Ctrl/Cmd+Tab など）と、同じ拡張内でのキーの重なりは拒否する。コマンドパレット／クイックオープン表示中とフォーム入力中（エディタ外）は実行しない。登録は Promise で返り、解決値の `dispose()` で解除する。無効化で消える |
 | `touwa.window.registerColorThemes(themes)` | `themes` | カラーテーマを提供する（登録は拡張ごとに最大4個、1登録20件・合計50件）。テーマは `{ id, label, colorScheme?, monacoBase?, colors, editorColors?, tokenColors? }` で、`id` は小文字英数字で始まる64文字まで、`label` は64文字まで、`colorScheme` は `dark`（既定）/ `light`、`monacoBase` は明色なら `vs`、暗色なら `vs-dark`（既定）/ `hc-black`。`colors` は画面全体とエディタの許可キーだけ（`background` / `text` / `accent` / `editorBackground` / `editorForeground` は必須）、`editorColors` は許可した Monaco の色キーだけ、`tokenColors` は `{ token, foreground?, background?, fontStyle? }`（テーマごとに最大100件、`fontStyle` は `italic` / `bold` / `underline` / `strikethrough` の組み合わせ）を指定する。色は16進表記（`#RGB` / `#RGBA` / `#RRGGBB` / `#RRGGBBAA`）だけを受け付け、許可していない色キー・未知のフィールド・CSS／URL／パス／SVG／画像などの外部リソース指定は拒否する。テーマIDは Main が `extension:<scope>:<拡張ID>:<id>` へ名前空間化し、同じ拡張内での重なりは拒否する。設定パネルとコマンドパレットから選択でき、エディタと画面全体へ即時反映される。登録は Promise で返り、解決値の `dispose()` で解除する。無効化で消える |
 | `touwa.window.registerFileIconThemes(themes)` | `icons` | ファイルアイコンテーマを提供する（登録は拡張ごとに最大4個、1登録20件・合計50件）。テーマは `{ id, label, icons }` で、各アイコンは `{ id, label?, glyph, color?, extensions?, fileNames?, languages?, folder?, defaultFile?, defaultFolder? }`（テーマごとに最大200件）。`glyph` は表示する短い文字列（8文字まで、HTML等に使える記号と制御文字は不可）、`color` は16進表記だけを受け付ける。画像ファイル・SVG・URL・パスなどの外部リソース指定と未知のフィールドは拒否する。照合はファイル名（大文字小文字を区別しない）→複合拡張子を含む拡張子（長いもの優先）→言語ID→既定ファイルの順で、フォルダーはフォルダー名→既定フォルダーの順。関連付けは各50件までで、同じ種類の重なりは拒否する。フォルダーアイコンには拡張子・言語を指定できず、既定は各1件まで。テーマIDはカラーテーマと同じく名前空間化する。設定パネルとコマンドパレットから選択できる。登録は Promise で返り、解決値の `dispose()` で解除する。無効化で消える |
+| `touwa.window.getActiveTextEditor()` | `editor` | 現在開いているエディタの `{ relativePath, languageId, lineCount, isDirty, selection }` を返す（対象が無ければ `null`）。`selection` は `{ startLine, startColumn, endLine, endColumn, text, textTruncated }`（1始まり、`text` は10万文字で切って `textTruncated` を立てる）。パスはワークスペース内の相対パスだけで、本文全体や絶対パスは渡らない |
+| `touwa.window.editActiveTextEditor({ text, range })` | `editor` | 現在の選択範囲（`range` 指定時は `{ startLine, startColumn, endLine, endColumn }` の範囲）を `text` で置換する（空文字で削除、`text` は10万文字まで・NUL 不可、範囲は1始まりで開始が終了以下、文書の範囲外は丸める）。編集はタブの内容への反映までで、ファイルへの保存は利用者の保存操作に委ねる。`{ applied, selection }` を返し、対象エディタが無ければ `applied: false` |
+| `touwa.window.setEditorSelection(range)` / `revealEditorLine(line)` | `editor` | 選択範囲を設定して表示範囲へ入れる／指定行（1始まり、文書の範囲外は丸める）を表示する。どちらも `{ applied, selection }` を返す。エディタ操作は所有ウィンドウの現在のエディタだけが対象で、ワークスペースが切り替わっていたら操作しない。操作は拡張ごとに10秒100回・同時応答待ち4件・応答5秒までで、無効化・ホスト終了で応答待ちは打ち切る |
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |

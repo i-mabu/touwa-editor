@@ -561,6 +561,61 @@ export type ExtensionIconThemesChange = {
   registrations: ExtensionIconThemeRegistration[];
 };
 
+/** 💡 エディタ内の範囲。行・列とも1始まりで、終了位置を含む形で表す。 */
+export type ExtensionEditorRange = {
+  startLine: number;
+  startColumn: number;
+  endLine: number;
+  endColumn: number;
+};
+
+/** 💡 現在の選択範囲。text は上限で切った場合に textTruncated が立つ。 */
+export type ExtensionEditorSelection = ExtensionEditorRange & {
+  text: string;
+  textTruncated: boolean;
+};
+
+/**
+ * 💡 現在開いているエディタの情報。パスはワークスペース内の相対パス
+ * 💡 だけで、本文全体や絶対パスは含めない。
+ */
+export type ExtensionActiveEditor = {
+  relativePath: string;
+  languageId: string;
+  lineCount: number;
+  isDirty: boolean;
+  selection: ExtensionEditorSelection;
+};
+
+/** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
+export type ExtensionEditorRequestKind =
+  | "getActive"
+  | "editActive"
+  | "setSelection"
+  | "revealLine";
+
+/**
+ * 💡 所有ウィンドウへのエディタ操作要求。workspaceRoot は Main 側で
+ * 💡 ワークスペースの切り替わりを確かめるためだけに使い、所有
+ * 💡 ウィンドウへ渡す前に取り除く。
+ */
+export type ExtensionEditorRequest = {
+  requestId: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  workspaceRoot: string;
+  kind: ExtensionEditorRequestKind;
+  text: string | null;
+  range: ExtensionEditorRange | null;
+  line: number | null;
+};
+
+/** 💡 エディタ操作の結果。対象が無い場合は applied が false になる。 */
+export type ExtensionEditorEditResult = {
+  applied: boolean;
+  selection: ExtensionEditorSelection | null;
+};
+
 type StoredExtensionFileWatcher = ExtensionFileWatcher & {
   matcher: RegExp;
   ignoreCreate: boolean;
@@ -699,6 +754,17 @@ type RunningExtension = {
   onKeybindingsChange: (change: ExtensionKeybindingsChange) => void;
   onColorThemesChange: (change: ExtensionColorThemesChange) => void;
   onIconThemesChange: (change: ExtensionIconThemesChange) => void;
+  onEditorRequest: ((request: ExtensionEditorRequest) => void) | null;
+  editorRequestTimes: number[];
+  pendingEditorRequests: Map<
+    number,
+    {
+      kind: ExtensionEditorRequestKind;
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: NodeJS.Timeout;
+    }
+  >;
   pendingNotifications: Map<
     number,
     {
@@ -867,6 +933,12 @@ const MAX_ICON_THEMES_PER_EXTENSION = 50;
 const MAX_ICONS_PER_THEME = 200;
 const MAX_ICON_ASSOCIATIONS = 50;
 const MAX_ICON_GLYPH_CODE_POINTS = 8;
+const MAX_EDITOR_TEXT_CHARS = 100_000;
+const MAX_EDITOR_POSITION = 1_000_000;
+const MAX_PENDING_EDITOR_REQUESTS_PER_EXTENSION = 4;
+const MAX_EDITOR_REQUESTS_PER_WINDOW = 100;
+const EDITOR_REQUEST_WINDOW_MS = 10_000;
+const EDITOR_REQUEST_TIMEOUT_MS = 5_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
   /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -1034,6 +1106,7 @@ let nextQuickPickRequestId = 1;
 let nextInputBoxRequestId = 1;
 let nextProgressId = 1;
 let nextNotificationId = 1;
+let nextEditorRequestId = 1;
 const lastErrors = new Map<string, string>();
 
 /** 💡 拡張の同一性キー。同じ ID でもスコープが違えば別物として扱う。 */
@@ -3710,6 +3783,15 @@ function cleanupEntryResources(entry: RunningExtension): void {
     notifyIconThemesChange(entry);
   }
   entry.searchTimes = [];
+  // 💡 応答待ちのエディタ操作は無効化・ホスト終了で打ち切る。
+  for (const pending of entry.pendingEditorRequests.values()) {
+    clearTimeout(pending.timer);
+    pending.reject(
+      new Error("拡張が停止したためエディタ操作を打ち切りました。"),
+    );
+  }
+  entry.pendingEditorRequests.clear();
+  entry.editorRequestTimes = [];
   const services = entry.services;
   if (services !== null) {
     for (const terminal of entry.terminals.values()) {
@@ -3732,6 +3814,169 @@ function requireWorkspaceRoot(entry: RunningExtension): string {
     throw new Error("ワークスペースが開かれていません。");
   }
   return entry.workspaceRoot;
+}
+
+
+/** 💡 エディタ範囲を検証する。行・列は1始まりで開始が終了以下。 */
+function asEditorRange(
+  value: unknown,
+  label: string,
+): ExtensionEditorRange {
+  if (typeof value !== "object" || value === null) {
+    throw new Error(`エディタ操作の ${label} が不正です。`);
+  }
+  const record = value as Record<string, unknown>;
+  const range: ExtensionEditorRange = {
+    startLine: record.startLine as number,
+    startColumn: record.startColumn as number,
+    endLine: record.endLine as number,
+    endColumn: record.endColumn as number,
+  };
+  for (const position of Object.values(range)) {
+    if (
+      typeof position !== "number" ||
+      !Number.isInteger(position) ||
+      position < 1 ||
+      position > MAX_EDITOR_POSITION
+    ) {
+      throw new Error(`エディタ操作の ${label} が不正です。`);
+    }
+  }
+  if (
+    range.startLine > range.endLine ||
+    (range.startLine === range.endLine &&
+      range.startColumn > range.endColumn)
+  ) {
+    throw new Error(`エディタ操作の ${label} の開始が終了より後です。`);
+  }
+  return range;
+}
+
+/** 💡 所有ウィンドウから返った選択範囲を検証する。不正なら null。 */
+function asEditorSelection(
+  value: unknown,
+): ExtensionEditorSelection | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  let range: ExtensionEditorRange;
+  try {
+    range = asEditorRange(record, "selection");
+  } catch {
+    return null;
+  }
+  if (
+    typeof record.text !== "string" ||
+    record.text.length > MAX_EDITOR_TEXT_CHARS ||
+    typeof record.textTruncated !== "boolean"
+  ) {
+    return null;
+  }
+  return { ...range, text: record.text, textTruncated: record.textTruncated };
+}
+
+/** 💡 所有ウィンドウから返ったエディタ情報を検証する。不正なら null。 */
+function asActiveEditor(value: unknown): ExtensionActiveEditor | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  const relativePath = record.relativePath;
+  // 💡 絶対パスとワークスペースの外を指す相対パスは受け付けない。
+  if (
+    typeof relativePath !== "string" ||
+    relativePath === "" ||
+    relativePath.length > MAX_PATH_CHARS ||
+    relativePath.startsWith("/") ||
+    relativePath.includes("\\") ||
+    relativePath
+      .split("/")
+      .some((part) => part === "" || part === "." || part === "..")
+  ) {
+    return null;
+  }
+  if (
+    typeof record.languageId !== "string" ||
+    !LANGUAGE_ID_PATTERN.test(record.languageId) ||
+    typeof record.lineCount !== "number" ||
+    !Number.isInteger(record.lineCount) ||
+    record.lineCount < 1 ||
+    record.lineCount > MAX_EDITOR_POSITION ||
+    typeof record.isDirty !== "boolean"
+  ) {
+    return null;
+  }
+  const selection = asEditorSelection(record.selection);
+  if (selection === null) return null;
+  return {
+    relativePath,
+    languageId: record.languageId,
+    lineCount: record.lineCount,
+    isDirty: record.isDirty,
+    selection,
+  };
+}
+
+/**
+ * 💡 エディタ操作を所有ウィンドウへ要求し、結果を待つ。対象は所有
+ * 💡 ウィンドウの現在のエディタだけで、頻度・同時要求数・応答時間に
+ * 💡 上限を設ける。編集はメモリ上のタブへの反映までで、ファイルへの
+ * 💡 保存は利用者の保存操作（既存の境界検証を通る経路）に委ねる。
+ */
+function requestEditorOperation(
+  entry: RunningExtension,
+  kind: ExtensionEditorRequestKind,
+  text: string | null,
+  range: ExtensionEditorRange | null,
+  line: number | null,
+): Promise<unknown> {
+  requireCapability(entry, "editor");
+  const workspaceRoot = requireWorkspaceRoot(entry);
+  if (entry.onEditorRequest === null) {
+    throw new Error("この環境ではエディタ操作を利用できません。");
+  }
+  if (
+    entry.pendingEditorRequests.size >=
+    MAX_PENDING_EDITOR_REQUESTS_PER_EXTENSION
+  ) {
+    throw new Error("エディタ操作の応答待ちが多すぎます。");
+  }
+  const now = Date.now();
+  entry.editorRequestTimes = entry.editorRequestTimes.filter(
+    (time) => now - time < EDITOR_REQUEST_WINDOW_MS,
+  );
+  if (entry.editorRequestTimes.length >= MAX_EDITOR_REQUESTS_PER_WINDOW) {
+    throw new Error("エディタ操作が頻繁すぎます。");
+  }
+  entry.editorRequestTimes.push(now);
+  const requestId = nextEditorRequestId;
+  nextEditorRequestId += 1;
+  return new Promise<unknown>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      entry.pendingEditorRequests.delete(requestId);
+      reject(new Error("エディタ操作の応答がタイムアウトしました。"));
+    }, EDITOR_REQUEST_TIMEOUT_MS);
+    timer.unref();
+    entry.pendingEditorRequests.set(requestId, {
+      kind,
+      resolve,
+      reject,
+      timer,
+    });
+    try {
+      entry.onEditorRequest?.({
+        requestId,
+        extensionId: entry.info.id,
+        scope: entry.info.scope,
+        workspaceRoot,
+        kind,
+        text,
+        range,
+        line,
+      });
+    } catch (error) {
+      entry.pendingEditorRequests.delete(requestId);
+      clearTimeout(timer);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
 }
 
 async function handleApiCall(
@@ -4846,6 +5091,51 @@ async function handleApiCall(
       notifyIconThemesChange(entry);
       return true;
     }
+    case "editor.getActive": {
+      return requestEditorOperation(entry, "getActive", null, null, null);
+    }
+    case "editor.editActive": {
+      requireCapability(entry, "editor");
+      if (typeof args.text !== "string") {
+        throw new Error(
+          "エディタ操作の text は文字列で指定してください（空文字で削除）。",
+        );
+      }
+      if (args.text.length > MAX_EDITOR_TEXT_CHARS) {
+        throw new Error("エディタへ書き込む文字列が長すぎます。");
+      }
+      if (args.text.includes("\u0000")) {
+        throw new Error("エディタへ書き込む文字列に NUL は使えません。");
+      }
+      const range =
+        args.range === null || args.range === undefined
+          ? null
+          : asEditorRange(args.range, "range");
+      return requestEditorOperation(entry, "editActive", args.text, range, null);
+    }
+    case "editor.setSelection": {
+      requireCapability(entry, "editor");
+      const selection = asEditorRange(args.selection, "selection");
+      return requestEditorOperation(
+        entry,
+        "setSelection",
+        null,
+        selection,
+        null,
+      );
+    }
+    case "editor.revealLine": {
+      requireCapability(entry, "editor");
+      if (
+        typeof args.line !== "number" ||
+        !Number.isInteger(args.line) ||
+        args.line < 1 ||
+        args.line > MAX_EDITOR_POSITION
+      ) {
+        throw new Error("エディタ操作の line が不正です。");
+      }
+      return requestEditorOperation(entry, "revealLine", null, null, args.line);
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -5006,6 +5296,7 @@ export async function startExtension(options: {
   onKeybindingsChange?: (change: ExtensionKeybindingsChange) => void;
   onColorThemesChange?: (change: ExtensionColorThemesChange) => void;
   onIconThemesChange?: (change: ExtensionIconThemesChange) => void;
+  onEditorRequest?: (request: ExtensionEditorRequest) => void;
   services?: ExtensionHostServices;
   storage?: ExtensionStorage;
 }): Promise<ExtensionHostState> {
@@ -5093,6 +5384,9 @@ export async function startExtension(options: {
     onKeybindingsChange: options.onKeybindingsChange ?? (() => {}),
     onColorThemesChange: options.onColorThemesChange ?? (() => {}),
     onIconThemesChange: options.onIconThemesChange ?? (() => {}),
+    onEditorRequest: options.onEditorRequest ?? null,
+    editorRequestTimes: [],
+    pendingEditorRequests: new Map(),
     pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
@@ -5483,6 +5777,43 @@ export function resolveInputBox(
       continue;
     }
     return settleInputBox(entry, value);
+  }
+  return false;
+}
+
+/**
+ * 💡 エディタ操作の結果を受け取る。所有ウィンドウからだけ受け付け、
+ * 💡 結果の形を Main で検証してから要求した拡張だけへ返す。
+ * 💡 形が不正な結果は「対象なし」として扱う（fail-closed）。
+ */
+export function resolveEditorRequest(
+  ownerId: number,
+  requestId: number,
+  result: unknown,
+): boolean {
+  for (const entry of running.values()) {
+    if (entry.ownerId !== ownerId) continue;
+    const pending = entry.pendingEditorRequests.get(requestId);
+    if (pending === undefined) continue;
+    entry.pendingEditorRequests.delete(requestId);
+    clearTimeout(pending.timer);
+    if (pending.kind === "getActive") {
+      pending.resolve(result === null ? null : asActiveEditor(result));
+    } else {
+      const record =
+        typeof result === "object" && result !== null
+          ? (result as Record<string, unknown>)
+          : null;
+      const applied = record?.applied === true;
+      pending.resolve({
+        applied,
+        selection:
+          applied && record !== null
+            ? asEditorSelection(record.selection)
+            : null,
+      } satisfies ExtensionEditorEditResult);
+    }
+    return true;
   }
   return false;
 }
