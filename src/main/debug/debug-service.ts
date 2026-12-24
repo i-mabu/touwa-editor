@@ -11,6 +11,7 @@ import { get as httpGet } from "node:http";
 import { createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { DEBUG_EXECUTION_LIMITS } from "../../shared/debug-execution-info.ts";
 import { SessionManager } from "../process/session-manager.ts";
 import { assertExistingWorkspacePath } from "../workspace/path-security.ts";
 
@@ -42,7 +43,7 @@ export type DebugHandlers = {
   onOutput: (stream: "stdout" | "stderr", text: string) => void;
 };
 
-const MAX_VARIABLES = 100;
+const MAX_VARIABLES = DEBUG_EXECUTION_LIMITS.variablesPerScope;
 const DEBUGGABLE_EXTENSIONS = new Set(["js", "mjs", "cjs", "ts", "mts"]);
 
 /** 🎨 Whether the built-in debugger can launch this file. */
@@ -85,7 +86,7 @@ export function allocatePort(): Promise<number> {
 /** 🌐 Polls the inspector HTTP endpoint for the WebSocket debugger URL. */
 export function fetchInspectorWsUrl(
   port: number,
-  timeoutMs = 10_000,
+  timeoutMs = DEBUG_EXECUTION_LIMITS.inspectorTimeoutMs,
 ): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolvePromise, rejectPromise) => {

@@ -8,6 +8,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { DEBUG_EXECUTION_LIMITS } from "../../shared/debug-execution-info.ts";
 import { assertBareCommand } from "../process/process-runner.ts";
 
 export type DebugAdapterDef = {
@@ -25,14 +26,14 @@ export type DebugConfigResult = {
   error: string | null;
 };
 
-const MAX_ADAPTERS = 10;
-const MAX_ADAPTER_ID_LENGTH = 64;
-const MAX_ADAPTER_ARGS = 32;
-const MAX_ADAPTER_ARG_LENGTH = 1024;
-const MAX_ADAPTER_EXTENSIONS = 16;
+const MAX_ADAPTERS = DEBUG_EXECUTION_LIMITS.workspaceAdapters;
+const MAX_ADAPTER_ID_LENGTH = DEBUG_EXECUTION_LIMITS.adapterIdChars;
+const MAX_ADAPTER_ARGS = DEBUG_EXECUTION_LIMITS.adapterArgs;
+const MAX_ADAPTER_ARG_LENGTH = DEBUG_EXECUTION_LIMITS.adapterArgChars;
+const MAX_ADAPTER_EXTENSIONS = DEBUG_EXECUTION_LIMITS.adapterExtensions;
 const EXTENSION_PATTERN = /^\.[a-z0-9]+$/i;
-const MAX_LAUNCH_KEYS = 32;
-const MAX_LAUNCH_JSON_LENGTH = 8192;
+const MAX_LAUNCH_KEYS = DEBUG_EXECUTION_LIMITS.launchKeys;
+const MAX_LAUNCH_JSON_LENGTH = DEBUG_EXECUTION_LIMITS.launchJsonChars;
 const FORBIDDEN_LAUNCH_KEYS = new Set([
   "program",
   "cwd",

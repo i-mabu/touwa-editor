@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.50.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.43.0`）: `workbench.debugExecutionInfo` 権限に対応するデバッグ実行制限の情報APIを追加。`touwa.debugExecutionInfo.getAll(options?)` は拡張のデバッグ実行制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.debugExecutionInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.debugExecutionInfo.getSelf()` はこの拡張自身のデバッグ実行状況 `{ scope, ready, running, hasWorkspace, canStartDebugging, canProvideConfigurations, canReadSession, providerCount, providedConfigurationCount, debugging, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則はプロバイダーの件数・種類・取得、定義の件数・文字列・対象ファイル・指定できない項目、アダプター定義・launch、後端・再検証・待ち時間・停止、ブレークポイント・フレーム・変数、権限ごとの分離と検証で、コマンド文字列・引数の値・変数の値・出力・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは63件
+
+### Changed
+
+- デバッグ実行制限まわりの上限（プロバイダー・提供構成・アダプター・launch・ブレークポイント・フレーム・変数・待ち時間）を `src/shared/debug-execution-info.ts` へ集約し、Main 側のデバッグ実行も同じ値を参照するよう統一。互換判定の情報の例を本体 `1.50.0`・拡張API `~1.43.0` / `1.43.x` へ追随
+
 ## [1.49.0] - 2026-12-24
 
 ### Added

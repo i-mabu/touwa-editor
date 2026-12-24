@@ -8,6 +8,7 @@
 // works identically for both backends.
 
 import path from "node:path";
+import { DEBUG_EXECUTION_LIMITS } from "../../shared/debug-execution-info.ts";
 import { SessionManager } from "../process/session-manager.ts";
 import { assertExistingWorkspacePath } from "../workspace/path-security.ts";
 import { DapClient } from "./dap-client.ts";
@@ -19,9 +20,9 @@ import type {
   DebugVariable,
 } from "./debug-service.ts";
 
-const MAX_VARIABLES = 100;
-const STACK_LEVELS = 20;
-const INITIALIZED_GRACE_MS = 3000;
+const MAX_VARIABLES = DEBUG_EXECUTION_LIMITS.variablesPerScope;
+const STACK_LEVELS = DEBUG_EXECUTION_LIMITS.stackLevels;
+const INITIALIZED_GRACE_MS = DEBUG_EXECUTION_LIMITS.initializedGraceMs;
 
 /** 💡 Converts an adapter source path to a workspace-relative path. */
 export function sourcePathToRelative(root: string, sourcePath: string): string {

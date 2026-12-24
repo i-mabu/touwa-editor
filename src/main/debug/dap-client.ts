@@ -6,12 +6,14 @@
 // are answered as unsupported.
 
 import { LspMessageParser, encodeLspMessage } from "../lsp/lsp-client.ts";
+import { DEBUG_EXECUTION_LIMITS } from "../../shared/debug-execution-info.ts";
 import {
   SessionManager,
   type SessionStartOptions,
 } from "../process/session-manager.ts";
 
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_REQUEST_TIMEOUT_MS =
+  DEBUG_EXECUTION_LIMITS.dapRequestTimeoutMs;
 
 export type DapResponse = {
   success: boolean;
@@ -185,7 +187,11 @@ export class DapClient {
     const id = this.sessionId;
     if (id === null) return;
     try {
-      await this.request("disconnect", {}, 3000);
+      await this.request(
+        "disconnect",
+        {},
+        DEBUG_EXECUTION_LIMITS.dapDisconnectTimeoutMs,
+      );
     } catch {
       // 💡 The adapter may already be gone.
     }
