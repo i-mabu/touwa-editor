@@ -273,6 +273,14 @@ import {
   type ProgressRuleInfo,
 } from "../../shared/progress-info.ts";
 import {
+  QUICKPICK_CATEGORY_VALUES,
+  QUICKPICK_RULES,
+  QUICKPICK_RULE_FIELDS,
+  quickPickRuleForId,
+  type QuickPickCategoryId,
+  type QuickPickRuleInfo,
+} from "../../shared/quickpick-info.ts";
+import {
   TASK_EXECUTION_CATEGORY_VALUES,
   TASK_EXECUTION_LIMITS,
   TASK_EXECUTION_RULES,
@@ -2303,6 +2311,47 @@ export type ExtensionProgressSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 クイックピック制限まわりの規則の一覧。 */
+export type ExtensionQuickPickListResult = {
+  rules: QuickPickRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 クイックピック制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionQuickPickFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: QuickPickCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 クイックピック制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionQuickPickCounts = {
+  total: number;
+  byCategory: Record<QuickPickCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のクイックピック状況。候補の表示文字列・value・
+ * 💡 他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionQuickPickSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canShowQuickPick: boolean;
+  pendingCount: number;
+  pendingItemCount: number;
+  canPickMany: boolean;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2804,6 +2853,9 @@ const MAX_NOTIFICATION_RULE_TEXT_CHARS = 512;
 const MAX_PROGRESS_RULES_RETURNED = 100;
 const MAX_PROGRESS_RULE_ID_CHARS = 64;
 const MAX_PROGRESS_RULE_TEXT_CHARS = 512;
+const MAX_QUICKPICK_RULES_RETURNED = 100;
+const MAX_QUICKPICK_RULE_ID_CHARS = 64;
+const MAX_QUICKPICK_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -11674,6 +11726,155 @@ function getProgressSelf(
   };
 }
 
+/** 💡 クイックピック制限まわりの規則を公開用に整える。 */
+function asQuickPickRuleInfo(rule: QuickPickRuleInfo): QuickPickRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_QUICKPICK_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_QUICKPICK_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 クイックピック制限まわりの規則の一覧上限を検証する。 */
+function quickPickListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_QUICKPICK_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_QUICKPICK_RULES_RETURNED
+  ) {
+    throw new Error(
+      `クイックピック制限まわりの規則の上限は1〜${MAX_QUICKPICK_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 クイックピック制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getQuickPickRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionQuickPickListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.quickPickInfo");
+  const maxResults = quickPickListLimit(args.maxResults);
+  let category: QuickPickCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = QUICKPICK_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as QuickPickCategoryId)
+    ) {
+      throw new Error("クイックピック制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as QuickPickCategoryId;
+  }
+  const filtered = QUICKPICK_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asQuickPickRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでクイックピック制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getQuickPickRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): QuickPickRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.quickPickInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_QUICKPICK_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("クイックピック制限まわりの規則のIDが不正です。");
+  }
+  const rule = quickPickRuleForId(id.trim());
+  return rule === null ? null : asQuickPickRuleInfo(rule);
+}
+
+/** 💡 クイックピック制限まわりの形式と上限を返す。 */
+function getQuickPickFormat(
+  entry: RunningExtension,
+): ExtensionQuickPickFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.quickPickInfo");
+  return {
+    fields: QUICKPICK_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: QUICKPICK_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_QUICKPICK_RULES_RETURNED,
+    maxRuleIdChars: MAX_QUICKPICK_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 クイックピック制限まわりの規則の件数を分類で集計する。 */
+function getQuickPickCounts(
+  entry: RunningExtension,
+): ExtensionQuickPickCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.quickPickInfo");
+  const counts: ExtensionQuickPickCounts = {
+    total: QUICKPICK_RULES.length,
+    byCategory: {
+      items: 0,
+      text: 0,
+      selection: 0,
+      delivery: 0,
+      lifecycle: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of QUICKPICK_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のクイックピック状況を返す。候補の表示文字列・value・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getQuickPickSelf(
+  entry: RunningExtension,
+): ExtensionQuickPickSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.quickPickInfo");
+  const pending = entry.pendingQuickPick;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canShowQuickPick: entry.info.capabilities.includes("quickpick"),
+    pendingCount: pending === null ? 0 : 1,
+    pendingItemCount: pending === null ? 0 : pending.items.length,
+    canPickMany: pending === null ? false : pending.canPickMany,
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -13402,6 +13603,21 @@ async function handleApiCall(
     }
     case "workbench.getProgressSelf": {
       return getProgressSelf(entry);
+    }
+    case "workbench.getQuickPickRules": {
+      return getQuickPickRules(entry, args);
+    }
+    case "workbench.getQuickPickRule": {
+      return getQuickPickRule(entry, args);
+    }
+    case "workbench.getQuickPickFormat": {
+      return getQuickPickFormat(entry);
+    }
+    case "workbench.getQuickPickCounts": {
+      return getQuickPickCounts(entry);
+    }
+    case "workbench.getQuickPickSelf": {
+      return getQuickPickSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

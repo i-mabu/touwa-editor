@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.47.0");
+  assert.equal(EXTENSION_API_VERSION, "1.48.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -235,6 +235,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.outputInfo",
       "workbench.notificationInfo",
       "workbench.progressInfo",
+      "workbench.quickPickInfo",
     ],
   );
   assert.deepEqual(
@@ -519,6 +520,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.progressInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.48.0",
+    ).map((capability) => capability.id),
+    ["workbench.quickPickInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -553,7 +560,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.47\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.48\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5542,9 +5549,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.47.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.48.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.progressInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.quickPickInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7071,18 +7078,18 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 67);
+    assert.equal(all.total, 68);
     assert.equal(all.truncated, false);
-    assert.equal(all.permissions.length, 67);
+    assert.equal(all.permissions.length, 68);
     assert.equal(all.permissions[0].id, "commands");
     assert.equal(all.permissions[0].category, "contribution");
     assert.equal(all.permissions[0].namespace, "commands");
     assert.equal(all.permissions[0].declared, true);
-    assert.equal(all.permissions.at(-1).id, "workbench.progressInfo");
-    assert.equal(all.permissions.at(-1).since, "1.47.0");
+    assert.equal(all.permissions.at(-1).id, "workbench.quickPickInfo");
+    assert.equal(all.permissions.at(-1).since, "1.48.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 39);
+    assert.equal(workbench.total, 40);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7110,10 +7117,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 67);
+    assert.equal(counts.total, 68);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 39,
+      storage: 2, editor: 3, workbench: 40,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7134,6 +7141,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.45.0"], 1);
     assert.equal(counts.bySince["1.46.0"], 1);
     assert.equal(counts.bySince["1.47.0"], 1);
+    assert.equal(counts.bySince["1.48.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7404,7 +7412,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.47.0",
+      extensionApiVersion: "1.48.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -9828,5 +9836,164 @@ test("progress info is capability gated separately from other permissions", asyn
     assert.equal(counts.total, 16);
   } finally {
     stopExtension("user", "noprogressinfo-ext");
+  }
+});
+
+// 📝 クイックピック制限の情報（拡張API 1.48.0）。拡張のクイックピック制限
+// 📝 まわりの規則とこの拡張自身のクイックピック状況の参照のみで、候補の
+// 📝 表示文字列・valueや他の拡張の状態は返さず、制限も変更できないこと。
+test("quickpick info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "quickpickinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.48.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "quickpickinfo.all", title: "All" },
+        { command: "quickpickinfo.text", title: "Text" },
+        { command: "quickpickinfo.one", title: "One" },
+        { command: "quickpickinfo.unknown", title: "Unknown" },
+        { command: "quickpickinfo.format", title: "Format" },
+        { command: "quickpickinfo.counts", title: "Counts" },
+        { command: "quickpickinfo.self", title: "Self" },
+        { command: "quickpickinfo.badLimit", title: "Bad Limit" },
+        { command: "quickpickinfo.badCategory", title: "Bad Category" },
+        { command: "quickpickinfo.badId", title: "Bad Id" },
+        { command: "quickpickinfo.show", title: "Show" },
+      ],
+    },
+    capabilities: ["commands", "quickpick", "workbench.quickPickInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      touwa.commands.registerCommand("quickpickinfo.all", async () => touwa.quickPickInfo.getAll());
+      touwa.commands.registerCommand("quickpickinfo.text", async () => touwa.quickPickInfo.getAll({ category: "text", maxResults: 2 }));
+      touwa.commands.registerCommand("quickpickinfo.one", async () => touwa.quickPickInfo.get("items.count"));
+      touwa.commands.registerCommand("quickpickinfo.unknown", async () => touwa.quickPickInfo.get("items.unknown"));
+      touwa.commands.registerCommand("quickpickinfo.format", async () => touwa.quickPickInfo.getFormat());
+      touwa.commands.registerCommand("quickpickinfo.counts", async () => touwa.quickPickInfo.getCounts());
+      touwa.commands.registerCommand("quickpickinfo.self", async () => touwa.quickPickInfo.getSelf());
+      touwa.commands.registerCommand("quickpickinfo.badLimit", async () => touwa.quickPickInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("quickpickinfo.badCategory", async () => touwa.quickPickInfo.getAll({ category: "panel" }));
+      touwa.commands.registerCommand("quickpickinfo.badId", async () => touwa.quickPickInfo.get(""));
+      touwa.commands.registerCommand("quickpickinfo.show", async () => {
+        touwa.window.showQuickPick(
+          [
+            { label: "zebra-label", value: "zebra-value" },
+            { label: "other-label", value: 2 },
+          ],
+          { canPickMany: true, placeHolder: "zebra-placeholder" },
+        );
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return true;
+      });
+    };`);
+  const requests = [];
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.55.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 161,
+    onQuickPick: (request) => requests.push(request),
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "items.count");
+    assert.equal(all.rules.at(-1).id, "access.ownership");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const text = await invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.text");
+    assert.equal(text.total, 3);
+    assert.equal(text.rules.length, 2);
+    assert.equal(text.truncated, true);
+    const one = await invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.one");
+    assert.equal(one.category, "items");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["items", 200],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "items", "text", "selection", "delivery", "lifecycle", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      items: 3, text: 3, selection: 3, delivery: 2,
+      lifecycle: 3, access: 2,
+    });
+    assert.equal(counts.totalLimits, 10);
+    assert.equal(counts.totalExamples, 2);
+    assert.equal(await invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.show"), true);
+    const self = await invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.self");
+    assert.deepEqual(self, {
+      scope: "user",
+      ready: true,
+      running: true,
+      hasWorkspace: true,
+      canShowQuickPick: true,
+      pendingCount: 1,
+      pendingItemCount: 2,
+      canPickMany: true,
+      registeredCommandCount: 11,
+      declaredCommandCount: 11,
+      capabilityCount: 3,
+    });
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(all).includes("zebra"), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    assert.equal(JSON.stringify(self).includes("zebra"), false);
+    await assert.rejects(invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "quickpickinfo-ext", "quickpickinfo.badId"), /IDが不正/);
+    const request = requests.find((item) => item !== null);
+    assert.equal(resolveQuickPick(161, request.requestId, [0]), true);
+  } finally {
+    stopExtension("user", "quickpickinfo-ext");
+  }
+});
+
+test("quickpick info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noquickpickinfo-ext", version: "1.0.0", apiVersion: "^1.48.0", main: "main.js",
+    contributes: { commands: [
+      { command: "noquickpickinfo.all", title: "All" },
+      { command: "noquickpickinfo.self", title: "Self" },
+      { command: "noquickpickinfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "quickpick", "workbench.progressInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("noquickpickinfo.all", async () => touwa.quickPickInfo.getAll());
+      touwa.commands.registerCommand("noquickpickinfo.self", async () => touwa.quickPickInfo.getSelf());
+      touwa.commands.registerCommand("noquickpickinfo.ok", async () => touwa.progressInfo.getCounts());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.55.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 162, onQuickPick: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "noquickpickinfo-ext", "noquickpickinfo.all"), /workbench\.quickPickInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "noquickpickinfo-ext", "noquickpickinfo.self"), /workbench\.quickPickInfo/);
+    const counts = await invokeExtensionCommand("user", "noquickpickinfo-ext", "noquickpickinfo.ok");
+    assert.equal(counts.total, 16);
+  } finally {
+    stopExtension("user", "noquickpickinfo-ext");
   }
 });

@@ -1873,6 +1873,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getProgressSelf", {});
       },
     }),
+    quickPickInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.quickPickInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getQuickPickRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.quickPickInfo");
+        return callApi("workbench.getQuickPickRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.quickPickInfo");
+        return callApi("workbench.getQuickPickFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.quickPickInfo");
+        return callApi("workbench.getQuickPickCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.quickPickInfo");
+        return callApi("workbench.getQuickPickSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

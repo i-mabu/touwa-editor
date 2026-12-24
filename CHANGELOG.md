@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.55.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.48.0`）: `workbench.quickPickInfo` 権限に対応するクイックピック制限の情報APIを追加。`touwa.quickPickInfo.getAll(options?)` は拡張のクイックピック制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.quickPickInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.quickPickInfo.getSelf()` はこの拡張自身のクイックピック状況 `{ scope, ready, running, hasWorkspace, canShowQuickPick, pendingCount, pendingItemCount, canPickMany, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は候補の件数・表示名・value、説明・詳細・プレースホルダー、複数選択・添字・結果、所有ウィンドウへの配信とモーダル、時間切れ・キャンセル・片付け、権限ごとの分離と所有で、候補の表示文字列・value・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは68件
+
+### Changed
+
+- クイックピック制限まわりの上限（候補件数・表示文字列・value・選択待ち）を `src/shared/quickpick-info.ts` へ集約し、表示系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.55.0`・拡張API `~1.48.0` / `1.48.x` へ追随
+
 ## [1.54.0] - 2026-12-24
 
 ### Added
