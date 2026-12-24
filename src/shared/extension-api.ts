@@ -546,14 +546,20 @@ const MAX_RANGE_LENGTH = VERSION_RANGE_LIMITS.rangeChars;
 const MAX_RANGE_CLAUSES = VERSION_RANGE_LIMITS.clauses;
 const MAX_RANGE_COMPARATORS = VERSION_RANGE_LIMITS.comparators;
 const COMPARATOR_PATTERN =
-  /^(>=|<=|>|<|=|\^|~)?(\d+)\.(\d+)\.(\d+)$/;
+  /^(>=|<=|>|<|=|!=|\^|~)?v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const WILDCARD_PATTERN = /^(?:(\d+)(?:\.(\d+))?\.)?(?:x|X|\*)$/;
 
-/** 💡 `x.y.z` 形式の版を数値の組へ変換し、不正なら null を返す。 */
+/**
+ * 💡 `x.y.z` 形式の版を数値の組へ変換し、不正なら null を返す。
+ * 💡 プレリリース／ビルドメタデータ付きも受け付け、数値部分で比べる。
+ */
 export function parseExtensionVersion(
   version: string,
 ): VersionTuple | null {
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  const match =
+    /^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+      version,
+    );
   if (match === null) return null;
   const parsed: VersionTuple = [
     Number(match[1]),
@@ -589,6 +595,12 @@ function evaluateComparator(
     const major = Number(wildcard[1]);
     const minor =
       wildcard[2] === undefined ? null : Number(wildcard[2]);
+    if (
+      !Number.isSafeInteger(major) ||
+      (minor !== null && !Number.isSafeInteger(minor))
+    ) {
+      return { valid: false, satisfied: false };
+    }
     return {
       valid: true,
       satisfied:
@@ -599,40 +611,82 @@ function evaluateComparator(
   const match = COMPARATOR_PATTERN.exec(token);
   if (match === null) return { valid: false, satisfied: false };
   const operator = match[1] ?? "=";
+  // 💡 部分版（`^1`、`>=1.2` 等）は不足分を0で補い、精度を覚える。
+  const precision =
+    match[4] !== undefined ? 3 : match[3] !== undefined ? 2 : 1;
   const base: VersionTuple = [
     Number(match[2]),
-    Number(match[3]),
-    Number(match[4]),
+    match[3] === undefined ? 0 : Number(match[3]),
+    match[4] === undefined ? 0 : Number(match[4]),
   ];
   if (!base.every((part) => Number.isSafeInteger(part))) {
     return { valid: false, satisfied: false };
   }
   const comparison = compareVersion(version, base);
+  // 💡 部分版の上限（`1` は <2.0.0、`1.2` は <1.3.0）。
+  const partialUpper: VersionTuple =
+    precision === 1
+      ? [base[0] + 1, 0, 0]
+      : precision === 2
+        ? [base[0], base[1] + 1, 0]
+        : base;
+  const belowPartialUpper = compareVersion(version, partialUpper) < 0;
   switch (operator) {
     case "=":
-      return { valid: true, satisfied: comparison === 0 };
+      return {
+        valid: true,
+        satisfied:
+          precision === 3
+            ? comparison === 0
+            : comparison >= 0 && belowPartialUpper,
+      };
+    case "!=":
+      return {
+        valid: true,
+        satisfied:
+          precision === 3
+            ? comparison !== 0
+            : comparison < 0 || !belowPartialUpper,
+      };
     case ">":
-      return { valid: true, satisfied: comparison > 0 };
+      return {
+        valid: true,
+        satisfied:
+          precision === 3 ? comparison > 0 : !belowPartialUpper,
+      };
     case ">=":
       return { valid: true, satisfied: comparison >= 0 };
     case "<":
       return { valid: true, satisfied: comparison < 0 };
     case "<=":
-      return { valid: true, satisfied: comparison <= 0 };
-    case "^":
+      return {
+        valid: true,
+        satisfied:
+          precision === 3 ? comparison <= 0 : belowPartialUpper,
+      };
+    case "^": {
+      const upper =
+        precision === 1
+          ? [base[0] + 1, 0, 0]
+          : precision === 2 && base[0] === 0
+            ? [0, base[1] + 1, 0]
+            : caretUpperBound(base);
       return {
         valid: true,
         satisfied:
           comparison >= 0 &&
-          compareVersion(version, caretUpperBound(base)) < 0,
+          compareVersion(version, upper as VersionTuple) < 0,
       };
-    case "~":
+    }
+    case "~": {
+      const upper: VersionTuple =
+        precision === 1 ? [base[0] + 1, 0, 0] : [base[0], base[1] + 1, 0];
       return {
         valid: true,
         satisfied:
-          comparison >= 0 &&
-          compareVersion(version, [base[0], base[1] + 1, 0]) < 0,
+          comparison >= 0 && compareVersion(version, upper) < 0,
       };
+    }
     default:
       return { valid: false, satisfied: false };
   }
@@ -666,7 +720,19 @@ export function evaluateVersionRange(
 
   let comparatorCount = 0;
   for (const clause of clauses) {
-    const tokens = clause.split(/\s+/).filter((token) => token !== "");
+    // 💡 `>= 1.2.0` のように演算子と版の間に空白があっても受ける。
+    const rawTokens = clause.split(/\s+/).filter((token) => token !== "");
+    const tokens: string[] = [];
+    for (const token of rawTokens) {
+      if (
+        tokens.length > 0 &&
+        /^(>=|<=|>|<|=|!=|\^|~)$/.test(tokens[tokens.length - 1])
+      ) {
+        tokens[tokens.length - 1] += token;
+      } else {
+        tokens.push(token);
+      }
+    }
     comparatorCount += tokens.length;
     if (tokens.length === 0 || comparatorCount > MAX_RANGE_COMPARATORS) {
       return { valid: false, satisfied: false };
@@ -711,11 +777,15 @@ export interface ExtensionCompatibilityInput {
   apiVersionRequirement: string | null;
   appVersion: string;
   extensionApiVersion?: string;
+  capabilities?: readonly string[];
 }
 
 /**
  * 💡 `engines.touwa` と `apiVersion` を現在の本体版・拡張API版へ照合する。
- * 💡 `apiVersion` 未指定の既存マニフェストは従来形式として互換扱いにする。
+ * 💡 `apiVersion` 未指定の既存マニフェストは拡張API 1.x の間だけ
+ * 💡 従来形式として互換扱いにし、2.0 以降は互換なしにする。
+ * 💡 宣言した権限の追加版（since）より古い版まで apiVersion が
+ * 💡 許す場合は、互換のまま警告として issues に残す。
  */
 export function evaluateExtensionCompatibility(
   input: ExtensionCompatibilityInput,
@@ -756,12 +826,46 @@ export function evaluateExtensionCompatibility(
     }
   }
 
+  const apiMajor = parseExtensionVersion(extensionApiVersion)?.[0] ?? 0;
+  if (input.apiVersionRequirement === null && apiMajor >= 2) {
+    issues.push(
+      "apiVersion が未指定のため、拡張API 2.0 以降では互換として扱えません。",
+    );
+  }
+
   if (issues.length > 0) {
     return { compatible: false, status: "incompatible", issues };
+  }
+
+  // 💡 権限の追加版より古い拡張APIまで宣言範囲が許すと、旧版では
+  // 💡 未知権限として起動できなくなる。互換のまま警告を残す。
+  const warnings: string[] = [];
+  if (input.apiVersionRequirement !== null && input.capabilities) {
+    for (const id of input.capabilities) {
+      const capability = EXTENSION_CAPABILITIES.find(
+        (candidate) => candidate.id === id,
+      );
+      if (capability === undefined) continue;
+      const since = parseExtensionVersion(capability.since);
+      if (since === null || compareVersion(since, [1, 0, 0]) <= 0) continue;
+      const beforeSince: VersionTuple =
+        since[1] > 0
+          ? [since[0], since[1] - 1, 999999]
+          : [since[0] - 1, 999999, 999999];
+      const beforeText = beforeSince.join(".");
+      if (
+        evaluateVersionRange(input.apiVersionRequirement, beforeText)
+          .satisfied
+      ) {
+        warnings.push(
+          `権限 ${id} は拡張API ${capability.since} で追加されましたが、apiVersion「${input.apiVersionRequirement}」はそれより古い版も許します。`,
+        );
+      }
+    }
   }
   return {
     compatible: true,
     status: input.apiVersionRequirement === null ? "legacy" : "compatible",
-    issues,
+    issues: warnings,
   };
 }

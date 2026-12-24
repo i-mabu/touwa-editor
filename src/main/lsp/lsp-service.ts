@@ -250,12 +250,23 @@ export function mapSignatureHelpResult(
   };
 }
 
-function findServerEntry(workspaceRoot: string): string | null {
+/**
+ * 💡 asar内のパスは外部プロセスから実行できないため、同梱時に
+ * 💡 asarUnpackされた実ファイル側のパスへ読み替える。
+ */
+export function unpackedAsarPath(candidate: string): string {
+  const marker = `${path.sep}app.asar${path.sep}`;
+  return candidate.includes(marker)
+    ? candidate.replace(marker, `${path.sep}app.asar.unpacked${path.sep}`)
+    : candidate;
+}
+
+export function findServerEntry(workspaceRoot: string): string | null {
   const bases = [workspaceRoot, path.dirname(fileURLToPath(import.meta.url))];
   for (const base of bases) {
     let dir = path.resolve(base);
     for (let depth = 0; depth < 6; depth += 1) {
-      const candidate = path.join(dir, SERVER_ENTRY);
+      const candidate = unpackedAsarPath(path.join(dir, SERVER_ENTRY));
       if (existsSync(candidate)) return candidate;
       const parent = path.dirname(dir);
       if (parent === dir) break;
@@ -323,6 +334,8 @@ export class LspService {
           command: "node",
           args: [entry, "--stdio"],
           cwd: root,
+          // 💡 利用者の環境にnodeが無くても同梱LSPを起動できるようにする
+          useOwnExecutableAsNode: true,
         });
         await client.initialize(pathToFileURL(path.resolve(root)).href);
       } catch {

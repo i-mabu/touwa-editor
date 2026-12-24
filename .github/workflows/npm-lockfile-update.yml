@@ -11,10 +11,15 @@ permissions:
   contents: write
   pull-requests: write
 
+# 💡 scheduleとdispatchの同時実行で同一ブランチを競合更新しない
+concurrency:
+  group: npm-lockfile-update
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -28,12 +33,27 @@ jobs:
       - name: Update dependencies within package.json ranges
         run: npm update
 
+      # 💡 GITHUB_TOKENで作ったPRではpull_requestワークフローが起動しないため、
+      # 💡 PR作成前にこのジョブ内で検証を済ませる
+      - name: Verify updated dependencies
+        shell: bash
+        run: |
+          npm run typecheck
+          npm test
+          npm run verify:all
+          npm run build
+          node scripts/verify-dist.mjs
+
       - name: Create pull request
         uses: peter-evans/create-pull-request@v7
         with:
           branch: chore/npm-lockfile-update
+          delete-branch: true
+          add-paths: package-lock.json
           commit-message: "chore(deps): update npm lockfile"
           title: "chore(deps): update npm lockfile"
           body: |
             `npm update` による package-lock.json の自動更新です。
-            CI の結果を確認してからマージしてください。
+            typecheck / test / verify:all / build はこのワークフロー内で
+            実行済みです（GITHUB_TOKEN作成PRではCIが自動起動しないため）。
+            マージ前に結果を確認してください。

@@ -8,6 +8,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { parseJsonFileText } from "../json-file.ts";
 import { DEBUG_EXECUTION_LIMITS } from "../../shared/debug-execution-info.ts";
 import { assertBareCommand } from "../process/process-runner.ts";
 
@@ -64,7 +65,7 @@ function parseLaunch(value: unknown): Record<string, unknown> | undefined {
 export function parseDebugConfig(text: string): DebugAdapterDef[] {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = parseJsonFileText(text);
   } catch {
     throw new Error("debug.json の JSON が不正です。");
   }

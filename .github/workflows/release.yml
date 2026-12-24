@@ -19,14 +19,54 @@ on:
 permissions:
   contents: write
 
+# 💡 同一タグへのtag pushとdispatchの同時実行で添付が競合しないようにする
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
-  package:
-    runs-on: windows-latest
-    timeout-minutes: 15
+  # 💡 入力タグの形式・実在・package.json versionとの一致を先に確かめる。
+  # 💡 存在しないタグやブランチ名でpublishまで進む事故を防ぐ。
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag and version
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::タグ形式が不正です: $TAG"
+            exit 1
+          fi
+          git rev-parse "refs/tags/$TAG" > /dev/null
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::package.json version ($version) とタグ ($TAG) が一致しません"
+            exit 1
+          fi
+          echo "tag $TAG / version $version OK"
+
+  package:
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
           # 💡 手動実行時は指定タグのコードをビルドし、既存リリースへ添付する
           ref: ${{ inputs.tag || github.ref }}
 
@@ -50,6 +90,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # 💡 未テストでpublishした事実を注釈とサマリに残す
+      - name: Warn when tests are skipped
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_tests }}
+        shell: bash
+        run: |
+          echo "::warning::skip_tests=true のためTestステップをスキップしてpublishします"
+          echo "⚠️ skip_tests=true: Testステップをスキップしてpublishしました" >> "$GITHUB_STEP_SUMMARY"
+
       # 💡 失敗時は失敗テスト名を注釈にも出し、ログを開かずに特定できるようにする
       # 💡 skip_testsは手動実行時のみ有効で、タグpush時は常時テストする
       - name: Test
@@ -57,14 +105,18 @@ jobs:
         shell: bash
         run: |
           set +e
-          npm test > test-output.log 2>&1
-          code=$?
-          cat test-output.log
+          npm test 2>&1 | tee test-output.log
+          code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
-            { grep -E "^not ok" test-output.log; \
-              grep -A3 "error: |-" test-output.log; } \
-              | head -10 \
-              | while IFS= read -r line; do echo "::error::$line"; done
+            { grep -E "^[[:space:]]*not ok" test-output.log; \
+              grep -A3 -E "error: |-" test-output.log; \
+              tail -20 test-output.log; } \
+              | head -30 \
+              | while IFS= read -r line; do
+                  line=${line//%/%25}
+                  line=${line//$'\r'/%0D}
+                  echo "::error::$line"
+                done
           fi
           exit "$code"
 
@@ -74,6 +126,18 @@ jobs:
       # 💡 electron-builderはout/を同梱するため、パッケージ前に必ずビルドする
       - name: Build
         run: npm run build
+
+      # 💡 ビルド成果物の必須ファイルが揃っているかを確認する
+      # 💡 旧タグへの添付補完ではスクリプト自体が無い場合があるため、
+      # 💡 その場合だけ警告に留める（新規タグでは必ず存在する）
+      - name: Verify dist
+        shell: bash
+        run: |
+          if [ -f scripts/verify-dist.mjs ]; then
+            node scripts/verify-dist.mjs
+          else
+            echo "::warning::verify-dist.mjs が無い旧タグのため成果物検査をスキップします"
+          fi
 
       # 💡 失敗時は末尾のエラーを注釈にも出し、ログを開かずに特定できるようにする
       - name: Package (Windows NSIS)
@@ -90,19 +154,29 @@ jobs:
           fi
           exit "$code"
 
+      # 💡 インストーラーがちょうど1件あることを確かめ、チェックサムは
+      # 💡 Linuxでも照合できるようLF改行で書く（空振り・CRLFを防ぐ）
       - name: Write checksums
         shell: pwsh
         run: |
-          Get-ChildItem release -File |
-            Where-Object { $_.Extension -in ".exe", ".zip" } |
+          $installers = @(Get-ChildItem release -File -Filter *.exe)
+          if ($installers.Count -ne 1) {
+            Write-Error "インストーラーが1件ではありません: $($installers.Count)件"
+            exit 1
+          }
+          $lines = $installers |
             Get-FileHash -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
-            Set-Content -Encoding utf8 release/SHA256SUMS
+            ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" }
+          [IO.File]::WriteAllText(
+            (Join-Path $PWD "release/SHA256SUMS"),
+            ($lines -join "`n") + "`n",
+            [Text.UTF8Encoding]::new($false))
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
+          fail_on_unmatched_files: true
           files: |
             release/*.exe
             release/SHA256SUMS
@@ -111,12 +185,14 @@ jobs:
   # 💡 Windowsジョブと並行実行し、こちらでも型検査・テスト・検証を行う
   # 💡 チェックサムはWindows側のSHA256SUMSと上書き競合しないよう別名にする
   package-linux:
+    needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           # 💡 手動実行時は指定タグのコードをビルドし、既存リリースへ添付する
           ref: ${{ inputs.tag || github.ref }}
 
@@ -140,6 +216,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # 💡 未テストでpublishした事実を注釈とサマリに残す
+      - name: Warn when tests are skipped
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_tests }}
+        shell: bash
+        run: |
+          echo "::warning::skip_tests=true のためTestステップをスキップしてpublishします"
+          echo "⚠️ skip_tests=true: Testステップをスキップしてpublishしました" >> "$GITHUB_STEP_SUMMARY"
+
       # 💡 skip_testsは手動実行時のみ有効で、タグpush時は常時テストする
       - name: Test
         if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_tests }}
@@ -151,6 +235,18 @@ jobs:
       # 💡 electron-builderはout/を同梱するため、パッケージ前に必ずビルドする
       - name: Build
         run: npm run build
+
+      # 💡 ビルド成果物の必須ファイルが揃っているかを確認する
+      # 💡 旧タグへの添付補完ではスクリプト自体が無い場合があるため、
+      # 💡 その場合だけ警告に留める（新規タグでは必ず存在する）
+      - name: Verify dist
+        shell: bash
+        run: |
+          if [ -f scripts/verify-dist.mjs ]; then
+            node scripts/verify-dist.mjs
+          else
+            echo "::warning::verify-dist.mjs が無い旧タグのため成果物検査をスキップします"
+          fi
 
       # 💡 ランナーにFUSEが無くてもappimagetoolを実行できるようにする
       - name: Package (Linux AppImage)
@@ -171,13 +267,46 @@ jobs:
       - name: Write checksums
         run: |
           cd release
+          count="$(ls -1 ./*.AppImage | wc -l)"
+          if [ "$count" -ne 1 ]; then
+            echo "::error::AppImageが1件ではありません: ${count}件"
+            exit 1
+          fi
           sha256sum ./*.AppImage > SHA256SUMS-linux
+          sha256sum -c SHA256SUMS-linux
           cat SHA256SUMS-linux
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
+          fail_on_unmatched_files: true
           files: |
             release/*.AppImage
             release/SHA256SUMS-linux
+
+  # 💡 両プラットフォームの添付が揃ったかを最後に確認する。
+  # 💡 片方だけ公開された状態を成功扱いにしない。
+  verify-assets:
+    needs:
+      - package
+      - package-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          echo "$assets"
+          for pattern in '\.exe$' '\.AppImage$' '^SHA256SUMS$' '^SHA256SUMS-linux$'; do
+            if ! echo "$assets" | grep -qE "$pattern"; then
+              echo "::error::リリース添付が不足しています: $pattern"
+              exit 1
+            fi
+          done

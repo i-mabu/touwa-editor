@@ -10,6 +10,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { parseJsonFileText } from "../json-file.ts";
 import {
   assertBareCommand,
   runProcess,
@@ -74,7 +75,7 @@ export function stopTask(label: string): TaskStopResult {
 export function parseTasksFile(text: string): TaskDef[] {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = parseJsonFileText(text);
   } catch {
     throw new Error("tasks.json の JSON が不正です。");
   }

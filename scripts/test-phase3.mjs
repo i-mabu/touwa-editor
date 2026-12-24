@@ -590,6 +590,7 @@ import {
   mapPublishDiagnostics,
   mapSignatureHelpResult,
   markupToText,
+  unpackedAsarPath,
 } from "../src/main/lsp/lsp-service.ts";
 import { pathToFileURL } from "node:url";
 
@@ -1161,6 +1162,7 @@ test("known adapters detect commands and resolve auto adapters", async () => {
   // 💡 PATH detection is stat-only and honors the given environment.
   const root = tempDir();
   fs.writeFileSync(path.join(root, "fake-dlv"), "#!/bin/sh\n");
+  fs.chmodSync(path.join(root, "fake-dlv"), 0o755);
   assert.equal(
     await commandOnPath("fake-dlv", { PATH: root }, "linux"),
     true,
@@ -1290,3 +1292,17 @@ test(
     }
   },
 );
+
+test("unpackedAsarPath rewrites packaged asar paths", () => {
+  const sep = path.sep;
+  assert.equal(
+    unpackedAsarPath(
+      ["", "app", "resources", "app.asar", "node_modules", "x.js"].join(sep),
+    ),
+    ["", "app", "resources", "app.asar.unpacked", "node_modules", "x.js"].join(
+      sep,
+    ),
+  );
+  const plain = ["", "home", "user", "x.js"].join(sep);
+  assert.equal(unpackedAsarPath(plain), plain);
+});

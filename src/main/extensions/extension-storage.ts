@@ -8,6 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { parseJsonFileText } from "../json-file.ts";
 import { STORAGE_LIMITS } from "../../shared/storage-info.ts";
 
 /** 💡 秘密情報の暗号化・復号。Electron safeStorage を想定する。 */
@@ -165,7 +166,7 @@ export function createExtensionStorage(options: {
     }
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text);
+      parsed = parseJsonFileText(text);
     } catch {
       // 💡 壊れた保管を空として上書きせず、失敗として知らせる。
       throw new Error("拡張の設定・秘密情報ファイルが壊れています。");

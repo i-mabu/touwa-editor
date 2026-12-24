@@ -22,6 +22,10 @@ export type SessionStartOptions = {
   args: string[];
   cwd: string;
   env?: NodeJS.ProcessEnv;
+  // 💡 本体同梱のNode実行（LSP等）専用。利用者の環境にnodeが無くても
+  // 💡 起動できるよう、Electron本体をNodeとして使う。commandは
+  // 💡 検証用の名前としてだけ扱い、実際の実行ファイルは固定する。
+  useOwnExecutableAsNode?: boolean;
 };
 
 export type SessionDataEvent = {
@@ -68,15 +72,22 @@ export class SessionManager {
     validateArgs(options.args);
     validateEnv(options.env);
     validateCwd(options.cwd);
+    const ownNode = options.useOwnExecutableAsNode === true;
     this.counter += 1;
     const id = `session-${this.counter}`;
 
-    const child = spawn(options.command, options.args, {
-      cwd: options.cwd,
-      env: options.env ?? process.env,
-      shell: false,
-      windowsHide: true,
-    });
+    const child = spawn(
+      ownNode ? process.execPath : options.command,
+      options.args,
+      {
+        cwd: options.cwd,
+        env: ownNode
+          ? { ...(options.env ?? process.env), ELECTRON_RUN_AS_NODE: "1" }
+          : (options.env ?? process.env),
+        shell: false,
+        windowsHide: true,
+      },
+    );
     const session: Session = { child, writtenChars: 0, exited: false };
     this.sessions.set(id, session);
 

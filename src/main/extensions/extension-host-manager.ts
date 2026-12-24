@@ -6,8 +6,17 @@
 // 💡 ここで権限とワークスペース境界を検証してから実行する。
 
 import { fork, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -57,6 +66,7 @@ import {
   asExtensionStorageKey,
   type ExtensionStorage,
 } from "./extension-storage.ts";
+import { parseJsonFileText } from "../json-file.ts";
 import type { ExtensionInfo } from "./extensions-service.ts";
 import {
   LANGUAGE_INFOS,
@@ -4067,40 +4077,75 @@ export function extensionKey(
   return `${scope}:${id}`;
 }
 
-/** 💡 有効化済み拡張 ID の保存ファイルを読む。壊れていれば空として扱う。 */
-export async function loadEnabledExtensions(
+async function readEnabledFile(
   filePath: string,
-): Promise<Set<string>> {
+): Promise<Record<string, unknown> | null> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(filePath, "utf8"));
+    const parsed: unknown = parseJsonFileText(
+      await readFile(filePath, "utf8"),
+    );
     if (
       typeof parsed === "object" &&
       parsed !== null &&
+      !Array.isArray(parsed) &&
       Array.isArray((parsed as { enabled?: unknown }).enabled)
     ) {
-      return new Set(
-        (parsed as { enabled: unknown[] }).enabled
-          .filter((entry): entry is string => typeof entry === "string")
-          .slice(0, MAX_ENABLED_IDS),
-      );
+      return parsed as Record<string, unknown>;
     }
   } catch {
-    // 💡 ファイルが無い・壊れている場合は「何も有効化されていない」が安全側。
+    // 💡 ファイルが無い・壊れている場合は呼び出し側で代替を試す。
   }
-  return new Set();
+  return null;
 }
 
-/** 💡 有効化済み拡張 ID を保存する。 */
-export async function saveEnabledExtensions(
+/**
+ * 💡 有効化済み拡張 ID の保存ファイルを読む。本体が壊れていれば
+ * 💡 バックアップ（.bak）から復旧し、それも駄目なら空として扱う。
+ */
+export async function loadEnabledExtensions(
+  filePath: string,
+): Promise<Set<string>> {
+  const parsed =
+    (await readEnabledFile(filePath)) ??
+    (await readEnabledFile(`${filePath}.bak`));
+  if (parsed === null) return new Set();
+  return new Set(
+    (parsed.enabled as unknown[])
+      .filter((entry): entry is string => typeof entry === "string")
+      .slice(0, MAX_ENABLED_IDS),
+  );
+}
+
+// 💡 同じ保存ファイルへの書き込みを直列化し、並行更新の消失を防ぐ。
+const enabledWriteQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * 💡 有効化済み拡張 ID を保存する。一時ファイル＋rename で原子的に
+ * 💡 書き、直前の内容を .bak に残す。未知フィールドは保持する。
+ */
+export function saveEnabledExtensions(
   filePath: string,
   enabled: ReadonlySet<string>,
 ): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(
+  const previous = enabledWriteQueues.get(filePath) ?? Promise.resolve();
+  const run = previous.then(async () => {
+    await mkdir(path.dirname(filePath), { recursive: true });
+    const existing = (await readEnabledFile(filePath)) ?? {};
+    const next = { ...existing, enabled: [...enabled].sort() };
+    const tempPath = `${filePath}.touwa-tmp-${process.pid}-${randomUUID()}`;
+    await writeFile(tempPath, JSON.stringify(next, null, 2) + "\n", "utf8");
+    try {
+      await copyFile(filePath, `${filePath}.bak`);
+    } catch {
+      // 💡 初回保存など、退避する既存ファイルが無い場合はそのまま進む。
+    }
+    await rename(tempPath, filePath);
+  });
+  enabledWriteQueues.set(
     filePath,
-    JSON.stringify({ enabled: [...enabled].sort() }, null, 2) + "\n",
-    "utf8",
+    run.catch(() => undefined),
   );
+  return run;
 }
 
 /**
@@ -4120,7 +4165,7 @@ export function extensionStartBlocker(info: ExtensionInfo): string | null {
   if (info.main === null || info.main.trim() === "") {
     return "マニフェストに main（入口ファイル）が宣言されていません。";
   }
-  if (!/\.(js|cjs)$/.test(info.main)) {
+  if (!/\.(js|cjs)$/i.test(info.main)) {
     return "拡張の入口は .js / .cjs ファイルで指定してください。";
   }
   return null;
@@ -18288,7 +18333,7 @@ export function emitExtensionEvent(
 }
 
 /** 💡 有効化された拡張を子プロセスで起動し、activate 完了まで待つ。 */
-export async function startExtension(options: {
+async function startExtensionNow(options: {
   info: ExtensionInfo;
   extensionDir: string;
   workspaceRoot: string | null;
@@ -18543,6 +18588,33 @@ export async function startExtension(options: {
   }
   entry.ready = true;
   return stateOf(key, true);
+}
+
+// 💡 起動中の拡張。並行した起動要求で子プロセスを二重に作らない。
+const pendingStarts = new Map<string, Promise<ExtensionHostState>>();
+
+/**
+ * 💡 拡張を起動する。同じ拡張への並行要求は進行中の起動を共有し、
+ * 💡 既に起動済みならそのまま返す。
+ */
+export function startExtension(
+  options: Parameters<typeof startExtensionNow>[0],
+): Promise<ExtensionHostState> {
+  const key = extensionKey(options.info.scope, options.info.id);
+  const existing = running.get(key);
+  if (existing && existing.ready) {
+    return Promise.resolve(stateOf(key, true));
+  }
+  const pending = pendingStarts.get(key);
+  if (pending !== undefined) return pending;
+  const run = startExtensionNow(options);
+  pendingStarts.set(key, run);
+  void run
+    .catch(() => undefined)
+    .finally(() => {
+      if (pendingStarts.get(key) === run) pendingStarts.delete(key);
+    });
+  return run;
 }
 
 /** 💡 実行中の拡張を止める。deactivate を待ってから強制終了する。 */
@@ -19094,7 +19166,7 @@ export async function listExtensionTasks(
     targets.map(async ({ entry, provider }) => {
       try {
         const raw = await requestProvidedWork(entry, "tasks", provider.id);
-        return await asProvidedTasks(entry, provider, raw);
+        return { ok: true, provided: await asProvidedTasks(entry, provider, raw) };
       } catch (error) {
         pushLog(
           entry,
@@ -19102,17 +19174,25 @@ export async function listExtensionTasks(
             error instanceof Error ? error.message : String(error)
           }`,
         );
-        return [];
+        return { ok: false, provided: [] };
       }
     }),
   );
   const tasks: ExtensionProvidedTask[] = [];
-  for (const [index, provided] of results.entries()) {
+  for (const [index, result] of results.entries()) {
     const { entry } = targets[index];
-    // 💡 前回の一覧は置き換える。実行中タスクの停止情報は残す。
-    for (const [taskId] of entry.providedTasks) {
-      if (taskId.startsWith(`${targets[index].provider.id}-`)) {
-        entry.providedTasks.delete(taskId);
+    // 💡 取得に失敗したプロバイダーは前回の一覧をそのまま使う。
+    // 💡 一時的なタイムアウトで一覧が空にならないようにする。
+    const provided = result.ok
+      ? result.provided
+      : [...entry.providedTasks.values()].filter((task) =>
+          task.id.startsWith(`${targets[index].provider.id}-`),
+        );
+    if (result.ok) {
+      for (const [taskId] of entry.providedTasks) {
+        if (taskId.startsWith(`${targets[index].provider.id}-`)) {
+          entry.providedTasks.delete(taskId);
+        }
       }
     }
     for (const task of provided) {
@@ -19262,7 +19342,10 @@ export async function listExtensionDebugConfigurations(
           "debugConfigurations",
           provider.id,
         );
-        return await asProvidedDebugConfigurations(entry, provider, raw);
+        return {
+          ok: true,
+          provided: await asProvidedDebugConfigurations(entry, provider, raw),
+        };
       } catch (error) {
         pushLog(
           entry,
@@ -19270,16 +19353,25 @@ export async function listExtensionDebugConfigurations(
             error instanceof Error ? error.message : String(error)
           }`,
         );
-        return [];
+        return { ok: false, provided: [] };
       }
     }),
   );
   const configurations: ExtensionProvidedDebugConfiguration[] = [];
-  for (const [index, provided] of results.entries()) {
+  for (const [index, result] of results.entries()) {
     const { entry, provider } = targets[index];
-    for (const [configurationId] of entry.providedDebugConfigurations) {
-      if (configurationId.startsWith(`${provider.id}-`)) {
-        entry.providedDebugConfigurations.delete(configurationId);
+    // 💡 取得失敗時は前回の一覧を保持する（タスク側と同じ扱い）。
+    const provided = result.ok
+      ? result.provided
+      : [...entry.providedDebugConfigurations.values()].filter(
+          (configuration) =>
+            configuration.id.startsWith(`${provider.id}-`),
+        );
+    if (result.ok) {
+      for (const [configurationId] of entry.providedDebugConfigurations) {
+        if (configurationId.startsWith(`${provider.id}-`)) {
+          entry.providedDebugConfigurations.delete(configurationId);
+        }
       }
     }
     for (const configuration of provided) {

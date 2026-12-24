@@ -410,3 +410,40 @@ test("manual watcher honors the watched-directory cap", async () => {
     watcher.close();
   }
 });
+
+test("non-UTF-8 files are refused and UTF-16 BOM files are read", async () => {
+  const root = tempWorkspace();
+  // 💡 Shift_JIS の「あ」はUTF-8として不正。壊して開かず拒否する。
+  fs.writeFileSync(path.join(root, "sjis.txt"), Buffer.from([0x82, 0xa0]));
+  await assert.rejects(readWorkspaceFile(root, "sjis.txt"), /UTF-8/);
+  const utf16 = Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from("hello", "utf16le"),
+  ]);
+  fs.writeFileSync(path.join(root, "utf16.txt"), utf16);
+  assert.equal((await readWorkspaceFile(root, "utf16.txt")).content, "hello");
+});
+
+test("search strips CR from CRLF line text", async () => {
+  const root = tempWorkspace();
+  write(root, "crlf.txt", "alpha\r\nbeta alpha\r\n");
+  const result = await searchWorkspace(root, "alpha");
+  assert.equal(result.matches.length, 2);
+  assert.deepEqual(
+    result.matches.map((match) => match.lineText),
+    ["alpha", "beta alpha"],
+  );
+});
+
+test("protected .git paths are case-insensitive", async () => {
+  const root = tempWorkspace();
+  await assert.rejects(
+    createWorkspaceEntry(root, ".GIT/config", "file"),
+    /Protected/,
+  );
+  write(root, "a.txt", "a");
+  await assert.rejects(
+    renameWorkspaceEntry(root, "a.txt", ".Git/config"),
+    /Protected/,
+  );
+});

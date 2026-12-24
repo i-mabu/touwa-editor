@@ -11,6 +11,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -77,7 +78,10 @@ const MAX_SEARCH_FILE_BYTES = SEARCH_LIMITS.fileBytes;
 const MAX_WALK_DEPTH = FILE_OPERATION_LIMITS.walkDepth;
 
 /** 💡 Directories the file walk never descends into. */
-const SKIPPED_DIRS = new Set(FILE_OPERATION_SKIPPED_DIRS);
+// 💡 除外フォルダーは大小を畳んで比べる（Node_Modules 等も除外）。
+const SKIPPED_DIRS = new Set(
+  FILE_OPERATION_SKIPPED_DIRS.map((name) => name.toLowerCase()),
+);
 
 function toPosix(relativePath: string): string {
   return relativePath.split(path.sep).join("/");
@@ -107,8 +111,30 @@ function snapshotOf(content: string, mtimeMs: number): FileSnapshot {
  */
 function refuseProtectedPath(relativePath: string): void {
   const segments = relativePath.split(/[\\/]+/).filter((s) => s.length > 0);
-  if (segments[0] === ".git") {
+  // 💡 大小を区別しないファイルシステムでは `.GIT` も同じ実体になる。
+  if (segments[0]?.toLowerCase() === ".git") {
     throw new Error("Protected paths cannot be changed.");
+  }
+}
+
+/**
+ * 💡 テキストファイルを復号する。UTF-16（BOM付き）は読み取り、
+ * 💡 UTF-8として不正なバイト列（Shift_JIS等）は置換文字で開いて
+ * 💡 保存時に壊す前に、明示エラーで拒否する。
+ */
+export function decodeWorkspaceText(buffer: Buffer): string {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    return new TextDecoder("utf-16le").decode(buffer.subarray(2));
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(buffer.subarray(2));
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    throw new Error(
+      "このファイルはUTF-8として読めません。文字コードを変換してから開いてください。",
+    );
   }
 }
 
@@ -202,7 +228,7 @@ async function walkFiles(
       }
       const relative = relativeDir === "" ? name : `${relativeDir}/${name}`;
       if (info.isDirectory()) {
-        if (!SKIPPED_DIRS.has(name)) {
+        if (!SKIPPED_DIRS.has(name.toLowerCase())) {
           await visit(absolute, relative, depth + 1);
         }
       } else if (info.isFile()) {
@@ -246,7 +272,7 @@ export async function readWorkspaceFile(
   if (info.size > MAX_FILE_SIZE) {
     throw new Error("File is too large to open.");
   }
-  const content = await readFile(absolute, "utf8");
+  const content = decodeWorkspaceText(await readFile(absolute));
   return snapshotOf(content, info.mtimeMs);
 }
 
@@ -390,13 +416,16 @@ export async function searchWorkspace(
       const absolute = await assertExistingWorkspacePath(root, relativePath);
       const info = await stat(absolute);
       if (info.size > MAX_SEARCH_FILE_BYTES) continue;
-      content = await readFile(absolute, "utf8");
+      content = decodeWorkspaceText(await readFile(absolute));
     } catch {
       continue;
     }
     if (content.includes("\0")) continue; // Binary file: not searchable.
     filesSearched += 1;
-    const lines = content.split("\n");
+    // 💡 CRLFファイルでも行末に `\r` を残さない。
+    const lines = content
+      .split("\n")
+      .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
     for (let i = 0; i < lines.length; i += 1) {
       for (const column of findLineMatches(lines[i], matcher, caseSensitive)) {
         if (matches.length >= MAX_SEARCH_MATCHES) {
@@ -479,7 +508,7 @@ export async function replaceInWorkspace(
       const absolute = await assertExistingWorkspacePath(root, relativePath);
       const info = await stat(absolute);
       if (info.size > MAX_SEARCH_FILE_BYTES) continue;
-      const content = await readFile(absolute, "utf8");
+      const content = decodeWorkspaceText(await readFile(absolute));
       if (content.includes("\0")) continue;
       before = snapshotOf(content, info.mtimeMs);
     } catch {
@@ -546,7 +575,14 @@ export async function renameWorkspaceEntry(
   const info = await stat(from);
   try {
     await stat(to);
-    throw new Error("Entry already exists.");
+    // 💡 大小文字だけの変更は、同じ実体を指す場合に限り許可する。
+    const [realFrom, realTo] = await Promise.all([
+      realpath(from),
+      realpath(to),
+    ]);
+    if (realFrom !== realTo || from === to) {
+      throw new Error("Entry already exists.");
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }

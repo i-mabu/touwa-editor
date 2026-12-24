@@ -54,6 +54,58 @@ test("engineSatisfied handles wildcard, caret and exact ranges fail-closed", () 
   assert.equal(engineSatisfied("^1.0.0", "not-a-version"), false);
 });
 
+test("version ranges accept partial versions and prerelease targets", () => {
+  assert.equal(engineSatisfied("^1", "1.9.0"), true);
+  assert.equal(engineSatisfied("^1", "2.0.0"), false);
+  assert.equal(engineSatisfied("^1.2", "1.9.0"), true);
+  assert.equal(engineSatisfied("^0.2", "0.3.0"), false);
+  assert.equal(engineSatisfied("~1", "1.9.0"), true);
+  assert.equal(engineSatisfied("~1.2", "1.3.0"), false);
+  assert.equal(engineSatisfied(">=1.2", "1.2.0"), true);
+  assert.equal(engineSatisfied(">= 1.2.0", "1.2.0"), true);
+  assert.equal(engineSatisfied("v1.2.3", "1.2.3"), true);
+  assert.equal(engineSatisfied("!=1.2.3", "1.2.4"), true);
+  assert.equal(engineSatisfied("1.2", "1.2.9"), true);
+  assert.equal(engineSatisfied("1.2", "1.3.0"), false);
+  assert.equal(engineSatisfied("^1.0.0", "1.74.0-beta.1"), true);
+  assert.equal(
+    evaluateVersionRange("99999999999999999999.x", "1.0.0").valid,
+    false,
+  );
+});
+
+test("legacy manifests expire at extension API 2.0", () => {
+  const legacy = evaluateExtensionCompatibility({
+    engineRequirement: null,
+    apiVersionRequirement: null,
+    appVersion: "2.0.0",
+    extensionApiVersion: "2.0.0",
+  });
+  assert.equal(legacy.compatible, false);
+  assert.equal(legacy.status, "incompatible");
+});
+
+test("capability since newer than declared range warns but stays compatible", () => {
+  const warned = evaluateExtensionCompatibility({
+    engineRequirement: null,
+    apiVersionRequirement: "^1.0.0",
+    appVersion: "1.74.0",
+    extensionApiVersion: "1.67.0",
+    capabilities: ["workbench.responseLimitInfo"],
+  });
+  assert.equal(warned.compatible, true);
+  assert.equal(warned.issues.length, 1);
+  assert.match(warned.issues[0], /responseLimitInfo/);
+  const aligned = evaluateExtensionCompatibility({
+    engineRequirement: null,
+    apiVersionRequirement: "^1.66.0",
+    appVersion: "1.74.0",
+    extensionApiVersion: "1.67.0",
+    capabilities: ["workbench.responseLimitInfo"],
+  });
+  assert.deepEqual(aligned.issues, []);
+});
+
 test("parseExtensionManifest applies defaults and splits capabilities", () => {
   const info = parseExtensionManifest(
     JSON.stringify({
@@ -101,6 +153,60 @@ test("parseExtensionManifest rejects bad names and versions", () => {
         "1.0.0",
       ),
     /version/,
+  );
+});
+
+test("parseExtensionManifest dedupes declarations and validates publisher", () => {
+  const info = parseExtensionManifest(
+    "\uFEFF" +
+      JSON.stringify({
+        name: "dup-ext",
+        version: "1.0.0-beta.1",
+        publisher: "acme",
+        capabilities: ["commands", "commands", "teleport", "teleport"],
+        activationEvents: ["onStartup", "onStartup"],
+        contributes: {
+          commands: [
+            { command: "dup.run", title: "Run" },
+            { command: "dup.run", title: "Run again" },
+          ],
+        },
+      }),
+    "user",
+    "dup-ext",
+    "1.0.0",
+  );
+  assert.deepEqual(info.capabilities, ["commands"]);
+  assert.deepEqual(info.unknownCapabilities, ["teleport"]);
+  assert.deepEqual(info.activationEvents, ["onStartup"]);
+  assert.equal(info.commands.length, 1);
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({
+          name: "ok",
+          version: "1.0.0",
+          publisher: "a.b",
+        }),
+        "user",
+        "x",
+        "1.0.0",
+      ),
+    /publisher/,
+  );
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({
+          name: "ok",
+          version: "1.0.0",
+          capabilities: "commands",
+        }),
+        "user",
+        "x",
+        "1.0.0",
+      ),
+    /capabilities/,
   );
 });
 
@@ -154,8 +260,8 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
   assert.equal(evaluateVersionRange("1.x", "1.99.0").satisfied, true);
   assert.equal(evaluateVersionRange("1.2.x", "1.3.0").satisfied, false);
   assert.deepEqual(evaluateVersionRange("^1.0", "1.0.0"), {
-    valid: false,
-    satisfied: false,
+    valid: true,
+    satisfied: true,
   });
   assert.deepEqual(evaluateVersionRange(">=1.0.0 ||", "1.0.0"), {
     valid: false,
@@ -706,31 +812,28 @@ test("manifest compatibility combines app and extension API requirements", () =>
   );
 });
 
-test("manifest rejects non-string version requirements", () => {
-  assert.throws(
-    () =>
-      parseExtensionManifest(
-        JSON.stringify({ name: "ok", version: "1.0.0", apiVersion: 1 }),
-        "user",
-        "x",
-        "1.2.0",
-      ),
-    /apiVersion/,
+test("manifest keeps non-string version requirements as incompatible", () => {
+  // 💡 互換宣言が不正でも一覧から消えず、互換なし＋理由で残る。
+  const badApi = parseExtensionManifest(
+    JSON.stringify({ name: "ok", version: "1.0.0", apiVersion: 1 }),
+    "user",
+    "x",
+    "1.2.0",
   );
-  assert.throws(
-    () =>
-      parseExtensionManifest(
-        JSON.stringify({
-          name: "ok",
-          version: "1.0.0",
-          engines: { touwa: ["^1.0.0"] },
-        }),
-        "user",
-        "x",
-        "1.2.0",
-      ),
-    /engines\.touwa/,
+  assert.equal(badApi.compatible, false);
+  assert.match(badApi.compatibilityIssues[0], /apiVersion/);
+  const badEngine = parseExtensionManifest(
+    JSON.stringify({
+      name: "ok",
+      version: "1.0.0",
+      engines: { touwa: ["^1.0.0"] },
+    }),
+    "user",
+    "x",
+    "1.2.0",
   );
+  assert.equal(badEngine.compatible, false);
+  assert.match(badEngine.compatibilityIssues[0], /engines\.touwa/);
   assert.throws(
     () =>
       parseExtensionManifest(
@@ -756,10 +859,26 @@ test("validateSettingValue enforces types and ranges with Japanese errors", () =
   assert.throws(() => validateSettingValue(fontFamily, 12), /文字列/);
 });
 
-test("parseSettingsFile rejects unknown keys and filters by scope", () => {
-  assert.throws(
-    () => parseSettingsFile(JSON.stringify({ "nope.key": 1 }), "user"),
-    /未知の設定キー/,
+test("parseSettingsFile skips unknown keys and filters by scope", () => {
+  // 💡 未知キーや不正値があっても他のキーは適用される。
+  assert.deepEqual(
+    parseSettingsFile(
+      JSON.stringify({ "nope.key": 1, "editor.fontSize": 18 }),
+      "user",
+    ),
+    { "editor.fontSize": 18 },
+  );
+  assert.deepEqual(
+    parseSettingsFile(
+      JSON.stringify({ "editor.fontSize": "big", "editor.tabSize": 4 }),
+      "user",
+    ),
+    { "editor.tabSize": 4 },
+  );
+  // 💡 BOM付きJSONも読める。
+  assert.deepEqual(
+    parseSettingsFile("\uFEFF" + JSON.stringify({ "editor.tabSize": 4 }), "user"),
+    { "editor.tabSize": 4 },
   );
   const workspace = parseSettingsFile(
     JSON.stringify({
@@ -814,6 +933,35 @@ test("setUserSetting writes atomically, merges and refuses broken files", async 
     setUserSetting(userPath, null, "editor.fontSize", 10),
     /現在のユーザー設定に問題があります/,
   );
+});
+
+test("setUserSetting preserves unknown keys and serializes writes", async () => {
+  const base = tempDir();
+  const userPath = path.join(base, "settings.json");
+  fs.writeFileSync(
+    userPath,
+    JSON.stringify({ "future.key": { nested: true }, "editor.tabSize": 8 }),
+  );
+  const result = await setUserSetting(userPath, null, "editor.fontSize", 20);
+  assert.equal(result.effective["editor.fontSize"], 20);
+  assert.equal(result.effective["editor.tabSize"], 8);
+  assert.match(result.errors.user, /future\.key/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(userPath, "utf8")), {
+    "future.key": { nested: true },
+    "editor.tabSize": 8,
+    "editor.fontSize": 20,
+  });
+  // 💡 並行書き込みでも互いを消さない。
+  await Promise.all([
+    setUserSetting(userPath, null, "editor.fontSize", 21),
+    setUserSetting(userPath, null, "editor.wordWrap", "on"),
+    setUserSetting(userPath, null, "editor.tabSize", 4),
+  ]);
+  const saved = JSON.parse(fs.readFileSync(userPath, "utf8"));
+  assert.equal(saved["editor.fontSize"], 21);
+  assert.equal(saved["editor.wordWrap"], "on");
+  assert.equal(saved["editor.tabSize"], 4);
+  assert.deepEqual(saved["future.key"], { nested: true });
 });
 
 test("workspace layer wins over the user layer end to end", async () => {
@@ -935,6 +1083,7 @@ import {
   resolveExtensionEntry,
   saveEnabledExtensions,
   startExtension,
+  stateOf,
   stopExtension,
 } from "../src/main/extensions/extension-host-manager.ts";
 import { createExtensionStorage } from "../src/main/extensions/extension-storage.ts";
@@ -1109,6 +1258,25 @@ test("extension start blockers and entry boundary are fail-closed", async () => 
   await saveEnabledExtensions(enabledPath, new Set(["user:acme.hello-ext"]));
   assert.deepEqual(
     [...(await loadEnabledExtensions(enabledPath))],
+    ["user:acme.hello-ext"],
+  );
+  // 💡 未知フィールドは保持され、本体が壊れたら .bak から復旧する。
+  fs.writeFileSync(
+    enabledPath,
+    "\uFEFF" +
+      JSON.stringify({ enabled: ["user:acme.hello-ext"], future: 1 }),
+  );
+  await saveEnabledExtensions(
+    enabledPath,
+    new Set(["user:acme.hello-ext", "user:acme.other"]),
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(enabledPath, "utf8")).future,
+    1,
+  );
+  fs.writeFileSync(enabledPath, "{broken");
+  assert.deepEqual(
+    [...(await loadEnabledExtensions(enabledPath))].sort(),
     ["user:acme.hello-ext"],
   );
 });
@@ -5983,9 +6151,22 @@ test("task and debug configuration info are read only and sanitized", async () =
     },
   });
   try {
-    // 💡 拡張提供分は取得済みの分だけが一覧へ入る。
-    await listExtensionTasks(100);
-    await listExtensionDebugConfigurations(100);
+    // 💡 拡張提供分は取得済みの分だけが一覧へ入る。取得は応答
+    // 💡 タイムアウトで空になることがあるため、件数が揃うまで
+    // 💡 有界リトライし、失敗時は拡張ログを添えて落とす。
+    let primedTasks = [];
+    let primedConfigurations = [];
+    const primeDeadline = Date.now() + 30_000;
+    while (Date.now() < primeDeadline) {
+      primedTasks = await listExtensionTasks(100);
+      primedConfigurations = await listExtensionDebugConfigurations(100);
+      if (primedTasks.length >= 1 && primedConfigurations.length >= 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.ok(
+      primedTasks.length >= 1 && primedConfigurations.length >= 1,
+      `事前取得が揃いませんでした: tasks=${primedTasks.length} configurations=${primedConfigurations.length} logs=${JSON.stringify(stateOf("user:runinfo-ext", true).logs)}`,
+    );
     const taskTypes = await invokeExtensionCommand("user", "runinfo-ext", "run.taskTypes");
     assert.deepEqual(taskTypes.types.map((type) => type.id), ["workspace", "npm", "node", "python"]);
     assert.equal(taskTypes.definitionFile, ".touwa/tasks.json");

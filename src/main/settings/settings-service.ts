@@ -1,14 +1,14 @@
 // ⚙️ Layered settings service.
 //
-// 💡 Effective settings are merged from three layers, lowest first:
-// schema defaults < the user's settings.json < the workspace's
-// .touwa/settings.json. Each file layer is validated as a whole —
-// one bad key invalidates that layer (with the reason reported)
-// instead of applying a partial layer. Only the user layer is
-// writable, and a broken existing user file is never overwritten.
+// 💡 有効設定は既定値 < ユーザーの settings.json < ワークスペースの
+// 💡 .touwa/settings.json の順に重ねる。未知キーや不正値はその
+// 💡 キーだけを読み飛ばして警告し、他は適用する。書けるのは
+// 💡 ユーザー層だけで、JSON自体が壊れたファイルは上書きしない。
 
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { parseJsonFileText } from "../json-file.ts";
 import {
   DEFAULT_COLOR_THEME_ID,
   DEFAULT_ICON_THEME_ID,
@@ -27,17 +27,26 @@ export type SettingsLoadResult = {
   errors: { user: string | null; workspace: string | null };
 };
 
+/** 💡 設定ファイル1層分の解析結果。未知キー等は警告に分けて残す。 */
+export interface ParsedSettingsFile {
+  values: Record<string, SettingValue>;
+  warnings: string[];
+  preserved: Record<string, unknown>;
+}
+
 /**
- * Parses one settings file layer. Unknown keys throw; keys whose
- * scope excludes this layer are silently filtered out.
+ * 💡 設定ファイル1層分を解析する。未知キーや不正値はそのキーだけを
+ * 💡 読み飛ばして警告にし、他のキーは適用する（新版で追加された
+ * 💡 キーを含む設定を旧版で開いても層全体を失わないため）。
+ * 💡 JSON自体が壊れている場合だけ例外にする。
  */
-export function parseSettingsFile(
+export function parseSettingsFileDetailed(
   text: string,
   scope: "user" | "workspace",
-): Record<string, SettingValue> {
+): ParsedSettingsFile {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = parseJsonFileText(text);
   } catch {
     throw new Error("設定ファイルの JSON が不正です。");
   }
@@ -45,10 +54,14 @@ export function parseSettingsFile(
     throw new Error("設定ファイルの形式が不正です。");
   }
   const values: Record<string, SettingValue> = {};
+  const warnings: string[] = [];
+  const preserved: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
     const def = settingDef(key);
     if (def === undefined) {
-      throw new Error(`未知の設定キーです: ${key}`);
+      warnings.push(`未知の設定キーを読み飛ばしました: ${key}`);
+      preserved[key] = value;
+      continue;
     }
     if (scope === "workspace" && def.scope === "user") continue;
     // 💡 Names saved before themes were implemented (any string was
@@ -70,9 +83,24 @@ export function parseSettingsFile(
       values[key] = DEFAULT_ICON_THEME_ID;
       continue;
     }
-    values[key] = validateSettingValue(def, value);
+    try {
+      values[key] = validateSettingValue(def, value);
+    } catch (error) {
+      warnings.push(
+        `設定 ${key} を読み飛ばしました: ${error instanceof Error ? error.message : "値が不正です。"}`,
+      );
+      preserved[key] = value;
+    }
   }
-  return values;
+  return { values, warnings, preserved };
+}
+
+/** 💡 設定ファイル1層分の有効な値だけを返す簡易版。 */
+export function parseSettingsFile(
+  text: string,
+  scope: "user" | "workspace",
+): Record<string, SettingValue> {
+  return parseSettingsFileDetailed(text, scope).values;
 }
 
 /** 💡 Merges validated layers over the schema defaults, per key. */
@@ -109,7 +137,11 @@ async function readLayer(
     };
   }
   try {
-    return { values: parseSettingsFile(text, scope), error: null };
+    const parsed = parseSettingsFileDetailed(text, scope);
+    return {
+      values: parsed.values,
+      error: parsed.warnings.length > 0 ? parsed.warnings.join(" ") : null,
+    };
   } catch (error) {
     return {
       values: {},
@@ -139,11 +171,32 @@ export async function getEffectiveSettings(
   };
 }
 
+// 💡 同じ設定ファイルへの書き込みを直列化し、並行更新の消失を防ぐ。
+const writeQueues = new Map<string, Promise<unknown>>();
+
 /**
- * Writes one key to the user layer and returns the new effective
- * settings. Refuses to overwrite a broken existing user file.
+ * 💡 ユーザー層へ1キーを書き、新しい有効設定を返す。JSON自体が
+ * 💡 壊れた既存ファイルは上書きせず、未知キーや不正値は保持した
+ * 💡 まま書き戻す（前方互換）。
  */
-export async function setUserSetting(
+export function setUserSetting(
+  userSettingsPath: string,
+  workspaceRoot: string | null,
+  key: string,
+  value: SettingValue,
+): Promise<SettingsLoadResult> {
+  const previous = writeQueues.get(userSettingsPath) ?? Promise.resolve();
+  const run = previous.then(() =>
+    setUserSettingNow(userSettingsPath, workspaceRoot, key, value),
+  );
+  writeQueues.set(
+    userSettingsPath,
+    run.catch(() => undefined),
+  );
+  return run;
+}
+
+async function setUserSettingNow(
   userSettingsPath: string,
   workspaceRoot: string | null,
   key: string,
@@ -156,6 +209,7 @@ export async function setUserSetting(
   const validated = validateSettingValue(def, value);
 
   let current: Record<string, SettingValue> = {};
+  let preserved: Record<string, unknown> = {};
   let existingText: string | null = null;
   try {
     existingText = await readFile(userSettingsPath, "utf8");
@@ -164,16 +218,18 @@ export async function setUserSetting(
   }
   if (existingText !== null) {
     try {
-      current = parseSettingsFile(existingText, "user");
+      const parsed = parseSettingsFileDetailed(existingText, "user");
+      current = parsed.values;
+      preserved = parsed.preserved;
     } catch (error) {
       throw new Error(
         `現在のユーザー設定に問題があります: ${error instanceof Error ? error.message : "不明なエラー"}`,
       );
     }
   }
-  const next = { ...current, [key]: validated };
+  const next = { ...preserved, ...current, [key]: validated };
   await mkdir(path.dirname(userSettingsPath), { recursive: true });
-  const tempPath = `${userSettingsPath}.touwa-tmp-${process.pid}`;
+  const tempPath = `${userSettingsPath}.touwa-tmp-${process.pid}-${randomUUID()}`;
   await writeFile(tempPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
   await rename(tempPath, userSettingsPath);
   return getEffectiveSettings(userSettingsPath, workspaceRoot);

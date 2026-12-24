@@ -2,6 +2,11 @@
   "author": "Touwa Editor contributors",
   "build": {
     "appId": "com.touwa.editor",
+    "asarUnpack": [
+      "node_modules/typescript-language-server/**",
+      "node_modules/typescript/**",
+      "node_modules/node-pty/**"
+    ],
     "directories": {
       "output": "release"
     },
@@ -75,7 +80,10 @@
     "verify:phase3": "node scripts/verify-phase3.mjs",
     "verify:phase4": "node scripts/verify-phase4.mjs",
     "verify:security": "node scripts/verify-security.mjs",
-    "verify:workspace": "node scripts/verify-workspace.mjs"
+    "verify:workspace": "node scripts/verify-workspace.mjs",
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "package:win": "electron-builder --win nsis --publish never",
+    "package:linux": "electron-builder --linux AppImage --publish never"
   },
   "type": "module",
   "version": "1.75.0",
@@ -86,5 +94,6 @@
   "bugs": {
     "url": "https://github.com/i-mabu/touwa-editor/issues"
   },
-  "homepage": "https://github.com/i-mabu/touwa-editor#readme"
+  "homepage": "https://github.com/i-mabu/touwa-editor#readme",
+  "private": true
 }

@@ -10,6 +10,7 @@
 // Detection only stats PATH entries; nothing is executed, commands
 // stay bare names, and spawning still goes through shell: false.
 
+import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import type { DebugAdapterDef } from "./debug-config.ts";
@@ -115,41 +116,64 @@ export async function commandOnPath(
           .filter(Boolean)
           .map((ext) => ext.toLowerCase())
       : [""];
-  for (const directory of directories) {
-    for (const ext of extensions) {
+  // 💡 全候補を並行に確認する。逐次だと PATH が長い環境で遅くなる。
+  const checks = directories.flatMap((directory) =>
+    extensions.map(async (ext) => {
       try {
-        await access(path.join(directory, command + ext));
+        await access(
+          path.join(directory, command + ext),
+          platform === "win32" ? constants.F_OK : constants.X_OK,
+        );
         return true;
       } catch {
-        // 💡 Not in this directory; keep looking.
+        return false;
       }
-    }
-  }
-  return false;
+    }),
+  );
+  return (await Promise.all(checks)).some(Boolean);
 }
 
-/** 📋 Detection status for every catalog entry, in catalog order. */
+// 💡 既定の検出結果は短時間だけ再利用する。一覧表示のたびに
+// 💡 PATH 全体を走査しないためのもので、環境変化は数秒で追随する。
+const DETECTION_CACHE_MS = 5_000;
+let detectionCache: {
+  at: number;
+  statuses: DebugAdapterStatus[];
+} | null = null;
+
+/** 📋 全カタログ項目の検出状態を、カタログ順で返す。 */
 export async function detectKnownAdapters(
-  exists: CommandExists = (command) => commandOnPath(command),
+  exists?: CommandExists,
 ): Promise<DebugAdapterStatus[]> {
-  const statuses: DebugAdapterStatus[] = [];
-  for (const adapter of KNOWN_DEBUG_ADAPTERS) {
-    let detectedCommand: string | null = null;
-    for (const candidate of adapter.candidates) {
-      if (await exists(candidate.command)) {
-        detectedCommand = candidate.command;
-        break;
-      }
-    }
-    statuses.push({
-      id: adapter.id,
-      label: adapter.label,
-      extensions: [...adapter.extensions],
-      mode: adapter.mode,
-      detectedCommand,
-      hint: adapter.hint,
-    });
+  const useCache = exists === undefined;
+  if (
+    useCache &&
+    detectionCache !== null &&
+    Date.now() - detectionCache.at < DETECTION_CACHE_MS
+  ) {
+    return detectionCache.statuses;
   }
+  const check = exists ?? ((command: string) => commandOnPath(command));
+  const statuses = await Promise.all(
+    KNOWN_DEBUG_ADAPTERS.map(async (adapter) => {
+      let detectedCommand: string | null = null;
+      for (const candidate of adapter.candidates) {
+        if (await check(candidate.command)) {
+          detectedCommand = candidate.command;
+          break;
+        }
+      }
+      return {
+        id: adapter.id,
+        label: adapter.label,
+        extensions: [...adapter.extensions],
+        mode: adapter.mode,
+        detectedCommand,
+        hint: adapter.hint,
+      };
+    }),
+  );
+  if (useCache) detectionCache = { at: Date.now(), statuses };
   return statuses;
 }
 

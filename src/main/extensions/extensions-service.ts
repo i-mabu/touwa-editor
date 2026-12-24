@@ -9,6 +9,7 @@
 
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { parseJsonFileText } from "../json-file.ts";
 import {
   EXTENSION_API_VERSION,
   EXTENSION_CAPABILITIES,
@@ -59,8 +60,11 @@ export const KNOWN_CAPABILITIES = EXTENSION_CAPABILITIES.map(
   (capability) => capability.id,
 );
 
-const NAME_PATTERN = /^[a-z0-9][a-z0-9-._]*$/i;
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+const NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-._]*[a-z0-9])?$/i;
+// 💡 publisher にドットを許すと拡張ID（publisher.name）が曖昧になる。
+const PUBLISHER_PATTERN = /^[a-z0-9](?:[a-z0-9-_]*[a-z0-9])?$/i;
+const VERSION_PATTERN =
+  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const MAX_MANIFEST_BYTES = MANIFEST_LIMITS.manifestBytes;
 const MAX_FOLDERS_PER_LOCATION = MANIFEST_LIMITS.foldersPerLocation;
 const MAX_NAME_LENGTH = MANIFEST_LIMITS.nameChars;
@@ -83,9 +87,14 @@ export function engineSatisfied(
   return versionRangeSatisfied(range, appVersion);
 }
 
+/**
+ * 💡 互換宣言を読む。不正な型・長さはマニフェスト全体を落とさず、
+ * 💡 互換なしの理由として issues へ積む（一覧から消さないため）。
+ */
 function optionalRequirement(
   value: unknown,
   fieldName: string,
+  issues: string[],
 ): string | null {
   if (value === undefined) return null;
   if (typeof value === "string" && value.trim() === "") return null;
@@ -93,7 +102,8 @@ function optionalRequirement(
     typeof value !== "string" ||
     value.length > MAX_VERSION_REQUIREMENT_LENGTH
   ) {
-    throw new Error(`マニフェストの ${fieldName} が不正です。`);
+    issues.push(`マニフェストの ${fieldName} が不正です。`);
+    return null;
   }
   return value.trim();
 }
@@ -108,7 +118,7 @@ export function parseExtensionManifest(
 ): ExtensionInfo {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = parseJsonFileText(text);
   } catch {
     throw new Error("マニフェストの JSON が不正です。");
   }
@@ -132,7 +142,10 @@ export function parseExtensionManifest(
   const publisher = manifest.publisher;
   if (
     publisher !== undefined &&
-    (typeof publisher !== "string" || publisher.length > MAX_PUBLISHER_LENGTH)
+    publisher !== "" &&
+    (typeof publisher !== "string" ||
+      publisher.length > MAX_PUBLISHER_LENGTH ||
+      !PUBLISHER_PATTERN.test(publisher))
   ) {
     throw new Error("マニフェストの publisher が不正です。");
   }
@@ -151,9 +164,13 @@ export function parseExtensionManifest(
       : "";
   const main = typeof manifest.main === "string" ? manifest.main : null;
   const activationEvents = Array.isArray(manifest.activationEvents)
-    ? manifest.activationEvents
-        .filter((event): event is string => typeof event === "string")
-        .slice(0, MAX_ACTIVATION_EVENTS)
+    ? [
+        ...new Set(
+          manifest.activationEvents.filter(
+            (event): event is string => typeof event === "string",
+          ),
+        ),
+      ].slice(0, MAX_ACTIVATION_EVENTS)
     : [];
   const contributes = manifest.contributes as
     { commands?: unknown } | undefined;
@@ -165,7 +182,8 @@ export function parseExtensionManifest(
       const entry = raw as Record<string, unknown>;
       if (
         typeof entry.command === "string" &&
-        typeof entry.title === "string"
+        typeof entry.title === "string" &&
+        !commands.some((command) => command.command === entry.command)
       ) {
         commands.push({ command: entry.command, title: entry.title });
       }
@@ -173,11 +191,21 @@ export function parseExtensionManifest(
   }
   const capabilities: string[] = [];
   const unknownCapabilities: string[] = [];
+  // 💡 capabilities が配列でない場合は黙って権限ゼロにせずエラーにする。
+  if (
+    manifest.capabilities !== undefined &&
+    !Array.isArray(manifest.capabilities)
+  ) {
+    throw new Error("マニフェストの capabilities が不正です。");
+  }
   if (Array.isArray(manifest.capabilities)) {
     for (const raw of manifest.capabilities) {
       if (typeof raw !== "string") continue;
-      if (isKnownExtensionCapability(raw)) capabilities.push(raw);
-      else unknownCapabilities.push(raw);
+      if (isKnownExtensionCapability(raw)) {
+        if (!capabilities.includes(raw)) capabilities.push(raw);
+      } else if (!unknownCapabilities.includes(raw)) {
+        unknownCapabilities.push(raw);
+      }
     }
   }
   const engines = manifest.engines;
@@ -187,20 +215,32 @@ export function parseExtensionManifest(
   ) {
     throw new Error("マニフェストの engines が不正です。");
   }
+  const requirementIssues: string[] = [];
   const engineRequirement = optionalRequirement(
     (engines as { touwa?: unknown } | undefined)?.touwa,
     "engines.touwa",
+    requirementIssues,
   );
   const apiVersionRequirement = optionalRequirement(
     manifest.apiVersion,
     "apiVersion",
+    requirementIssues,
   );
-  const compatibility = evaluateExtensionCompatibility({
+  const evaluated = evaluateExtensionCompatibility({
     engineRequirement,
     apiVersionRequirement,
     appVersion,
     extensionApiVersion,
+    capabilities,
   });
+  const compatibility =
+    requirementIssues.length > 0
+      ? {
+          compatible: false,
+          status: "incompatible" as const,
+          issues: [...requirementIssues, ...evaluated.issues],
+        }
+      : evaluated;
 
   return {
     id: publisherText !== "" ? `${publisherText}.${name}` : name,

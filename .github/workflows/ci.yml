@@ -2,6 +2,9 @@ name: CI
 
 on:
   push:
+    # 💡 タグpushはReleaseワークフローが担うため、ここでは二重実行しない
+    branches:
+      - "**"
   pull_request:
   workflow_dispatch:
 
@@ -14,11 +17,20 @@ concurrency:
 
 jobs:
   build:
-    runs-on: windows-latest
-    timeout-minutes: 15
+    # 💡 Linux固有の失敗をタグpush時（Release）まで持ち越さないよう両OSで回す
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -32,29 +44,49 @@ jobs:
           npm --version
 
       - name: Install dependencies
+        timeout-minutes: 10
         run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
 
       # 💡 失敗時は失敗テスト名を注釈にも出し、ログを開かずに特定できるようにする
+      # 💡 teeで途中経過も残し、注釈へ出す行はワークフローコマンドとして
+      # 💡 解釈されないよう % と CR をエスケープする
       - name: Test
         shell: bash
         run: |
           set +e
-          npm test > test-output.log 2>&1
-          code=$?
-          cat test-output.log
+          npm test 2>&1 | tee test-output.log
+          code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
-            { grep -E "^not ok" test-output.log; \
-              grep -A3 "error: |-" test-output.log; } \
-              | head -10 \
-              | while IFS= read -r line; do echo "::error::$line"; done
+            { grep -E "^[[:space:]]*not ok" test-output.log; \
+              grep -A3 -E "error: |-" test-output.log; \
+              tail -20 test-output.log; } \
+              | head -30 \
+              | while IFS= read -r line; do
+                  line=${line//%/%25}
+                  line=${line//$'\r'/%0D}
+                  echo "::error::$line"
+                done
           fi
           exit "$code"
+
+      - name: Upload test log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ matrix.os }}
+          path: test-output.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Verify
         run: npm run verify:all
 
       - name: Build
         run: npm run build
+
+      # 💡 ビルド成果物の必須ファイルが揃っているかを確認する
+      - name: Verify dist
+        run: node scripts/verify-dist.mjs
