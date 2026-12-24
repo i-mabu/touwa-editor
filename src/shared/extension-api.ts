@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.28.0";
+export const EXTENSION_API_VERSION = "1.29.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -257,6 +257,12 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       since: "1.28.0",
       description:
         "エディター操作・タブ操作の上限と形式の参照（操作はできない）",
+    },
+    {
+      id: "workbench.operationInfo",
+      since: "1.29.0",
+      description:
+        "ワークベンチ操作の上限と形式の参照（操作はできない）",
     },
   ];
 

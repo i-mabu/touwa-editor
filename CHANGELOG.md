@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.36.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.29.0`）: `workbench.operationInfo` 権限に対応するワークベンチ操作の情報APIを追加。`touwa.workbenchInfo.getOperations(options?)` は本体コマンドの一覧・実行、本体設定の一覧・1件参照、ターミナル状態、ワークスペースタスクの一覧・実行・停止、デバッグセッション状態、Git 状態・履歴、ワークスペース検索・ファイル名検索、問題の一覧・件数集計、ワークスペース概要・項目参照の17件の一覧 `{ operations, truncated, total }`（各項目は `{ id, title, description, category, capability, methods, limits, fields, currentCount }`、分類で絞り込み可、`currentCount` はこの拡張の現在の関連件数）を返し、`touwa.workbenchInfo.getOperation(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を返す
+
+### Changed
+
+- ワークベンチ操作の上限と形式を `src/shared/workbench-info.ts` へ集約し、Main 側の上限判定も同じ値を参照するようになった。参照のみで、操作はできず、ワークベンチ操作そのものの権限とは分離した権限ゲートにした
+- 上限: 一覧は最大100件、IDは64文字、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計49個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.35.0] - 2026-12-24
 
 ### Added

@@ -133,6 +133,16 @@ import {
   type EditorTabLimitInfo,
   type EditorTabOperationInfo,
 } from "../../shared/editor-tab-info.ts";
+import {
+  WORKBENCH_CATEGORY_VALUES,
+  WORKBENCH_LIMITS,
+  WORKBENCH_OPERATIONS,
+  WORKBENCH_OPERATION_FIELDS,
+  workbenchOperationForId,
+  type WorkbenchCategoryId,
+  type WorkbenchLimitInfo,
+  type WorkbenchOperationInfo,
+} from "../../shared/workbench-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1387,6 +1397,36 @@ export type ExtensionEditorTabCounts = {
   totalLimits: number;
 };
 
+/**
+ * 💡 ワークベンチ操作1件の情報。上限と形式に、この拡張の現在の
+ * 💡 関連件数を付けて返す。参照のみで操作はできない。
+ */
+export type ExtensionWorkbenchOperationInfo = WorkbenchOperationInfo & {
+  currentCount: number;
+};
+
+/** 💡 ワークベンチ操作の一覧。 */
+export type ExtensionWorkbenchOperationListResult = {
+  operations: ExtensionWorkbenchOperationInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ワークベンチ操作の形式の情報。分類の説明と上限つき。 */
+export type ExtensionWorkbenchFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: WorkbenchCategoryId; description: string }[];
+  maxOperationsReturned: number;
+  maxOperationIdChars: number;
+};
+
+/** 💡 ワークベンチ操作の件数集計。分類別と上限の合計。 */
+export type ExtensionWorkbenchCounts = {
+  total: number;
+  byCategory: Record<WorkbenchCategoryId, number>;
+  totalLimits: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1675,15 +1715,15 @@ const MAX_DIAGNOSTIC_SOURCE_CHARS = 64;
 const MAX_DIAGNOSTIC_CODE_CHARS = 64;
 const MAX_DIAGNOSTIC_POSITION = 1_000_000;
 const MAX_FILE_WATCHERS_PER_EXTENSION = 4;
-const MAX_GLOB_PATTERN_CHARS = 128;
+const MAX_GLOB_PATTERN_CHARS = WORKBENCH_LIMITS.globPatternChars;
 const MAX_WATCHER_EVENTS_PER_WINDOW = 100;
 const WATCHER_EVENT_WINDOW_MS = 10_000;
-const MAX_SEARCH_RESULTS = 500;
-const DEFAULT_SEARCH_RESULTS = 200;
-const MAX_SEARCH_QUERY_CHARS = 200;
-const MAX_SEARCH_LINE_CHARS = 512;
-const MAX_SEARCHES_PER_WINDOW = 10;
-const SEARCH_WINDOW_MS = 10_000;
+const MAX_SEARCH_RESULTS = WORKBENCH_LIMITS.searchResultsMax;
+const DEFAULT_SEARCH_RESULTS = WORKBENCH_LIMITS.searchResultsDefault;
+const MAX_SEARCH_QUERY_CHARS = WORKBENCH_LIMITS.searchQueryChars;
+const MAX_SEARCH_LINE_CHARS = WORKBENCH_LIMITS.searchLineChars;
+const MAX_SEARCHES_PER_WINDOW = WORKBENCH_LIMITS.searchesPerWindow;
+const SEARCH_WINDOW_MS = WORKBENCH_LIMITS.searchWindowMs;
 const MAX_LANGUAGE_PROVIDERS_PER_EXTENSION = 12;
 const MAX_LANGUAGE_IDS_PER_PROVIDER = 8;
 const MAX_TRIGGER_CHARACTERS = 16;
@@ -1760,26 +1800,32 @@ const MAX_EDITOR_REQUESTS_PER_WINDOW = EDITOR_TAB_LIMITS.requestsPerWindow;
 const EDITOR_REQUEST_WINDOW_MS = EDITOR_TAB_LIMITS.requestWindowMs;
 const EDITOR_REQUEST_TIMEOUT_MS = EDITOR_TAB_LIMITS.requestTimeoutMs;
 const MAX_TABS_RETURNED = EDITOR_TAB_LIMITS.tabsReturned;
-const MAX_WORKBENCH_COMMAND_ID_CHARS = 64;
-const MAX_SETTING_KEY_CHARS = 128;
-const MAX_TERMINALS_RETURNED = 50;
-const MAX_WORKBENCH_TASK_LABEL_CHARS = 100;
-const MAX_WORKBENCH_TASK_OUTPUT_CHARS = 10_000;
-const MAX_RUNNING_WORKBENCH_TASKS_PER_EXTENSION = 4;
-const MAX_WORKBENCH_OPERATIONS_PER_WINDOW = 100;
-const MAX_DEBUG_FRAMES_RETURNED = 50;
-const MAX_GIT_ENTRIES_RETURNED = 200;
-const MAX_GIT_LOG_LIMIT = 50;
-const DEFAULT_GIT_LOG_LIMIT = 20;
-const MAX_PROBLEMS_RETURNED = 500;
-const MAX_PROBLEM_MESSAGE_CHARS = 512;
-const MAX_PROBLEM_SOURCE_CHARS = 64;
-const MAX_PROBLEM_CODE_CHARS = 64;
-const MAX_WORKSPACE_NAME_CHARS = 256;
-const MAX_WORKSPACE_ROOT_ENTRIES = 200;
-const DEFAULT_WORKSPACE_ROOT_ENTRIES = 100;
-const MAX_WORKSPACE_EXTENSIONS = 50;
-const MAX_WORKSPACE_TOP_DIRECTORIES = 50;
+const MAX_WORKBENCH_COMMAND_ID_CHARS = WORKBENCH_LIMITS.commandIdChars;
+const MAX_SETTING_KEY_CHARS = WORKBENCH_LIMITS.settingKeyChars;
+const MAX_TERMINALS_RETURNED = WORKBENCH_LIMITS.terminalsReturned;
+const MAX_WORKBENCH_TASK_LABEL_CHARS = WORKBENCH_LIMITS.taskLabelChars;
+const MAX_WORKBENCH_TASK_OUTPUT_CHARS = WORKBENCH_LIMITS.taskOutputChars;
+const MAX_RUNNING_WORKBENCH_TASKS_PER_EXTENSION =
+  WORKBENCH_LIMITS.runningTasksPerExtension;
+const MAX_WORKBENCH_OPERATIONS_PER_WINDOW =
+  WORKBENCH_LIMITS.operationsPerWindow;
+const MAX_DEBUG_FRAMES_RETURNED = WORKBENCH_LIMITS.debugFramesReturned;
+const MAX_GIT_ENTRIES_RETURNED = WORKBENCH_LIMITS.gitEntriesReturned;
+const MAX_GIT_LOG_LIMIT = WORKBENCH_LIMITS.gitLogMax;
+const DEFAULT_GIT_LOG_LIMIT = WORKBENCH_LIMITS.gitLogDefault;
+const MAX_PROBLEMS_RETURNED = WORKBENCH_LIMITS.problemsReturned;
+const MAX_PROBLEM_MESSAGE_CHARS = WORKBENCH_LIMITS.problemMessageChars;
+const MAX_PROBLEM_SOURCE_CHARS = WORKBENCH_LIMITS.problemSourceChars;
+const MAX_PROBLEM_CODE_CHARS = WORKBENCH_LIMITS.problemCodeChars;
+const MAX_WORKSPACE_NAME_CHARS = WORKBENCH_LIMITS.workspaceNameChars;
+const MAX_WORKSPACE_ROOT_ENTRIES =
+  WORKBENCH_LIMITS.workspaceRootEntriesMax;
+const DEFAULT_WORKSPACE_ROOT_ENTRIES =
+  WORKBENCH_LIMITS.workspaceRootEntriesDefault;
+const MAX_WORKSPACE_EXTENSIONS =
+  WORKBENCH_LIMITS.workspaceExtensionsReturned;
+const MAX_WORKSPACE_TOP_DIRECTORIES =
+  WORKBENCH_LIMITS.workspaceTopDirectoriesReturned;
 const MAX_ENABLED_EXTENSIONS_RETURNED = 100;
 const MAX_EXTENSION_ID_CHARS = 256;
 const MAX_EXTENSION_TEXT_CHARS = 1024;
@@ -1802,7 +1848,10 @@ const MAX_DISPLAY_TEXT_CHARS = 512;
 const MAX_EDITOR_TAB_OPERATIONS_RETURNED = 100;
 const MAX_EDITOR_TAB_OPERATION_ID_CHARS = 64;
 const MAX_EDITOR_TAB_TEXT_CHARS = 512;
-const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
+const MAX_WORKBENCH_OPERATIONS_RETURNED = 100;
+const MAX_WORKBENCH_OPERATION_ID_CHARS = 64;
+const MAX_WORKBENCH_TEXT_CHARS = 512;
+const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
   /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -5005,7 +5054,7 @@ async function listWorkbenchTerminals(
     if (
       typeof record.id !== "string" ||
       record.id === "" ||
-      record.id.length > 128 ||
+      record.id.length > WORKBENCH_LIMITS.terminalIdChars ||
       /[\u0000-\u001f\u007f]/.test(record.id) ||
       seen.has(record.id) ||
       typeof record.shell !== "string" ||
@@ -5023,7 +5072,10 @@ async function listWorkbenchTerminals(
     terminals.push({
       id: record.id,
       name: name === "" ? "Terminal" : name,
-      shell: sanitizeStatusBarText(record.shell, 64).trim(),
+      shell: sanitizeStatusBarText(
+        record.shell,
+        WORKBENCH_LIMITS.terminalShellChars,
+      ).trim(),
       mode: record.mode,
       source: record.source,
       ownedByExtension:
@@ -5228,7 +5280,10 @@ async function getWorkbenchDebugSession(
       : null;
   const reason =
     typeof record.reason === "string" && record.reason.trim() !== ""
-      ? sanitizeStatusBarText(record.reason, 128).trim()
+      ? sanitizeStatusBarText(
+        record.reason,
+        WORKBENCH_LIMITS.debugReasonChars,
+      ).trim()
       : null;
   const frames: ExtensionDebugFrame[] = [];
   const rawFrames = Array.isArray(record.frames) ? record.frames : [];
@@ -5249,7 +5304,10 @@ async function getWorkbenchDebugSession(
       continue;
     }
     frames.push({
-      name: sanitizeStatusBarText(frame.name, 256).trim(),
+      name: sanitizeStatusBarText(
+        frame.name,
+        WORKBENCH_LIMITS.debugFrameNameChars,
+      ).trim(),
       relativePath: isWorkspaceRelativePath(frame.relativePath)
         ? frame.relativePath
         : "",
@@ -5306,7 +5364,10 @@ async function getWorkbenchGitStatus(
   }
   const label = (value: string | null): string | null => {
     if (value === null) return null;
-    const text = sanitizeStatusBarText(value, 256).trim();
+    const text = sanitizeStatusBarText(
+      value,
+      WORKBENCH_LIMITS.gitLabelChars,
+    ).trim();
     return text === "" ? null : text;
   };
   return {
@@ -5326,7 +5387,7 @@ async function getWorkbenchGitLog(
   value: unknown,
 ): Promise<ExtensionGitLogResult> {
   const workspaceRoot = requireWorkbenchOperation(entry, "workbench.git");
-  let limit = DEFAULT_GIT_LOG_LIMIT;
+  let limit: number = DEFAULT_GIT_LOG_LIMIT;
   if (value !== null && value !== undefined) {
     if (
       typeof value !== "number" ||
@@ -5352,8 +5413,14 @@ async function getWorkbenchGitLog(
       .map((commit) => ({
         hash: commit.hash,
         shortHash: commit.shortHash,
-        subject: sanitizeStatusBarText(commit.subject, 512).trim(),
-        authorName: sanitizeStatusBarText(commit.authorName, 128).trim(),
+        subject: sanitizeStatusBarText(
+          commit.subject,
+          WORKBENCH_LIMITS.gitSubjectChars,
+        ).trim(),
+        authorName: sanitizeStatusBarText(
+          commit.authorName,
+          WORKBENCH_LIMITS.gitAuthorNameChars,
+        ).trim(),
         authorTime:
           Number.isFinite(commit.authorTime) && commit.authorTime > 0
             ? Math.floor(commit.authorTime)
@@ -5610,7 +5677,7 @@ async function getWorkbenchProblems(
     }
     relativePath = args.relativePath;
   }
-  let maxResults = MAX_PROBLEMS_RETURNED;
+  let maxResults: number = MAX_PROBLEMS_RETURNED;
   if (args.maxResults !== undefined && args.maxResults !== null) {
     if (
       typeof args.maxResults !== "number" ||
@@ -5660,7 +5727,7 @@ async function getWorkbenchProblemCounts(
     bySource: [...sources.entries()]
       .map(([source, count]) => ({ source, count }))
       .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source))
-      .slice(0, 50),
+      .slice(0, WORKBENCH_LIMITS.problemSourcesReturned),
   };
 }
 
@@ -5704,7 +5771,7 @@ async function getWorkbenchWorkspaceInfo(
     entry,
     "workbench.workspace",
   );
-  let maxEntries = DEFAULT_WORKSPACE_ROOT_ENTRIES;
+  let maxEntries: number = DEFAULT_WORKSPACE_ROOT_ENTRIES;
   if (args.maxEntries !== undefined && args.maxEntries !== null) {
     if (
       typeof args.maxEntries !== "number" ||
@@ -7718,6 +7785,162 @@ function getEditorTabCounts(
   return counts;
 }
 
+/** 💡 この拡張が現在使っているワークベンチ操作の関連件数を返す。 */
+function workbenchCurrentCount(
+  entry: RunningExtension,
+  operationId: string,
+): number {
+  switch (operationId) {
+    case "executeCommand":
+      return entry.pendingEditorRequests.size;
+    case "getTasks":
+    case "runTask":
+    case "stopTask":
+      return entry.runningWorkbenchTasks.size;
+    default:
+      return 0;
+  }
+}
+
+/** 💡 ワークベンチ操作の公開情報を複製し、現在の関連件数を付ける。 */
+function asWorkbenchOperationInfo(
+  entry: RunningExtension,
+  operation: WorkbenchOperationInfo,
+): ExtensionWorkbenchOperationInfo {
+  return {
+    id: operation.id.slice(0, MAX_WORKBENCH_OPERATION_ID_CHARS),
+    title: sanitizeStatusBarText(
+      operation.title,
+      MAX_WORKBENCH_TEXT_CHARS,
+    ).trim(),
+    description: sanitizeStatusBarText(
+      operation.description,
+      MAX_WORKBENCH_TEXT_CHARS,
+    ).trim(),
+    category: operation.category,
+    capability: operation.capability,
+    methods: operation.methods.slice(0, 16),
+    limits: operation.limits.map(
+      (entryLimit): WorkbenchLimitInfo => ({ ...entryLimit }),
+    ),
+    fields: operation.fields.map((field) => ({ ...field })),
+    currentCount: workbenchCurrentCount(entry, operation.id),
+  };
+}
+
+/** 💡 ワークベンチ操作の一覧上限を検証する。 */
+function workbenchOperationListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_WORKBENCH_OPERATIONS_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_WORKBENCH_OPERATIONS_RETURNED
+  ) {
+    throw new Error(
+      `ワークベンチ操作の上限は1〜${MAX_WORKBENCH_OPERATIONS_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 ワークベンチ操作の一覧を返す。分類で絞り込める。参照のみで
+ * 💡 操作はできない。
+ */
+function getWorkbenchOperations(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionWorkbenchOperationListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.operationInfo");
+  const maxResults = workbenchOperationListLimit(args.maxResults);
+  let category: WorkbenchCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = WORKBENCH_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as WorkbenchCategoryId)
+    ) {
+      throw new Error("ワークベンチ操作の分類が不正です。");
+    }
+    category = args.category as WorkbenchCategoryId;
+  }
+  const filtered = WORKBENCH_OPERATIONS.filter(
+    (operation) => category === null || operation.category === category,
+  ).map((operation) => asWorkbenchOperationInfo(entry, operation));
+  return {
+    operations: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでワークベンチ操作1件を返す。未知のIDは null、形式が
+ * 💡 不正なIDは拒否する。
+ */
+function getWorkbenchOperation(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionWorkbenchOperationInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.operationInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_WORKBENCH_OPERATION_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("ワークベンチ操作のIDが不正です。");
+  }
+  const operation = workbenchOperationForId(id.trim());
+  return operation === null
+    ? null
+    : asWorkbenchOperationInfo(entry, operation);
+}
+
+/** 💡 ワークベンチ操作の形式と上限を返す。 */
+function getWorkbenchFormat(
+  entry: RunningExtension,
+): ExtensionWorkbenchFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.operationInfo");
+  return {
+    fields: WORKBENCH_OPERATION_FIELDS.map((field) => ({ ...field })),
+    categories: WORKBENCH_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxOperationsReturned: MAX_WORKBENCH_OPERATIONS_RETURNED,
+    maxOperationIdChars: MAX_WORKBENCH_OPERATION_ID_CHARS,
+  };
+}
+
+/** 💡 ワークベンチ操作の件数を分類で集計する。 */
+function getWorkbenchCounts(
+  entry: RunningExtension,
+): ExtensionWorkbenchCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.operationInfo");
+  const counts: ExtensionWorkbenchCounts = {
+    total: WORKBENCH_OPERATIONS.length,
+    byCategory: {
+      commands: 0,
+      settings: 0,
+      terminals: 0,
+      tasks: 0,
+      debug: 0,
+      git: 0,
+      search: 0,
+      problems: 0,
+      workspace: 0,
+    },
+    totalLimits: 0,
+  };
+  for (const operation of WORKBENCH_OPERATIONS) {
+    counts.byCategory[operation.category] += 1;
+    counts.totalLimits += operation.limits.length;
+  }
+  return counts;
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -9167,6 +9390,18 @@ async function handleApiCall(
     }
     case "workbench.getEditorTabCounts": {
       return getEditorTabCounts(entry);
+    }
+    case "workbench.getWorkbenchOperations": {
+      return getWorkbenchOperations(entry, args);
+    }
+    case "workbench.getWorkbenchOperation": {
+      return getWorkbenchOperation(entry, args);
+    }
+    case "workbench.getWorkbenchFormat": {
+      return getWorkbenchFormat(entry);
+    }
+    case "workbench.getWorkbenchCounts": {
+      return getWorkbenchCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
