@@ -316,6 +316,14 @@ import {
   type WebviewRuleInfo,
 } from "../../shared/webview-info.ts";
 import {
+  CONFIGURATION_SECRETS_CATEGORY_VALUES,
+  CONFIGURATION_SECRETS_RULES,
+  CONFIGURATION_SECRETS_RULE_FIELDS,
+  configurationSecretsRuleForId,
+  type ConfigurationSecretsCategoryId,
+  type ConfigurationSecretsRuleInfo,
+} from "../../shared/configuration-secrets-info.ts";
+import {
   TASK_EXECUTION_CATEGORY_VALUES,
   TASK_EXECUTION_LIMITS,
   TASK_EXECUTION_RULES,
@@ -2553,6 +2561,49 @@ export type ExtensionWebviewSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 設定・シークレット制限まわりの規則の一覧。 */
+export type ExtensionConfigurationSecretsListResult = {
+  rules: ConfigurationSecretsRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 設定・シークレット制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionConfigurationSecretsFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: ConfigurationSecretsCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 設定・シークレット制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionConfigurationSecretsCounts = {
+  total: number;
+  byCategory: Record<ConfigurationSecretsCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の設定・シークレット状況。設定値・シークレット値・
+ * 💡 キー・他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionConfigurationSecretsSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseConfiguration: boolean;
+  canUseSecrets: boolean;
+  storageAvailable: boolean;
+  cipherAvailable: boolean | null;
+  configurationCount: number | null;
+  secretCount: number | null;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3071,6 +3122,9 @@ const MAX_TREEVIEW_RULE_TEXT_CHARS = 512;
 const MAX_WEBVIEW_RULES_RETURNED = 100;
 const MAX_WEBVIEW_RULE_ID_CHARS = 64;
 const MAX_WEBVIEW_RULE_TEXT_CHARS = 512;
+const MAX_CONFIGURATION_SECRETS_RULES_RETURNED = 100;
+const MAX_CONFIGURATION_SECRETS_RULE_ID_CHARS = 64;
+const MAX_CONFIGURATION_SECRETS_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -12702,6 +12756,185 @@ function getWebviewSelf(
   };
 }
 
+/** 💡 設定・シークレット制限まわりの規則を公開用に整える。 */
+function asConfigurationSecretsRuleInfo(
+  rule: ConfigurationSecretsRuleInfo,
+): ConfigurationSecretsRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_CONFIGURATION_SECRETS_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_CONFIGURATION_SECRETS_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 設定・シークレット制限まわりの規則の一覧上限を検証する。 */
+function configurationSecretsListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_CONFIGURATION_SECRETS_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_CONFIGURATION_SECRETS_RULES_RETURNED
+  ) {
+    throw new Error(
+      `設定・シークレット制限まわりの規則の上限は1〜${MAX_CONFIGURATION_SECRETS_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 設定・シークレット制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getConfigurationSecretsRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionConfigurationSecretsListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.configurationSecretsInfo",
+  );
+  const maxResults = configurationSecretsListLimit(args.maxResults);
+  let category: ConfigurationSecretsCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = CONFIGURATION_SECRETS_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as ConfigurationSecretsCategoryId)
+    ) {
+      throw new Error("設定・シークレット制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ConfigurationSecretsCategoryId;
+  }
+  const filtered = CONFIGURATION_SECRETS_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asConfigurationSecretsRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで設定・シークレット制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getConfigurationSecretsRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ConfigurationSecretsRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.configurationSecretsInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_CONFIGURATION_SECRETS_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("設定・シークレット制限まわりの規則のIDが不正です。");
+  }
+  const rule = configurationSecretsRuleForId(id.trim());
+  return rule === null ? null : asConfigurationSecretsRuleInfo(rule);
+}
+
+/** 💡 設定・シークレット制限まわりの形式と上限を返す。 */
+function getConfigurationSecretsFormat(
+  entry: RunningExtension,
+): ExtensionConfigurationSecretsFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.configurationSecretsInfo",
+  );
+  return {
+    fields: CONFIGURATION_SECRETS_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: CONFIGURATION_SECRETS_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_CONFIGURATION_SECRETS_RULES_RETURNED,
+    maxRuleIdChars: MAX_CONFIGURATION_SECRETS_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 設定・シークレット制限まわりの規則の件数を分類で集計する。 */
+function getConfigurationSecretsCounts(
+  entry: RunningExtension,
+): ExtensionConfigurationSecretsCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.configurationSecretsInfo",
+  );
+  const counts: ExtensionConfigurationSecretsCounts = {
+    total: CONFIGURATION_SECRETS_RULES.length,
+    byCategory: {
+      configuration: 0,
+      secrets: 0,
+      value: 0,
+      key: 0,
+      lifecycle: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of CONFIGURATION_SECRETS_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の設定・シークレット状況を返す。設定値・シークレット値・キー・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+async function getConfigurationSecretsSelf(
+  entry: RunningExtension,
+): Promise<ExtensionConfigurationSecretsSelfInfo> {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.configurationSecretsInfo",
+  );
+  const counts =
+    entry.storage === null
+      ? null
+      : await entry.storage.counts(entry.key);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseConfiguration:
+      entry.info.capabilities.includes("configuration"),
+    canUseSecrets: entry.info.capabilities.includes("secrets"),
+    storageAvailable: counts !== null,
+    cipherAvailable: counts?.cipherAvailable ?? null,
+    configurationCount: counts?.configurationCount ?? null,
+    secretCount: counts?.secretCount ?? null,
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -14510,6 +14743,21 @@ async function handleApiCall(
     }
     case "workbench.getWebviewSelf": {
       return getWebviewSelf(entry);
+    }
+    case "workbench.getConfigurationSecretsRules": {
+      return getConfigurationSecretsRules(entry, args);
+    }
+    case "workbench.getConfigurationSecretsRule": {
+      return getConfigurationSecretsRule(entry, args);
+    }
+    case "workbench.getConfigurationSecretsFormat": {
+      return getConfigurationSecretsFormat(entry);
+    }
+    case "workbench.getConfigurationSecretsCounts": {
+      return getConfigurationSecretsCounts(entry);
+    }
+    case "workbench.getConfigurationSecretsSelf": {
+      return getConfigurationSecretsSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

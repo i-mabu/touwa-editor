@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.60.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.53.0`）: `workbench.configurationSecretsInfo` 権限に対応する設定・シークレット制限の情報APIを追加。`touwa.configurationSecretsInfo.getAll(options?)` は拡張の設定・シークレット制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.configurationSecretsInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.configurationSecretsInfo.getSelf()` はこの拡張自身の設定・シークレット状況 `{ scope, ready, running, hasWorkspace, canUseConfiguration, canUseSecrets, storageAvailable, cipherAvailable, configurationCount, secretCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は設定の節・取得・有無とキー一覧・更新と削除、シークレットの取得・保存・削除・暗号化、値の形と大きさ、キーの形式と件数、永続化、権限ごとの分離と所有で、設定値・シークレット値・キー・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは73件
+
+### Changed
+
+- 設定・シークレット制限まわりの上限（キー・件数・値の文字数・深さ・要素数）を `src/shared/configuration-secrets-info.ts` へ集約し、保存系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.60.0`・拡張API `~1.53.0` / `1.53.x` へ追随
+
 ## [1.59.0] - 2026-12-24
 
 ### Added
