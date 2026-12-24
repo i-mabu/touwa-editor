@@ -133,6 +133,27 @@ export type ExtensionEvent = {
   hasWorkspace?: boolean;
 };
 
+/** 💡 拡張ごとの出力チャンネル。内容は拡張ごとに分離し上限で切る。 */
+export type ExtensionOutputChannel = {
+  id: string;
+  name: string;
+  text: string;
+  visible: boolean;
+};
+
+/** 💡 出力チャンネルの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionOutputChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  channels: ExtensionOutputChannel[];
+};
+
+/** 💡 通知のボタン。実行できるのはマニフェスト宣言済みコマンドだけ。 */
+export type ExtensionNotificationAction = {
+  title: string;
+  command: string;
+};
+
 /** 💡 拡張の実行状態。パネル表示とコマンド実行可否に使う。 */
 export type ExtensionHostState = {
   enabled: boolean;
@@ -142,6 +163,7 @@ export type ExtensionHostState = {
   debugging: boolean;
   statusBarItems: ExtensionStatusBarItem[];
   progressItems: ExtensionProgressItem[];
+  outputChannels: ExtensionOutputChannel[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -149,9 +171,13 @@ export type ExtensionHostState = {
 
 /** 💡 拡張から届く通知。所有ウィンドウへそのまま渡す。 */
 export type ExtensionNotification = {
+  // 💡 ボタン付き通知の識別子。ボタンが無い通知は 0。
+  id: number;
   extensionId: string;
   scope: "user" | "workspace";
+  severity: "information" | "warning" | "error";
   message: string;
+  actions: ExtensionNotificationAction[];
 };
 
 type RunningExtension = {
@@ -166,6 +192,8 @@ type RunningExtension = {
   statusBarItems: Map<string, ExtensionStatusBarItem>;
   eventSubscriptions: Map<ExtensionEventType, number>;
   nextStatusBarId: number;
+  outputChannels: Map<string, ExtensionOutputChannel>;
+  nextOutputId: number;
   services: ExtensionHostServices | null;
   logs: string[];
   error: string | null;
@@ -184,6 +212,15 @@ type RunningExtension = {
   onQuickPick: ((request: ExtensionQuickPickRequest | null) => void) | null;
   onInputBox: ((request: ExtensionInputBoxRequest | null) => void) | null;
   onProgress: ((items: ExtensionProgressItem[]) => void) | null;
+  onOutputChange: (change: ExtensionOutputChange) => void;
+  pendingNotifications: Map<
+    number,
+    {
+      actions: ExtensionNotificationAction[];
+      resolve: (value: unknown) => void;
+      timer: NodeJS.Timeout;
+    }
+  >;
   progressItems: Map<number, ExtensionProgressItem>;
   pendingInputBox: {
     requestId: number;
@@ -234,11 +271,20 @@ const INPUT_BOX_TIMEOUT_MS = 120_000;
 const MAX_PROGRESS_ITEMS_PER_EXTENSION = 4;
 const MAX_PROGRESS_TITLE_CHARS = 128;
 const MAX_PROGRESS_MESSAGE_CHARS = 256;
+const MAX_OUTPUT_CHANNELS_PER_EXTENSION = 4;
+const MAX_OUTPUT_NAME_CHARS = 64;
+const MAX_OUTPUT_APPEND_CHARS = 10_000;
+const MAX_OUTPUT_TEXT_CHARS = 50_000;
+const MAX_NOTIFICATION_ACTIONS = 4;
+const MAX_NOTIFICATION_ACTION_TITLE_CHARS = 64;
+const MAX_PENDING_NOTIFICATIONS_PER_EXTENSION = 4;
+const NOTIFICATION_TIMEOUT_MS = 120_000;
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
 let nextInputBoxRequestId = 1;
 let nextProgressId = 1;
+let nextNotificationId = 1;
 const lastErrors = new Map<string, string>();
 
 /** 💡 拡張の同一性キー。同じ ID でもスコープが違えば別物として扱う。 */
@@ -395,22 +441,119 @@ function sanitizeStatusBarText(value: unknown, maxChars: number): string {
  * 💡 クリックで実行できるのは、マニフェスト宣言済みで `commands`
  * 💡 権限も宣言したコマンドだけ。それ以外は拒否する（fail-closed）。
  */
-function asStatusBarCommand(
+function asDeclaredCommand(
   entry: RunningExtension,
   value: unknown,
-): string | null {
-  if (value === undefined || value === null || value === "") return null;
+  label: string,
+): string {
   if (
     typeof value !== "string" ||
+    value === "" ||
     value.length > MAX_COMMAND_CHARS ||
     !entry.info.capabilities.includes("commands") ||
     !entry.info.commands.some((declared) => declared.command === value)
   ) {
     throw new Error(
-      "ステータスバー項目のコマンドは、マニフェストに宣言済みのコマンドだけを指定できます。",
+      `${label}のコマンドは、マニフェストに宣言済みのコマンドだけを指定できます。`,
     );
   }
   return value;
+}
+
+function asStatusBarCommand(
+  entry: RunningExtension,
+  value: unknown,
+): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  return asDeclaredCommand(entry, value, "ステータスバー項目");
+}
+
+/** 💡 通知ボタンを検証する。コマンドは宣言済みのものだけ受け付ける。 */
+function asNotificationActions(
+  entry: RunningExtension,
+  value: unknown,
+): ExtensionNotificationAction[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_NOTIFICATION_ACTIONS) {
+    throw new Error(
+      `通知のボタンは最大 ${MAX_NOTIFICATION_ACTIONS} 個までです。`,
+    );
+  }
+  return value.map((action) => {
+    if (typeof action !== "object" || action === null) {
+      throw new Error("通知のボタンには title と command が必要です。");
+    }
+    const record = action as Record<string, unknown>;
+    const title = sanitizeStatusBarText(
+      record.title,
+      MAX_NOTIFICATION_ACTION_TITLE_CHARS,
+    ).trim();
+    if (title === "") {
+      throw new Error("通知のボタンには title と command が必要です。");
+    }
+    return {
+      title,
+      command: asDeclaredCommand(entry, record.command, "通知のボタン"),
+    };
+  });
+}
+
+/** 💡 ボタン付き通知を閉じ、待っている拡張へ結果を返す。 */
+function settleNotification(
+  entry: RunningExtension,
+  notificationId: number,
+  result: unknown,
+): boolean {
+  const pending = entry.pendingNotifications.get(notificationId);
+  if (pending === undefined) return false;
+  entry.pendingNotifications.delete(notificationId);
+  clearTimeout(pending.timer);
+  pending.resolve(result);
+  return true;
+}
+
+/** 💡 自分が作成した出力チャンネルだけを操作できるようにする。 */
+function requireOwnedOutputChannel(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionOutputChannel {
+  const channel =
+    typeof id === "string" ? entry.outputChannels.get(id) : undefined;
+  if (channel === undefined) {
+    throw new Error("この拡張が作成した出力チャンネルではありません。");
+  }
+  return channel;
+}
+
+/** 💡 出力チャンネルの現在形を所有ウィンドウへ知らせる。 */
+function notifyOutputChange(entry: RunningExtension): void {
+  try {
+    entry.onOutputChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      channels: [...entry.outputChannels.values()].map((channel) => ({
+        ...channel,
+      })),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/** 💡 出力本文から制御文字（改行・タブ以外）を除く。 */
+function sanitizeOutputText(value: unknown): string {
+  return String(value ?? "").replace(
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,
+    " ",
+  );
+}
+
+/** 💡 出力本文を上限内に収める。超過分は古い行から落とす。 */
+function trimOutputText(text: string): string {
+  if (text.length <= MAX_OUTPUT_TEXT_CHARS) return text;
+  const cut = text.slice(text.length - MAX_OUTPUT_TEXT_CHARS);
+  const newline = cut.indexOf("\n");
+  return newline === -1 ? cut : cut.slice(newline + 1);
 }
 
 /** 💡 クイックピック候補を検証する。value は単純な値だけ受け付ける。 */
@@ -616,6 +759,13 @@ function cleanupEntryResources(entry: RunningExtension): void {
   // 💡 表示中のクイックピック・入力ボックスはキャンセルとして閉じる。
   settleQuickPick(entry, null);
   settleInputBox(entry, null);
+  for (const notificationId of [...entry.pendingNotifications.keys()]) {
+    settleNotification(entry, notificationId, null);
+  }
+  if (entry.outputChannels.size > 0) {
+    entry.outputChannels.clear();
+    notifyOutputChange(entry);
+  }
   if (entry.progressItems.size > 0) {
     entry.progressItems.clear();
     notifyProgress(entry.ownerId);
@@ -679,15 +829,115 @@ async function handleApiCall(
     }
     case "notify": {
       requireCapability(entry, "notifications");
-      entry.onNotification({
-        extensionId: entry.info.id,
-        scope: entry.info.scope,
-        message: String(args.message ?? "").slice(
-          0,
-          MAX_NOTIFICATION_CHARS,
-        ),
+      const severity =
+        args.severity === "warning" || args.severity === "error"
+          ? args.severity
+          : "information";
+      const message = String(args.message ?? "").slice(
+        0,
+        MAX_NOTIFICATION_CHARS,
+      );
+      const actions = asNotificationActions(entry, args.actions);
+      if (actions.length === 0) {
+        entry.onNotification({
+          id: 0,
+          extensionId: entry.info.id,
+          scope: entry.info.scope,
+          severity,
+          message,
+          actions,
+        });
+        return null;
+      }
+      if (
+        entry.pendingNotifications.size >=
+        MAX_PENDING_NOTIFICATIONS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `ボタン付き通知は拡張ごとに最大 ${MAX_PENDING_NOTIFICATIONS_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const id = nextNotificationId;
+      nextNotificationId += 1;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          settleNotification(entry, id, null);
+        }, NOTIFICATION_TIMEOUT_MS);
+        timer.unref();
+        entry.pendingNotifications.set(id, { actions, resolve, timer });
+        try {
+          entry.onNotification({
+            id,
+            extensionId: entry.info.id,
+            scope: entry.info.scope,
+            severity,
+            message,
+            actions,
+          });
+        } catch {
+          settleNotification(entry, id, null);
+        }
       });
-      return null;
+    }
+    case "output.create": {
+      requireCapability(entry, "output");
+      if (
+        entry.outputChannels.size >= MAX_OUTPUT_CHANNELS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `出力チャンネルは拡張ごとに最大 ${MAX_OUTPUT_CHANNELS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const requested = sanitizeStatusBarText(
+        args.name,
+        MAX_OUTPUT_NAME_CHARS,
+      ).trim();
+      const id = `output-${entry.nextOutputId}`;
+      entry.nextOutputId += 1;
+      const channel: ExtensionOutputChannel = {
+        id,
+        name: requested === "" ? entry.info.id : requested,
+        text: "",
+        visible: false,
+      };
+      entry.outputChannels.set(id, channel);
+      notifyOutputChange(entry);
+      return { id: channel.id, name: channel.name };
+    }
+    case "output.append": {
+      requireCapability(entry, "output");
+      const channel = requireOwnedOutputChannel(entry, args.id);
+      const text = sanitizeOutputText(args.text);
+      if (text.length > MAX_OUTPUT_APPEND_CHARS) {
+        throw new Error("出力チャンネルへ書く文字列が長すぎます。");
+      }
+      channel.text = trimOutputText(
+        channel.text + text + (args.newLine === true ? "\n" : ""),
+      );
+      notifyOutputChange(entry);
+      return true;
+    }
+    case "output.clear": {
+      requireCapability(entry, "output");
+      const channel = requireOwnedOutputChannel(entry, args.id);
+      channel.text = "";
+      notifyOutputChange(entry);
+      return true;
+    }
+    case "output.show":
+    case "output.hide": {
+      requireCapability(entry, "output");
+      const channel = requireOwnedOutputChannel(entry, args.id);
+      channel.visible = method === "output.show";
+      notifyOutputChange(entry);
+      return true;
+    }
+    case "output.dispose": {
+      requireCapability(entry, "output");
+      const channel = requireOwnedOutputChannel(entry, args.id);
+      entry.outputChannels.delete(channel.id);
+      notifyOutputChange(entry);
+      return true;
     }
     case "workspace.readFile": {
       requireCapability(entry, "workspace.read");
@@ -1120,6 +1370,7 @@ export async function startExtension(options: {
   onQuickPick?: (request: ExtensionQuickPickRequest | null) => void;
   onInputBox?: (request: ExtensionInputBoxRequest | null) => void;
   onProgress?: (items: ExtensionProgressItem[]) => void;
+  onOutputChange?: (change: ExtensionOutputChange) => void;
   services?: ExtensionHostServices;
 }): Promise<ExtensionHostState> {
   const { info } = options;
@@ -1149,6 +1400,8 @@ export async function startExtension(options: {
     statusBarItems: new Map(),
     eventSubscriptions: new Map(),
     nextStatusBarId: 1,
+    outputChannels: new Map(),
+    nextOutputId: 1,
     services: options.services ?? null,
     logs: [],
     error: null,
@@ -1160,6 +1413,8 @@ export async function startExtension(options: {
     onQuickPick: options.onQuickPick ?? null,
     onInputBox: options.onInputBox ?? null,
     onProgress: options.onProgress ?? null,
+    onOutputChange: options.onOutputChange ?? (() => {}),
+    pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
     pendingQuickPick: null,
@@ -1473,6 +1728,40 @@ export function cancelProgress(ownerId: number, progressId: number): boolean {
   return false;
 }
 
+/**
+ * 💡 通知ボタンの選択を受け取る。所有ウィンドウからだけ受け付け、
+ * 💡 実行できるのは通知に結び付いた宣言済みコマンドだけ。
+ * 💡 actionIndex が null なら閉じたものとして扱う。
+ */
+export async function resolveNotification(
+  ownerId: number,
+  notificationId: number,
+  actionIndex: number | null,
+): Promise<boolean> {
+  for (const entry of running.values()) {
+    if (entry.ownerId !== ownerId) continue;
+    const pending = entry.pendingNotifications.get(notificationId);
+    if (pending === undefined) continue;
+    if (actionIndex === null) {
+      return settleNotification(entry, notificationId, null);
+    }
+    if (
+      !Number.isInteger(actionIndex) ||
+      actionIndex < 0 ||
+      actionIndex >= pending.actions.length
+    ) {
+      return false;
+    }
+    const action = pending.actions[actionIndex];
+    // 💡 実行直前にも宣言済みかを再検証する。
+    const command = asDeclaredCommand(entry, action.command, "通知のボタン");
+    settleNotification(entry, notificationId, { ...action, command });
+    await invokeExtensionCommand(entry.info.scope, entry.info.id, command);
+    return true;
+  }
+  return false;
+}
+
 /** 💡 拡張の現在の実行状態を返す。 */
 export function stateOf(key: string, enabled: boolean): ExtensionHostState {
   const entry = running.get(key);
@@ -1487,6 +1776,11 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
       : [],
     progressItems: entry
       ? [...entry.progressItems.values()].map((item) => ({ ...item }))
+      : [],
+    outputChannels: entry
+      ? [...entry.outputChannels.values()].map((channel) => ({
+          ...channel,
+        }))
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],
     error: entry?.error ?? lastErrors.get(key) ?? null,

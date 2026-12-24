@@ -157,6 +157,7 @@ export type ExtensionHostState = {
   debugging: boolean;
   statusBarItems: ExtensionStatusBarItem[];
   progressItems: ExtensionProgressItem[];
+  outputChannels: ExtensionOutputChannel[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -206,10 +207,26 @@ export type ExtensionStatusBarChange = {
   items: ExtensionStatusBarItem[];
 };
 
-export type ExtensionNotification = {
+export type ExtensionOutputChannel = {
+  id: string;
+  name: string;
+  text: string;
+  visible: boolean;
+};
+
+export type ExtensionOutputChange = {
   extensionId: string;
   scope: "user" | "workspace";
+  channels: ExtensionOutputChannel[];
+};
+
+export type ExtensionNotification = {
+  id: number;
+  extensionId: string;
+  scope: "user" | "workspace";
+  severity: "information" | "warning" | "error";
   message: string;
+  actions: { title: string; command: string }[];
 };
 
 export type ExtensionsListResult = {
@@ -454,6 +471,18 @@ const api = {
     ): (() => void) => subscribe("extensions:progress", callback),
     cancelProgress: (progressId: number): Promise<boolean> =>
       ipcRenderer.invoke("extensions:progressCancel", progressId),
+    onOutputChange: (
+      callback: (event: ExtensionOutputChange) => void,
+    ): (() => void) => subscribe("extensions:output", callback),
+    notificationResult: (
+      notificationId: number,
+      actionIndex: number | null,
+    ): Promise<boolean> =>
+      ipcRenderer.invoke(
+        "extensions:notificationResult",
+        notificationId,
+        actionIndex,
+      ),
   },
   settings: {
     get: (): Promise<SettingsLoadResult> => ipcRenderer.invoke("settings:get"),

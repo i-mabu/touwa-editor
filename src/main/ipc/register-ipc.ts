@@ -35,6 +35,7 @@ import {
   invokeStatusBarItem,
   cancelProgress,
   resolveInputBox,
+  resolveNotification,
   resolveQuickPick,
   loadEnabledExtensions,
   saveEnabledExtensions,
@@ -45,6 +46,8 @@ import {
   type ExtensionBreakpoint,
   type ExtensionHostServices,
   type ExtensionInputBoxRequest,
+  type ExtensionNotification,
+  type ExtensionOutputChange,
   type ExtensionProgressItem,
   type ExtensionQuickPickRequest,
   type ExtensionStatusBarChange,
@@ -554,11 +557,7 @@ export function registerIpc(options: { userDataPath: string }): void {
       extensionDir,
       workspaceRoot: stateFor(sender).root,
       ownerId: sender.id,
-      onNotification: (notification: {
-        extensionId: string;
-        scope: "user" | "workspace";
-        message: string;
-      }) => {
+      onNotification: (notification: ExtensionNotification) => {
         if (!sender.isDestroyed()) {
           sender.send("extensions:notification", notification);
         }
@@ -581,6 +580,11 @@ export function registerIpc(options: { userDataPath: string }): void {
       onProgress: (items: ExtensionProgressItem[]) => {
         if (!sender.isDestroyed()) {
           sender.send("extensions:progress", items);
+        }
+      },
+      onOutputChange: (change: ExtensionOutputChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:output", change);
         }
       },
       services: extensionServices(sender),
@@ -749,6 +753,34 @@ export function registerIpc(options: { userDataPath: string }): void {
         event.sender.id,
         requestId,
         value as string | null,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:notificationResult",
+    async (event, notificationId: unknown, actionIndex: unknown) => {
+      if (
+        typeof notificationId !== "number" ||
+        !Number.isInteger(notificationId) ||
+        notificationId < 1
+      ) {
+        throw new Error("Invalid notification id.");
+      }
+      if (
+        actionIndex !== null &&
+        (typeof actionIndex !== "number" ||
+          !Number.isInteger(actionIndex) ||
+          actionIndex < 0 ||
+          actionIndex > 3)
+      ) {
+        throw new Error("Invalid notification action.");
+      }
+      // 💡 実行できるのは通知に結び付いた宣言済みコマンドだけ。
+      return resolveNotification(
+        event.sender.id,
+        notificationId,
+        actionIndex as number | null,
       );
     },
   );

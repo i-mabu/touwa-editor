@@ -8,6 +8,8 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   ExtensionNotification,
+  ExtensionOutputChange,
+  ExtensionOutputChannel,
   ExtensionsListResult,
 } from "./types.ts";
 
@@ -25,6 +27,13 @@ type ExtensionsPanelProps = {
   ) => Promise<unknown>;
   onNotification: (
     callback: (event: ExtensionNotification) => void,
+  ) => () => void;
+  onNotificationResult: (
+    notificationId: number,
+    actionIndex: number | null,
+  ) => Promise<boolean>;
+  onOutputChange: (
+    callback: (event: ExtensionOutputChange) => void,
   ) => () => void;
 };
 
@@ -51,10 +60,17 @@ export function ExtensionsPanel({
   onSetEnabled,
   onRunCommand,
   onNotification,
+  onNotificationResult,
+  onOutputChange,
 }: ExtensionsPanelProps) {
   const [result, setResult] = useState<ExtensionsListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notifications, setNotifications] = useState<string[]>([]);
+  const [notifications, setNotifications] = useState<
+    ExtensionNotification[]
+  >([]);
+  const [outputByExtension, setOutputByExtension] = useState<
+    Record<string, ExtensionOutputChannel[]>
+  >({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const startedRef = useRef(false);
 
@@ -77,12 +93,38 @@ export function ExtensionsPanel({
   useEffect(
     () =>
       onNotification((event) => {
-        setNotifications((current) =>
-          [`${event.extensionId}: ${event.message}`, ...current].slice(0, 20),
-        );
+        setNotifications((current) => [event, ...current].slice(0, 20));
       }),
     [onNotification],
   );
+
+  useEffect(
+    () =>
+      onOutputChange((event) => {
+        setOutputByExtension((current) => ({
+          ...current,
+          [`${event.scope}:${event.extensionId}`]: event.channels,
+        }));
+      }),
+    [onOutputChange],
+  );
+
+  // 💡 通知ボタンは Main 側で宣言済みコマンドだけを実行する。
+  const answerNotification = async (
+    notification: ExtensionNotification,
+    actionIndex: number | null,
+  ): Promise<void> => {
+    setNotifications((current) =>
+      current.filter((entry) => entry !== notification),
+    );
+    if (notification.id === 0) return;
+    setError(null);
+    try {
+      await onNotificationResult(notification.id, actionIndex);
+    } catch (answerError) {
+      setError(errorMessage(answerError));
+    }
+  };
 
   // 💡 有効化・無効化は明示操作のみ。既定では拡張コードは実行されない。
   const toggleEnabled = async (
@@ -112,7 +154,17 @@ export function ExtensionsPanel({
       const value = await onRunCommand(scope, id, command);
       if (value !== null && value !== undefined) {
         setNotifications((current) =>
-          [`${id}: ${String(value)}`, ...current].slice(0, 20),
+          [
+            {
+              id: 0,
+              extensionId: id,
+              scope,
+              severity: "information" as const,
+              message: String(value),
+              actions: [],
+            },
+            ...current,
+          ].slice(0, 20),
         );
       }
     } catch (runError) {
@@ -264,6 +316,17 @@ export function ExtensionsPanel({
                 .join(" / ")}
             </p>
           )}
+          {(
+            outputByExtension[`${extension.scope}:${extension.id}`] ??
+            extension.host.outputChannels
+          )
+            .filter((channel) => channel.visible || channel.text !== "")
+            .map((channel) => (
+              <div key={channel.id} className="extension-output">
+                <p className="muted">出力: {channel.name}</p>
+                <pre className="extension-logs">{channel.text}</pre>
+              </div>
+            ))}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}
@@ -304,9 +367,31 @@ export function ExtensionsPanel({
         <>
           <h3 className="section-title">拡張からの通知</h3>
           {notifications.map((notification, position) => (
-            <p key={position} className="info-text">
-              {notification}
-            </p>
+            <div
+              key={`${notification.id}-${position}`}
+              className={`extension-notification extension-notification-${notification.severity}`}
+            >
+              <p className="info-text">
+                {notification.extensionId}: {notification.message}
+              </p>
+              <span className="extension-notification-actions">
+                {notification.actions.map((action, actionIndex) => (
+                  <button
+                    key={`${action.command}-${actionIndex}`}
+                    onClick={() =>
+                      void answerNotification(notification, actionIndex)
+                    }
+                  >
+                    {action.title}
+                  </button>
+                ))}
+                <button
+                  onClick={() => void answerNotification(notification, null)}
+                >
+                  閉じる
+                </button>
+              </span>
+            </div>
           ))}
         </>
       )}

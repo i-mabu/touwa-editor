@@ -238,6 +238,95 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     }
   };
 
+  const checkNotificationActions = (actions) => {
+    if (actions.length === 0) return [];
+    requireCapability("commands");
+    return actions.map((action) => {
+      if (!action || typeof action !== "object") {
+        throw new Error("通知のボタンには title と command が必要です。");
+      }
+      const title = String(action.title ?? "").trim();
+      const command = action.command;
+      if (
+        title === "" ||
+        typeof command !== "string" ||
+        !declaredCommands.has(command)
+      ) {
+        throw new Error(
+          "通知のボタンのコマンドは、マニフェストに宣言済みのコマンドだけを指定できます。",
+        );
+      }
+      return { title, command };
+    });
+  };
+
+  const showMessage = (severity, message, actions) => {
+    requireCapability("notifications");
+    return callApi("notify", {
+      severity,
+      message: String(message),
+      actions: checkNotificationActions(actions),
+    });
+  };
+
+  const createOutputChannel = async (nameOrOptions) => {
+    requireCapability("output");
+    const name =
+      typeof nameOrOptions === "string"
+        ? nameOrOptions
+        : nameOrOptions &&
+            typeof nameOrOptions === "object" &&
+            nameOrOptions.name !== undefined
+          ? String(nameOrOptions.name)
+          : "";
+    const info = await callApi("output.create", { name });
+    let disposed = false;
+    const requireAlive = () => {
+      requireCapability("output");
+      if (disposed) {
+        throw new Error("破棄済みの出力チャンネルは使えません。");
+      }
+    };
+    return Object.freeze({
+      id: info.id,
+      name: info.name,
+      append: (text) => {
+        requireAlive();
+        return callApi("output.append", {
+          id: info.id,
+          text: String(text),
+          newLine: false,
+        });
+      },
+      appendLine: (text) => {
+        requireAlive();
+        return callApi("output.append", {
+          id: info.id,
+          text: String(text),
+          newLine: true,
+        });
+      },
+      clear: () => {
+        requireAlive();
+        return callApi("output.clear", { id: info.id });
+      },
+      show: () => {
+        requireAlive();
+        return callApi("output.show", { id: info.id });
+      },
+      hide: () => {
+        requireAlive();
+        return callApi("output.hide", { id: info.id });
+      },
+      dispose: async () => {
+        requireCapability("output");
+        if (disposed) return false;
+        disposed = true;
+        return callApi("output.dispose", { id: info.id });
+      },
+    });
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -270,10 +359,14 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       },
     }),
     window: Object.freeze({
-      showInformationMessage: (message) => {
-        requireCapability("notifications");
-        return callApi("notify", { message: String(message) });
-      },
+      showInformationMessage: (message, ...actions) =>
+        showMessage("information", message, actions),
+      showWarningMessage: (message, ...actions) =>
+        showMessage("warning", message, actions),
+      showErrorMessage: (message, ...actions) =>
+        showMessage("error", message, actions),
+      createOutputChannel: (nameOrOptions) =>
+        createOutputChannel(nameOrOptions),
       createStatusBarItem: (options) => createStatusBarItem(options),
       showQuickPick: (items, options) => {
         requireCapability("quickpick");

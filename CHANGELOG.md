@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.11.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.4.0`）: `output` 権限に対応する `touwa.window.createOutputChannel(name)`（戻り値の `append(text)` / `appendLine(text)` / `clear()` / `show()` / `hide()` / `dispose()`、拡張ごとに最大4個）と、通知の操作（`touwa.window.showInformationMessage(message, ...actions)` / `showWarningMessage` / `showErrorMessage`、ボタンは `{ title, command }` で最大4個、選ぶと `{ title, command }`、閉じると `null` を返す）を追加
+- 拡張パネルへ出力チャンネルの表示（拡張ごとに分離）と、重要度つき通知・ボタン・閉じる操作を追加
+
+### Changed
+
+- 出力は拡張ごとに分離し、1回の書き込みは1万文字まで、保持は5万文字まで（超過分は古い行から落とす）。制御文字（改行・タブ以外）は除去し、自分が作成したチャンネルだけ操作でき、無効化・ホスト終了で消える
+- 通知ボタンで実行できるのは、マニフェストに宣言済みで `commands` 権限も宣言したコマンドだけ。実行直前にも Main 側で再検証し、所有ウィンドウ以外からの操作は拒否する。ボタン付き通知は拡張ごとに最大4件で、無効化・ホスト終了・120秒経過で閉じたものとして扱う
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.10.0] - 2026-12-24
 
 ### Added

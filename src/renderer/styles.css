@@ -770,6 +770,30 @@ button.problem-row:hover:not(:disabled) {
   color: var(--touwa-error);
 }
 
+.extension-output {
+  margin: 6px 0;
+}
+
+.extension-notification {
+  border: 1px solid var(--touwa-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.extension-notification-warning {
+  border-color: var(--touwa-warning);
+}
+
+.extension-notification-error {
+  border-color: var(--touwa-error);
+}
+
+.extension-notification-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
 /*
  * 📌 Editor area
  */

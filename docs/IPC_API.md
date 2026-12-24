@@ -60,7 +60,9 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | `extensions:list` | なし                                              | `ExtensionsListResult` | ユーザーフォルダー + `.touwa/extensions` を走査。現在の本体版・拡張API版、各拡張の互換状態・理由、Extension Host の実行状態（`host`）を含む。有効化済み拡張は自動起動 |
 | `extensions:setEnabled` | `scope, id, enabled` | `ExtensionsListResult` | 明示的な有効化／無効化。有効化時は互換・権限・入口を検証して Extension Host を起動し、状態を保存 |
 | `extensions:runCommand` | `scope, id, command` | コマンドの戻り値 | 起動済み拡張の登録済みコマンドを実行 |
-| `extensions:notification`（イベント） | `ExtensionNotification` | — | 拡張の `window.showInformationMessage` を所有ウィンドウへ配信 |
+| `extensions:notification`（イベント） | `ExtensionNotification` | — | 拡張の通知（重要度・ボタンつき）を所有ウィンドウへ配信 |
+| `extensions:notificationResult` | `notificationId, actionIndex \| null` | `boolean` | 通知ボタンの選択を返す。`null` は閉じる。実行できるのは通知に結び付いたマニフェスト宣言済みコマンドだけで、所有ウィンドウ以外は拒否 |
+| `extensions:output`（イベント） | `ExtensionOutputChange` | — | 出力チャンネルの現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:statusBar`（イベント） | `ExtensionStatusBarChange` | — | 拡張のステータスバー項目の現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:runStatusBarItem` | `scope, id, itemId` | コマンドの戻り値 | ステータスバー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを実行し、所有ウィンドウ以外は拒否 |
 | `extensions:quickPick`（イベント） | `ExtensionQuickPickRequest \| null` | — | クイックピックの表示要求を所有ウィンドウへ配信（候補の表示文字列のみ、`value` は含まない）。`null` で閉じる |

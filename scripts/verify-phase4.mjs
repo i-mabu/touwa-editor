@@ -51,6 +51,9 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "showQuickPick",
   "showInputBox",
   "withProgress",
+  "createOutputChannel",
+  "showWarningMessage",
+  "showErrorMessage",
   "onDidSaveTextDocument",
   "onDidChangeWorkspace",
 ]);
@@ -72,6 +75,8 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "progress",
   "resolveInputBox",
   "cancelProgress",
+  "output",
+  "resolveNotification",
   "emitExtensionEvent",
   "ExtensionHostServices",
 ]);
@@ -89,6 +94,8 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:inputBoxResult",
   "extensions:progress",
   "extensions:progressCancel",
+  "extensions:output",
+  "extensions:notificationResult",
   "settings:get",
   "settings:set",
 ]);

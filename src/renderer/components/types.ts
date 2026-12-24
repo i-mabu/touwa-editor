@@ -16,6 +16,8 @@ export type {
   ExtensionHostState,
   ExtensionInfo,
   ExtensionNotification,
+  ExtensionOutputChange,
+  ExtensionOutputChannel,
   ExtensionStatusBarChange,
   ExtensionStatusBarItem,
   ExtensionsListResult,

@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.3.0");
+  assert.equal(EXTENSION_API_VERSION, "1.4.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -178,6 +178,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "quickpick",
       "inputbox",
       "progress",
+      "output",
     ],
   );
   assert.deepEqual(
@@ -197,6 +198,12 @@ test("extension API version is independent and capabilities are catalogued", () 
       (capability) => capability.since === "1.3.0",
     ).map((capability) => capability.id),
     ["inputbox", "progress"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.4.0",
+    ).map((capability) => capability.id),
+    ["output"],
   );
 });
 
@@ -232,7 +239,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.3\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.4\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -436,6 +443,7 @@ import {
   invokeStatusBarItem,
   loadEnabledExtensions,
   resolveInputBox,
+  resolveNotification,
   resolveQuickPick,
   resolveExtensionEntry,
   saveEnabledExtensions,
@@ -1374,5 +1382,205 @@ test("input box and progress are capability gated", async () => {
     );
   } finally {
     stopExtension("user", "noinput-ext");
+  }
+});
+
+test("output channel and notification actions run declared commands", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "output-ext",
+    version: "1.0.0",
+    apiVersion: "^1.4.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "output.write", title: "Write" },
+        { command: "output.ask", title: "Ask" },
+        { command: "output.dismiss", title: "Dismiss" },
+        { command: "output.bad", title: "Bad" },
+        { command: "output.opened", title: "Opened" },
+      ],
+    },
+    capabilities: ["commands", "notifications", "output"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let opened = 0;
+     exports.activate = () => {
+       touwa.commands.registerCommand("output.opened", async () => {
+         opened += 1;
+         return opened;
+       });
+       touwa.commands.registerCommand("output.write", async () => {
+         const channel = await touwa.window.createOutputChannel("ログ");
+         await channel.appendLine("first");
+         await channel.append("second");
+         await channel.show();
+         const other = await touwa.window.createOutputChannel({ name: "別" });
+         await other.appendLine("isolated");
+         await other.clear();
+         await other.dispose();
+         let disposedError = "";
+         try {
+           await other.appendLine("x");
+         } catch (error) {
+           disposedError = String(error);
+         }
+         return channel.name + ":" + disposedError;
+       });
+       touwa.commands.registerCommand("output.ask", async () => {
+         const picked = await touwa.window.showWarningMessage(
+           "開きますか",
+           { title: "開く", command: "output.opened" },
+         );
+         return picked === null ? "dismissed" : picked.title + ":" + opened;
+       });
+       touwa.commands.registerCommand("output.dismiss", async () => {
+         const picked = await touwa.window.showErrorMessage("失敗", {
+           title: "開く",
+           command: "output.opened",
+         });
+         return picked === null ? "dismissed" : "picked";
+       });
+       touwa.commands.registerCommand("output.bad", async () => {
+         await touwa.window.showInformationMessage("x", {
+           title: "悪意",
+           command: "output.undeclared",
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "output-ext",
+    "1.11.0",
+  );
+  const notifications = [];
+  const outputSnapshots = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 21,
+    onNotification: (notification) => notifications.push(notification),
+    onOutputChange: (change) => outputSnapshots.push(change),
+  });
+  const waitFor = async (predicate, label) => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const found = predicate();
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(label + " did not arrive");
+  };
+  try {
+    const written = await invokeExtensionCommand(
+      "user",
+      "output-ext",
+      "output.write",
+    );
+    assert.match(written, /^ログ:.*破棄済み/);
+    const channels = outputSnapshots.at(-1).channels;
+    assert.equal(channels.length, 1);
+    assert.equal(channels[0].name, "ログ");
+    assert.equal(channels[0].text, "first\nsecond");
+    assert.equal(channels[0].visible, true);
+
+    // 💡 ボタンは宣言済みコマンドだけを実行し、選択が拡張へ返る。
+    const asked = invokeExtensionCommand("user", "output-ext", "output.ask");
+    const warning = await waitFor(
+      () => notifications.find((entry) => entry.severity === "warning"),
+      "warning notification",
+    );
+    assert.deepEqual(warning.actions, [
+      { title: "開く", command: "output.opened" },
+    ]);
+    assert.equal(await resolveNotification(99, warning.id, 0), false);
+    assert.equal(await resolveNotification(21, warning.id, 5), false);
+    assert.equal(await resolveNotification(21, warning.id, 0), true);
+    assert.equal(await asked, "開く:1");
+
+    // 💡 閉じると null が返り、コマンドは実行されない。
+    const dismissed = invokeExtensionCommand(
+      "user",
+      "output-ext",
+      "output.dismiss",
+    );
+    const error = await waitFor(
+      () => notifications.find((entry) => entry.severity === "error"),
+      "error notification",
+    );
+    assert.equal(await resolveNotification(21, error.id, null), true);
+    assert.equal(await dismissed, "dismissed");
+
+    // 💡 宣言外コマンドのボタンは拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "output-ext", "output.bad"),
+      /宣言済み/,
+    );
+  } finally {
+    stopExtension("user", "output-ext");
+  }
+  // 💡 無効化で出力チャンネルは消える。
+  assert.deepEqual(outputSnapshots.at(-1).channels, []);
+});
+
+test("output channel and notification actions are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nooutput-ext",
+    version: "1.0.0",
+    apiVersion: "^1.4.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nooutput.write", title: "Write" },
+        { command: "nooutput.ask", title: "Ask" },
+      ],
+    },
+    capabilities: ["commands", "notifications"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nooutput.write", async () => {
+         await touwa.window.createOutputChannel("x");
+         return "written";
+       });
+       touwa.commands.registerCommand("nooutput.ask", async () => {
+         await touwa.window.showInformationMessage("x", {
+           title: "実行",
+           command: "nooutput.write",
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nooutput-ext",
+    "1.11.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 22,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nooutput-ext", "nooutput.write"),
+      /output/,
+    );
+  } finally {
+    stopExtension("user", "nooutput-ext");
   }
 });

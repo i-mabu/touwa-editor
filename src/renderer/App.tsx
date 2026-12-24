@@ -1363,6 +1363,15 @@ export default function App() {
                 onNotification={(callback) =>
                   window.touwa.extensions.onNotification(callback)
                 }
+                onNotificationResult={(notificationId, actionIndex) =>
+                  window.touwa.extensions.notificationResult(
+                    notificationId,
+                    actionIndex,
+                  )
+                }
+                onOutputChange={(callback) =>
+                  window.touwa.extensions.onOutputChange(callback)
+                }
               />
             )}
             {pane === "settings" && (
