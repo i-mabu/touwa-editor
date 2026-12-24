@@ -8,6 +8,16 @@
 
 - 開発依存（electron-builder配下）の脆弱性対応: `tar` 7.5.24→8.2.0、`minimatch` 9.0.9 / 10.2.6→11.0.22、`semver` 7.7.4→7.8.6 を `package.json` のスコープ付き `overrides`（app-builder-lib / @electron/universal / node-gyp 配下のみ）で固定。本番依存に脆弱性はなく、対象はいずれもビルド時のみの間接依存。OSV照会で脆弱性0件を確認
 
+## [1.73.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.66.0`）: `workbench.responseLimitInfo` 権限に対応する応答制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動の制限情報）で次に来る応答側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、応答の情報（`workbench.responseInfo`）とは分離した。`touwa.responseLimitInfo.getAll(options?)` は拡張の応答制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.responseLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.responseLimitInfo.getSelf()` はこの拡張自身の応答待ち状態・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseResponseInfo, canUseResponseLimitInfo, ruleCount, categoryCount, invokeTimeoutMs, pendingInvokeCount, pendingEditorRequestCount, pendingNotificationCount, pendingModalCount, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則はコマンド実行・プロバイダー・エディター要求とモーダルの待ち時間、同時応答待ち・通知とモーダル・同時実行タスクの上限、ワークベンチ操作・エディター要求・検索と言語要求・提供取得とイベントの頻度、無効化とホスト終了での打ち切り・ワークスペース切替と不正な応答、参照の頻度と入力検証、自身の状態と件数のみ・参照のみで、応答の本文や他の拡張の状態は返さない。参照のみで応答条件は変更できない。権限カタログは86件
+
+### Changed
+
+- 応答制限まわりの上限（応答まわりの規則・分類・待ち時間と同時件数と頻度と打ち切りの件数・実行とプロバイダーとエディター要求とモーダルの待ち時間・同時応答待ちと通知とモーダルと同時実行タスクの上限・操作と要求と検索と言語と提供と監視と Webview の頻度・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/response-limit-info.ts` へ集約し、応答・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。応答の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.73.0`・拡張API `~1.66.0` / `1.66.x` へ追随
+
 ## [1.72.0] - 2026-12-25
 
 ### Added

@@ -95,7 +95,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.activationLimitInfo` 権限の拡張の起動制限まわりの規則と自身の宣言・登録の件数の参照、拡張API `1.63.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.isolationLimitInfo` 権限の拡張の隔離制限まわりの規則と自身の隔離の形・宣言・登録の件数の参照、拡張API `1.64.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.startupLimitInfo` 権限の拡張の起動（startup）制限まわりの規則と自身の起動状態・宣言・登録・ログの件数の参照、拡張API `1.65.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.65.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.responseLimitInfo` 権限の拡張の応答制限まわりの規則と自身の応答待ち状態・宣言・登録の件数の参照、拡張API `1.66.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.66.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

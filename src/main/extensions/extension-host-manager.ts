@@ -285,6 +285,15 @@ import {
   type ResponseRuleInfo,
 } from "../../shared/response-info.ts";
 import {
+  RESPONSE_LIMIT_CATEGORY_VALUES,
+  RESPONSE_LIMIT_LIMITS,
+  RESPONSE_LIMIT_RULES,
+  RESPONSE_LIMIT_RULE_FIELDS,
+  responseLimitRuleForId,
+  type ResponseLimitCategoryId,
+  type ResponseLimitRuleInfo,
+} from "../../shared/response-limit-info.ts";
+import {
   FILE_OPERATION_CATEGORY_VALUES,
   FILE_OPERATION_LIMITS,
   FILE_OPERATION_RULES,
@@ -3223,6 +3232,52 @@ export type ExtensionStartupLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 応答制限まわりの規則の一覧。 */
+export type ExtensionResponseLimitRuleListResult = {
+  rules: ResponseLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 応答制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionResponseLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: ResponseLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 応答制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionResponseLimitCounts = {
+  total: number;
+  byCategory: Record<ResponseLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の応答待ち状態と宣言・登録の件数。他の拡張の
+ * 💡 状態は含めない。参照のみで応答条件や上限は変更できない。
+ */
+export type ExtensionResponseLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseResponseInfo: boolean;
+  canUseResponseLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  invokeTimeoutMs: number;
+  pendingInvokeCount: number;
+  pendingEditorRequestCount: number;
+  pendingNotificationCount: number;
+  pendingModalCount: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3706,8 +3761,10 @@ const MAX_ISOLATION_TEXT_CHARS = 512;
 const MAX_STARTUP_RULES_RETURNED = STARTUP_LIMIT_LIMITS.rulesReturned;
 const MAX_STARTUP_RULE_ID_CHARS = STARTUP_LIMIT_LIMITS.ruleIdChars;
 const MAX_STARTUP_TEXT_CHARS = 512;
-const MAX_RESPONSE_RULES_RETURNED = 100;
-const MAX_RESPONSE_RULE_ID_CHARS = 64;
+const MAX_RESPONSE_RULES_RETURNED =
+  RESPONSE_LIMIT_LIMITS.rulesReturned;
+const MAX_RESPONSE_RULE_ID_CHARS =
+  RESPONSE_LIMIT_LIMITS.ruleIdChars;
 const MAX_RESPONSE_TEXT_CHARS = 512;
 const MAX_STORAGE_RULES_RETURNED = 100;
 const MAX_STORAGE_RULE_ID_CHARS = 64;
@@ -3806,6 +3863,11 @@ const MAX_STARTUP_LIMIT_RULES_RETURNED =
 const MAX_STARTUP_LIMIT_RULE_ID_CHARS =
   STARTUP_LIMIT_LIMITS.ruleIdChars;
 const MAX_STARTUP_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_RESPONSE_LIMIT_RULES_RETURNED =
+  RESPONSE_LIMIT_LIMITS.rulesReturned;
+const MAX_RESPONSE_LIMIT_RULE_ID_CHARS =
+  RESPONSE_LIMIT_LIMITS.ruleIdChars;
+const MAX_RESPONSE_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -15393,6 +15455,167 @@ function getStartupLimitSelf(
   };
 }
 
+/** 💡 応答制限まわりの規則を公開用に整える。 */
+function asResponseLimitRuleInfo(
+  rule: ResponseLimitRuleInfo,
+): ResponseLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_RESPONSE_LIMIT_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_RESPONSE_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 応答制限まわりの規則の一覧上限を検証する。 */
+function responseLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_RESPONSE_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_RESPONSE_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `応答制限まわりの規則の上限は1〜${MAX_RESPONSE_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 応答制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで応答条件や上限は変更できない。
+ */
+function getResponseLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionResponseLimitRuleListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.responseLimitInfo");
+  const maxResults = responseLimitRuleListLimit(args.maxResults);
+  let category: ResponseLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = RESPONSE_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as ResponseLimitCategoryId)
+    ) {
+      throw new Error("応答制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ResponseLimitCategoryId;
+  }
+  const filtered = RESPONSE_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asResponseLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで応答制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getResponseLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ResponseLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.responseLimitInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_RESPONSE_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("応答制限まわりの規則のIDが不正です。");
+  }
+  const rule = responseLimitRuleForId(id.trim());
+  return rule === null ? null : asResponseLimitRuleInfo(rule);
+}
+
+/** 💡 応答制限まわりの形式と上限を返す。 */
+function getResponseLimitFormat(
+  entry: RunningExtension,
+): ExtensionResponseLimitFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.responseLimitInfo");
+  return {
+    fields: RESPONSE_LIMIT_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: RESPONSE_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_RESPONSE_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_RESPONSE_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 応答制限まわりの規則の件数を分類で集計する。 */
+function getResponseLimitCounts(
+  entry: RunningExtension,
+): ExtensionResponseLimitCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.responseLimitInfo");
+  const counts: ExtensionResponseLimitCounts = {
+    total: RESPONSE_LIMIT_RULES.length,
+    byCategory: {
+      timeout: 0, pending: 0, rate: 0, cancellation: 0,
+      request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of RESPONSE_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の応答待ち状態と宣言・登録の件数を返す。他の
+ * 💡 拡張の状態は返さない。参照のみで応答条件は変更できない。
+ */
+function getResponseLimitSelf(
+  entry: RunningExtension,
+): ExtensionResponseLimitSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.responseLimitInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseResponseInfo:
+      entry.info.capabilities.includes("workbench.responseInfo"),
+    canUseResponseLimitInfo: entry.info.capabilities.includes(
+      "workbench.responseLimitInfo",
+    ),
+    ruleCount: RESPONSE_LIMIT_LIMITS.ruleCount,
+    categoryCount: RESPONSE_LIMIT_LIMITS.categoryCount,
+    invokeTimeoutMs: RESPONSE_LIMIT_LIMITS.invokeTimeoutMs,
+    pendingInvokeCount: entry.pendingInvokes.size,
+    pendingEditorRequestCount: entry.pendingEditorRequests.size,
+    pendingNotificationCount: entry.pendingNotifications.size,
+    pendingModalCount:
+      (entry.pendingQuickPick === null ? 0 : 1) +
+      (entry.pendingInputBox === null ? 0 : 1),
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -17396,6 +17619,21 @@ async function handleApiCall(
     }
     case "workbench.getStartupLimitSelf": {
       return getStartupLimitSelf(entry);
+    }
+    case "workbench.getResponseLimitRules": {
+      return getResponseLimitRules(entry, args);
+    }
+    case "workbench.getResponseLimitRule": {
+      return getResponseLimitRule(entry, args);
+    }
+    case "workbench.getResponseLimitFormat": {
+      return getResponseLimitFormat(entry);
+    }
+    case "workbench.getResponseLimitCounts": {
+      return getResponseLimitCounts(entry);
+    }
+    case "workbench.getResponseLimitSelf": {
+      return getResponseLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
