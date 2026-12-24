@@ -324,6 +324,15 @@ import {
   type ConfigurationSecretsRuleInfo,
 } from "../../shared/configuration-secrets-info.ts";
 import {
+  COMMAND_CATEGORY_VALUES,
+  COMMAND_LIMITS,
+  COMMAND_RULES,
+  COMMAND_RULE_FIELDS,
+  commandRuleForId,
+  type CommandCategoryId,
+  type CommandRuleInfo,
+} from "../../shared/command-info.ts";
+import {
   TASK_EXECUTION_CATEGORY_VALUES,
   TASK_EXECUTION_LIMITS,
   TASK_EXECUTION_RULES,
@@ -2604,6 +2613,47 @@ export type ExtensionConfigurationSecretsSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 コマンド制限まわりの規則の一覧。 */
+export type ExtensionCommandListResult = {
+  rules: CommandRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 コマンド制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionCommandFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: CommandCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 コマンド制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionCommandCounts = {
+  total: number;
+  byCategory: Record<CommandCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のコマンド状況。コマンドID・表示名・引数の値・
+ * 💡 他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionCommandSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canRegisterCommands: boolean;
+  canExecuteWorkbenchCommands: boolean;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  unregisteredCommandCount: number;
+  workbenchCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2979,8 +3029,8 @@ const MAX_KEYBINDING_REGISTRATIONS_PER_EXTENSION = 4;
 const MAX_KEYBINDINGS_PER_REGISTRATION = 50;
 const MAX_KEYBINDINGS_PER_EXTENSION = 100;
 const MAX_KEYBINDING_KEY_CHARS = 64;
-const MAX_KEYBINDING_ARGS = 8;
-const MAX_KEYBINDING_ARG_CHARS = 1024;
+const MAX_KEYBINDING_ARGS = COMMAND_LIMITS.keybindingArgs;
+const MAX_KEYBINDING_ARG_CHARS = COMMAND_LIMITS.keybindingArgChars;
 const MAX_THEME_REGISTRATIONS_PER_EXTENSION = 4;
 const MAX_THEMES_PER_REGISTRATION = 20;
 const MAX_THEMES_PER_EXTENSION = 50;
@@ -3125,6 +3175,9 @@ const MAX_WEBVIEW_RULE_TEXT_CHARS = 512;
 const MAX_CONFIGURATION_SECRETS_RULES_RETURNED = 100;
 const MAX_CONFIGURATION_SECRETS_RULE_ID_CHARS = 64;
 const MAX_CONFIGURATION_SECRETS_RULE_TEXT_CHARS = 512;
+const MAX_COMMAND_RULES_RETURNED = 100;
+const MAX_COMMAND_RULE_ID_CHARS = 64;
+const MAX_COMMAND_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -12935,6 +12988,159 @@ async function getConfigurationSecretsSelf(
   };
 }
 
+/** 💡 コマンド制限まわりの規則を公開用に整える。 */
+function asCommandRuleInfo(rule: CommandRuleInfo): CommandRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_COMMAND_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_COMMAND_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 コマンド制限まわりの規則の一覧上限を検証する。 */
+function commandListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_COMMAND_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_COMMAND_RULES_RETURNED
+  ) {
+    throw new Error(
+      `コマンド制限まわりの規則の上限は1〜${MAX_COMMAND_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 コマンド制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getCommandRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionCommandListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.commandInfo");
+  const maxResults = commandListLimit(args.maxResults);
+  let category: CommandCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = COMMAND_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as CommandCategoryId)
+    ) {
+      throw new Error("コマンド制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as CommandCategoryId;
+  }
+  const filtered = COMMAND_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asCommandRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでコマンド制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getCommandRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): CommandRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.commandInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_COMMAND_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("コマンド制限まわりの規則のIDが不正です。");
+  }
+  const rule = commandRuleForId(id.trim());
+  return rule === null ? null : asCommandRuleInfo(rule);
+}
+
+/** 💡 コマンド制限まわりの形式と上限を返す。 */
+function getCommandFormat(
+  entry: RunningExtension,
+): ExtensionCommandFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.commandInfo");
+  return {
+    fields: COMMAND_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: COMMAND_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_COMMAND_RULES_RETURNED,
+    maxRuleIdChars: MAX_COMMAND_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 コマンド制限まわりの規則の件数を分類で集計する。 */
+function getCommandCounts(
+  entry: RunningExtension,
+): ExtensionCommandCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.commandInfo");
+  const counts: ExtensionCommandCounts = {
+    total: COMMAND_RULES.length,
+    byCategory: {
+      declaration: 0,
+      registration: 0,
+      execution: 0,
+      arguments: 0,
+      lifecycle: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of COMMAND_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のコマンド状況を返す。コマンドID・表示名・引数の値・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getCommandSelf(
+  entry: RunningExtension,
+): ExtensionCommandSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.commandInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canRegisterCommands: entry.info.capabilities.includes("commands"),
+    canExecuteWorkbenchCommands: entry.info.capabilities.includes(
+      "workbench.commands",
+    ),
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    unregisteredCommandCount: Math.max(
+      0,
+      entry.info.commands.length - entry.registeredCommands.size,
+    ),
+    workbenchCommandCount: COMMAND_LIMITS.workbenchCommands,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -14758,6 +14964,21 @@ async function handleApiCall(
     }
     case "workbench.getConfigurationSecretsSelf": {
       return getConfigurationSecretsSelf(entry);
+    }
+    case "workbench.getCommandRules": {
+      return getCommandRules(entry, args);
+    }
+    case "workbench.getCommandRule": {
+      return getCommandRule(entry, args);
+    }
+    case "workbench.getCommandFormat": {
+      return getCommandFormat(entry);
+    }
+    case "workbench.getCommandCounts": {
+      return getCommandCounts(entry);
+    }
+    case "workbench.getCommandSelf": {
+      return getCommandSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

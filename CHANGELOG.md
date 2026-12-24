@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.61.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.54.0`）: `workbench.commandInfo` 権限に対応するコマンド制限の情報APIを追加。`touwa.commandInfo.getAll(options?)` は拡張のコマンド制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.commandInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.commandInfo.getSelf()` はこの拡張自身のコマンド状況 `{ scope, ready, running, hasWorkspace, canRegisterCommands, canExecuteWorkbenchCommands, declaredCommandCount, registeredCommandCount, unregisteredCommandCount, workbenchCommandCount, capabilityCount }` を返す。規則はマニフェストでの宣言・宣言済みのみ登録・ステータスバー項目の指定、ハンドラーの登録・二重登録の拒否と破棄・Main 側での再検証、登録済みコマンドの実行・タイムアウト・本体コマンドの許可リスト・実行契機での再検証、キーバインド・ツリービュー項目・通知ボタンの引数、無効化・終了時の片付け、権限ごとの分離と所有で、コマンドID・表示名・引数の値・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは74件
+
+### Changed
+
+- コマンド制限まわりの上限（宣言件数・本体コマンド件数とID長・実行タイムアウト・引数の個数と文字数・通知ボタン数）を `src/shared/command-info.ts` へ集約し、マニフェスト・ワークベンチ・有効化・表示系の正本と同じ値を参照するよう統一。キーバインド引数の上限も同じ正本を参照。互換判定の情報の例を本体 `1.61.0`・拡張API `~1.54.0` / `1.54.x` へ追随
+
 ## [1.60.0] - 2026-12-24
 
 ### Added
