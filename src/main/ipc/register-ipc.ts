@@ -28,7 +28,20 @@ import {
   type DebugHandlers,
 } from "../debug/debug-service.ts";
 import { runDiagnostics } from "../diagnostics/diagnostics-service.ts";
-import { scanExtensions } from "../extensions/extensions-service.ts";
+import {
+  extensionKey,
+  invokeExtensionCommand,
+  loadEnabledExtensions,
+  saveEnabledExtensions,
+  startExtension,
+  stateOf,
+  stopExtension,
+  stopExtensionsForOwner,
+} from "../extensions/extension-host-manager.ts";
+import {
+  scanExtensions,
+  type ExtensionInfo,
+} from "../extensions/extensions-service.ts";
 import {
   commitChanges,
   discardChanges,
@@ -82,6 +95,10 @@ type SenderState = {
 export function registerIpc(options: { userDataPath: string }): void {
   const userSettingsPath = path.join(options.userDataPath, "settings.json");
   const userExtensionsDir = path.join(options.userDataPath, "extensions");
+  const enabledExtensionsPath = path.join(
+    options.userDataPath,
+    "extensions-enabled.json",
+  );
 
   const senders = new Map<number, SenderState>();
   const terminalOwners = new Map<string, number>();
@@ -115,6 +132,7 @@ export function registerIpc(options: { userDataPath: string }): void {
           }
         }
       }
+      stopExtensionsForOwner(senderId);
       if (debugOwner === senderId) {
         debugOwner = null;
         if (debugBackend === "dap") void dapDebugService.stop();
@@ -428,8 +446,9 @@ export function registerIpc(options: { userDataPath: string }): void {
     return stopTask(label);
   });
 
-  ipcMain.handle("extensions:list", async (event) => {
-    const state = stateFor(event.sender);
+  // 🧩 Extension Host: 明示的に有効化された拡張だけを子プロセスで実行する。
+  async function listExtensionsWithHostState(sender: WebContents) {
+    const state = stateFor(sender);
     const locations: { scope: "user" | "workspace"; dir: string }[] = [
       { scope: "user", dir: userExtensionsDir },
     ];
@@ -439,8 +458,111 @@ export function registerIpc(options: { userDataPath: string }): void {
         dir: path.join(state.root, ".touwa", "extensions"),
       });
     }
-    return scanExtensions(locations, app.getVersion());
-  });
+    const result = await scanExtensions(locations, app.getVersion());
+    const enabled = await loadEnabledExtensions(enabledExtensionsPath);
+    const extensions = [];
+    for (const info of result.extensions) {
+      const key = extensionKey(info.scope, info.id);
+      const isEnabled = enabled.has(key);
+      // 💡 以前に明示的に有効化された拡張は、再起動後も自動で起動する。
+      if (isEnabled && !stateOf(key, true).running) {
+        const base =
+          info.scope === "user"
+            ? userExtensionsDir
+            : path.join(state.root as string, ".touwa", "extensions");
+        try {
+          await startExtension({
+            info,
+            extensionDir: path.join(base, info.folder),
+            workspaceRoot: state.root,
+            ownerId: sender.id,
+            onNotification: (notification) => {
+              if (!sender.isDestroyed()) {
+                sender.send("extensions:notification", notification);
+              }
+            },
+          });
+        } catch {
+          // 💡 起動失敗は stateOf の error としてパネルへ表示する。
+        }
+      }
+      extensions.push({ ...info, host: stateOf(key, isEnabled) });
+    }
+    return { ...result, extensions };
+  }
+
+  function asExtensionRef(
+    scope: unknown,
+    id: unknown,
+  ): { scope: "user" | "workspace"; id: string } {
+    if (scope !== "user" && scope !== "workspace") {
+      throw new Error("Invalid extension scope.");
+    }
+    if (typeof id !== "string" || id.length === 0 || id.length > 256) {
+      throw new Error("Invalid extension id.");
+    }
+    return { scope, id };
+  }
+
+  ipcMain.handle("extensions:list", async (event) =>
+    listExtensionsWithHostState(event.sender),
+  );
+
+  ipcMain.handle(
+    "extensions:setEnabled",
+    async (event, scope: unknown, id: unknown, enabled: unknown) => {
+      const ref = asExtensionRef(scope, id);
+      if (typeof enabled !== "boolean") {
+        throw new Error("Invalid enabled flag.");
+      }
+      const sender = event.sender;
+      const state = stateFor(sender);
+      const key = extensionKey(ref.scope, ref.id);
+      const enabledSet = await loadEnabledExtensions(enabledExtensionsPath);
+      if (!enabled) {
+        enabledSet.delete(key);
+        await saveEnabledExtensions(enabledExtensionsPath, enabledSet);
+        stopExtension(ref.scope, ref.id);
+        return listExtensionsWithHostState(sender);
+      }
+      const listed = await listExtensionsWithHostState(sender);
+      const info = listed.extensions.find(
+        (candidate: ExtensionInfo) =>
+          candidate.scope === ref.scope && candidate.id === ref.id,
+      );
+      if (!info) throw new Error("拡張が見つかりません。");
+      const base =
+        ref.scope === "user"
+          ? userExtensionsDir
+          : path.join(requireRoot(sender), ".touwa", "extensions");
+      await startExtension({
+        info,
+        extensionDir: path.join(base, info.folder),
+        workspaceRoot: state.root,
+        ownerId: sender.id,
+        onNotification: (notification) => {
+          if (!sender.isDestroyed()) {
+            sender.send("extensions:notification", notification);
+          }
+        },
+      });
+      enabledSet.add(key);
+      await saveEnabledExtensions(enabledExtensionsPath, enabledSet);
+      return listExtensionsWithHostState(sender);
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:runCommand",
+    async (event, scope: unknown, id: unknown, command: unknown) => {
+      const ref = asExtensionRef(scope, id);
+      if (typeof command !== "string" || command.length > 256) {
+        throw new Error("Invalid command.");
+      }
+      stateFor(event.sender);
+      return invokeExtensionCommand(ref.scope, ref.id, command);
+    },
+  );
 
   ipcMain.handle("settings:get", async (event) =>
     getEffectiveSettings(userSettingsPath, stateFor(event.sender).root),

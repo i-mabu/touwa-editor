@@ -2,7 +2,7 @@
 
 拡張機能を作る人向けの案内です。
 
-> **注意**: 現在の Touwa Editor は拡張機能の**検出のみ**を行い、コードは実行されません。このガイドはマニフェストの書き方と、将来の Extension Host に向けた設計方針をまとめたものです。
+> **注意**: 拡張コードは既定では実行されません。利用者が拡張パネルで明示的に有効化した拡張だけが Extension Host で実行されます。
 
 ## 最小の拡張
 
@@ -12,6 +12,7 @@
 extensions/
   hello-ext/
     package.json
+    main.js
 ```
 
 ```json
@@ -21,7 +22,8 @@ extensions/
   "displayName": "Hello Extension",
   "description": "検出テスト用の最小拡張",
   "apiVersion": "^1.0.0",
-  "capabilities": ["commands"],
+  "main": "main.js",
+  "capabilities": ["commands", "notifications"],
   "contributes": {
     "commands": [{ "command": "helloExt.say", "title": "Hello を表示" }]
   }
@@ -34,14 +36,29 @@ extensions/
 
 - 現在の拡張APIは `1.0.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
-- `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになりますが、将来の Extension Host では明示宣言が前提になる可能性があります
+- `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
 
-## 設計方針（将来の Extension Host）
+## Extension Host の実行モデル
 
-- 拡張コードは専用のホストプロセスで実行し、エディタ本体（Main / Renderer）とは分離する
-- 拡張が使える API は `capabilities` で宣言した権限の範囲に限定し、宣言外の操作は拒否する
-- ワークスペース境界は本体と同じ検証をホスト側でも適用する
-- 拡張 API は本体版と独立にバージョニングし、起動前に `apiVersion` と `engines.touwa` の両方で互換を判定する（判定自体は実装済み）
+- 拡張コードは拡張ごとの専用ホストプロセス（子プロセス＋ `node:vm` 隔離、コード生成無効）で実行され、エディタ本体（Main / Renderer）とは分離されます
+- 拡張が使える API は `capabilities` で宣言した権限の範囲に限定され、宣言外の操作はホスト側と Main 側の両方で拒否されます
+- ワークスペース境界は本体と同じ検証が Main 側で適用されます
+- 拡張 API は本体版と独立にバージョニングされ、起動前に `apiVersion` と `engines.touwa` の両方で互換が判定されます。互換でない拡張・未知の権限を宣言する拡張は起動しません
+- 入口は `main` で宣言した拡張フォルダー内の `.js` / `.cjs` 単一ファイルで、`exports.activate(context)` を公開してください。`require` は `'touwa'` だけが使えます
 
-Extension Host 自体は未実装の設計であり、実装時に本ガイドを更新します。
+使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。
+
+`main.js` の例:
+
+```js
+const touwa = require("touwa");
+
+exports.activate = () => {
+  touwa.commands.registerCommand("helloExt.say", async () => {
+    await touwa.window.showInformationMessage("Hello!");
+  });
+};
+```
+
+拡張パネルで「有効化」を押すと起動し、コマンドの「実行」ボタンから試せます。

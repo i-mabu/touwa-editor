@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.6.0] - 2026-12-24
+
+### Added
+
+- Extension Host（拡張コードの実行基盤）: 拡張パネルで明示的に有効化した拡張だけを、拡張ごとの子プロセス＋ `node:vm` 隔離で実行。既定では拡張コードを実行せず、有効化状態はユーザーデータへ保存して再起動後も自動起動
+- 拡張API `touwa`（`require("touwa")` / グローバル `touwa`）: `commands.registerCommand`（マニフェスト宣言済みコマンドのみ）、`window.showInformationMessage`、`workspace.readFile` / `writeFile` / `listFiles`。いずれも宣言した権限（`commands` / `notifications` / `workspace.read` / `workspace.write`）の範囲内でのみ使え、判定は Main 側でも行う
+- 拡張パネルへ有効化／無効化ボタン、実行状態、登録済みコマンドの実行ボタン、拡張からの通知とログ表示を追加（`extensions:setEnabled` / `extensions:runCommand` / `extensions:notification` IPC）
+
+### Changed
+
+- ROADMAP Phase 4 が完了。互換でない拡張・未知の権限を宣言する拡張・入口（`main`）が拡張フォルダーの外を指す拡張は起動しない（fail-closed）。拡張からは `process` や `'touwa'` 以外の `require` へ触れず、ワークスペース操作は本体と同じ境界検証を通る
+- `terminal.create` / `debug.start` 権限に対応するAPIは未提供（宣言しても使えるAPIは増えない）
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

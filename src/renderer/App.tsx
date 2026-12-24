@@ -1269,7 +1269,18 @@ export default function App() {
               />
             )}
             {pane === "extensions" && (
-              <ExtensionsPanel onList={() => window.touwa.extensions.list()} />
+              <ExtensionsPanel
+                onList={() => window.touwa.extensions.list()}
+                onSetEnabled={(scope, id, enabled) =>
+                  window.touwa.extensions.setEnabled(scope, id, enabled)
+                }
+                onRunCommand={(scope, id, command) =>
+                  window.touwa.extensions.runCommand(scope, id, command)
+                }
+                onNotification={(callback) =>
+                  window.touwa.extensions.onNotification(callback)
+                }
+              />
             )}
             {pane === "settings" && (
               <SettingsPanel

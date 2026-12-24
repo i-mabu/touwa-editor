@@ -1,15 +1,31 @@
 // 🧩 Extensions pane.
 //
 // 💡 Lists the extensions detected in the user extensions folder and
-// in <workspace>/.touwa/extensions. Detection only: manifests are
-// validated and their declared commands and capabilities shown,
-// but no extension code is ever executed.
+// in <workspace>/.touwa/extensions. Extension code runs only after
+// the user explicitly enables an extension here; it then executes
+// in a separate Extension Host process, never in the renderer.
 
 import { useEffect, useRef, useState } from "react";
-import type { ExtensionsListResult } from "./types.ts";
+import type {
+  ExtensionNotification,
+  ExtensionsListResult,
+} from "./types.ts";
 
 type ExtensionsPanelProps = {
   onList: () => Promise<ExtensionsListResult>;
+  onSetEnabled: (
+    scope: "user" | "workspace",
+    id: string,
+    enabled: boolean,
+  ) => Promise<ExtensionsListResult>;
+  onRunCommand: (
+    scope: "user" | "workspace",
+    id: string,
+    command: string,
+  ) => Promise<unknown>;
+  onNotification: (
+    callback: (event: ExtensionNotification) => void,
+  ) => () => void;
 };
 
 function errorMessage(error: unknown): string {
@@ -30,9 +46,16 @@ function compatibilityLabel(
   }
 }
 
-export function ExtensionsPanel({ onList }: ExtensionsPanelProps) {
+export function ExtensionsPanel({
+  onList,
+  onSetEnabled,
+  onRunCommand,
+  onNotification,
+}: ExtensionsPanelProps) {
   const [result, setResult] = useState<ExtensionsListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<string[]>([]);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const startedRef = useRef(false);
 
   const reload = async (): Promise<void> => {
@@ -50,6 +73,52 @@ export function ExtensionsPanel({ onList }: ExtensionsPanelProps) {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(
+    () =>
+      onNotification((event) => {
+        setNotifications((current) =>
+          [`${event.extensionId}: ${event.message}`, ...current].slice(0, 20),
+        );
+      }),
+    [onNotification],
+  );
+
+  // 💡 有効化・無効化は明示操作のみ。既定では拡張コードは実行されない。
+  const toggleEnabled = async (
+    scope: "user" | "workspace",
+    id: string,
+    enabled: boolean,
+  ): Promise<void> => {
+    setBusyKey(`${scope}:${id}`);
+    setError(null);
+    try {
+      setResult(await onSetEnabled(scope, id, enabled));
+    } catch (toggleError) {
+      setError(errorMessage(toggleError));
+      await reload();
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const runCommand = async (
+    scope: "user" | "workspace",
+    id: string,
+    command: string,
+  ): Promise<void> => {
+    setError(null);
+    try {
+      const value = await onRunCommand(scope, id, command);
+      if (value !== null && value !== undefined) {
+        setNotifications((current) =>
+          [`${id}: ${String(value)}`, ...current].slice(0, 20),
+        );
+      }
+    } catch (runError) {
+      setError(errorMessage(runError));
+    }
+  };
 
   return (
     <div className="extensions-panel">
@@ -109,9 +178,58 @@ export function ExtensionsPanel({ onList }: ExtensionsPanelProps) {
                 <li key={command.command}>
                   {command.title}
                   <span className="muted"> ({command.command})</span>
+                  {extension.host.registeredCommands.includes(
+                    command.command,
+                  ) && (
+                    <button
+                      onClick={() =>
+                        void runCommand(
+                          extension.scope,
+                          extension.id,
+                          command.command,
+                        )
+                      }
+                    >
+                      実行
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
+          )}
+          <p className="info-text">
+            状態:{" "}
+            {extension.host.running
+              ? "実行中"
+              : extension.host.enabled
+                ? "有効（停止中）"
+                : "無効"}
+            <button
+              disabled={
+                busyKey === `${extension.scope}:${extension.id}` ||
+                (!extension.host.enabled &&
+                  (!extension.compatible ||
+                    extension.unknownCapabilities.length > 0 ||
+                    extension.main === null))
+              }
+              onClick={() =>
+                void toggleEnabled(
+                  extension.scope,
+                  extension.id,
+                  !extension.host.enabled,
+                )
+              }
+            >
+              {extension.host.enabled ? "無効化" : "有効化"}
+            </button>
+          </p>
+          {extension.host.error && (
+            <p className="error-text">{extension.host.error}</p>
+          )}
+          {extension.host.logs.length > 0 && (
+            <pre className="extension-logs">
+              {extension.host.logs.slice(-10).join("\n")}
+            </pre>
           )}
           <p className="info-text">
             権限:{" "}
@@ -136,8 +254,19 @@ export function ExtensionsPanel({ onList }: ExtensionsPanelProps) {
           ))}
         </>
       )}
+      {notifications.length > 0 && (
+        <>
+          <h3 className="section-title">拡張からの通知</h3>
+          {notifications.map((notification, position) => (
+            <p key={position} className="info-text">
+              {notification}
+            </p>
+          ))}
+        </>
+      )}
       <p className="hint-text">
-        現在のバージョンでは拡張機能の検出と情報表示のみを行い、拡張コードの実行はしません。
+        拡張コードは既定では実行されません。「有効化」を押した拡張だけが、専用の
+        Extension Host プロセスで、宣言した権限の範囲内でのみ実行されます。
       </p>
     </div>
   );

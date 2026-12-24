@@ -40,8 +40,26 @@ requireTokens("src/shared/extension-api.ts", [
   "evaluateExtensionCompatibility",
 ]);
 
+requireTokens("src/main/extensions/extension-host.ts", [
+  "createContext",
+  "codeGeneration",
+  "__touwaBootstrap",
+  "registerCommand",
+]);
+
+requireTokens("src/main/extensions/extension-host-manager.ts", [
+  "startExtension",
+  "stopExtension",
+  "invokeExtensionCommand",
+  "extensionStartBlocker",
+  "loadEnabledExtensions",
+]);
+
 requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:list",
+  "extensions:setEnabled",
+  "extensions:runCommand",
+  "extensions:notification",
   "settings:get",
   "settings:set",
 ]);
@@ -53,6 +71,8 @@ requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
   "extensionApiVersion",
   "apiVersionRequirement",
   "compatibilityIssues",
+  "有効化",
+  "registeredCommands",
 ]);
 
 requireTokens("src/renderer/components/SettingsPanel.tsx", ["SettingsPanel"]);

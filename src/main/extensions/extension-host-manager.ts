@@ -1,0 +1,495 @@
+// 🧩 Extension Host の管理（Main 側）。
+//
+// 💡 明示的に有効化された拡張だけを、拡張ごとの子プロセスで起動する。
+// 💡 互換でない拡張・未知の権限を宣言する拡張・入口が拡張フォルダーの
+// 💡 外を指す拡張は起動しない（fail-closed）。拡張からの API 呼び出しは
+// 💡 ここで権限とワークスペース境界を検証してから実行する。
+
+import { fork, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  listWorkspaceFiles,
+  readWorkspaceFile,
+  writeWorkspaceFile,
+} from "../workspace/workspace-service.ts";
+import type { ExtensionInfo } from "./extensions-service.ts";
+
+/** 💡 拡張の実行状態。パネル表示とコマンド実行可否に使う。 */
+export type ExtensionHostState = {
+  enabled: boolean;
+  running: boolean;
+  registeredCommands: string[];
+  error: string | null;
+  logs: string[];
+};
+
+/** 💡 拡張から届く通知。所有ウィンドウへそのまま渡す。 */
+export type ExtensionNotification = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  message: string;
+};
+
+type RunningExtension = {
+  key: string;
+  info: ExtensionInfo;
+  ownerId: number;
+  workspaceRoot: string | null;
+  child: ChildProcess;
+  registeredCommands: Set<string>;
+  logs: string[];
+  error: string | null;
+  ready: boolean;
+  nextRequestId: number;
+  pendingInvokes: Map<
+    number,
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: NodeJS.Timeout;
+    }
+  >;
+  onNotification: (notification: ExtensionNotification) => void;
+};
+
+const ACTIVATION_TIMEOUT_MS = 10_000;
+const INVOKE_TIMEOUT_MS = 30_000;
+const MAX_LOGS = 100;
+const MAX_LOG_CHARS = 500;
+const MAX_NOTIFICATION_CHARS = 1000;
+const MAX_WRITE_CHARS = 2_000_000;
+const MAX_ENABLED_IDS = 200;
+
+const running = new Map<string, RunningExtension>();
+const lastErrors = new Map<string, string>();
+
+/** 💡 拡張の同一性キー。同じ ID でもスコープが違えば別物として扱う。 */
+export function extensionKey(
+  scope: "user" | "workspace",
+  id: string,
+): string {
+  return `${scope}:${id}`;
+}
+
+/** 💡 有効化済み拡張 ID の保存ファイルを読む。壊れていれば空として扱う。 */
+export async function loadEnabledExtensions(
+  filePath: string,
+): Promise<Set<string>> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(filePath, "utf8"));
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      Array.isArray((parsed as { enabled?: unknown }).enabled)
+    ) {
+      return new Set(
+        (parsed as { enabled: unknown[] }).enabled
+          .filter((entry): entry is string => typeof entry === "string")
+          .slice(0, MAX_ENABLED_IDS),
+      );
+    }
+  } catch {
+    // 💡 ファイルが無い・壊れている場合は「何も有効化されていない」が安全側。
+  }
+  return new Set();
+}
+
+/** 💡 有効化済み拡張 ID を保存する。 */
+export async function saveEnabledExtensions(
+  filePath: string,
+  enabled: ReadonlySet<string>,
+): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(
+    filePath,
+    JSON.stringify({ enabled: [...enabled].sort() }, null, 2) + "\n",
+    "utf8",
+  );
+}
+
+/**
+ * 💡 拡張を起動してよいかを判定し、駄目な理由を日本語で返す。
+ * 💡 起動可なら null。既定は無効で、ここを通っても有効化が前提。
+ */
+export function extensionStartBlocker(info: ExtensionInfo): string | null {
+  if (!info.compatible) {
+    return (
+      info.compatibilityIssues[0] ??
+      "互換でない拡張は実行できません。"
+    );
+  }
+  if (info.unknownCapabilities.length > 0) {
+    return `未知の権限（${info.unknownCapabilities.join(", ")}）を宣言する拡張は実行できません。`;
+  }
+  if (info.main === null || info.main.trim() === "") {
+    return "マニフェストに main（入口ファイル）が宣言されていません。";
+  }
+  if (!/\.(js|cjs)$/.test(info.main)) {
+    return "拡張の入口は .js / .cjs ファイルで指定してください。";
+  }
+  return null;
+}
+
+/** 💡 入口ファイルを拡張フォルダーの内側へ解決し、外なら拒否する。 */
+export async function resolveExtensionEntry(
+  extensionDir: string,
+  main: string,
+): Promise<string> {
+  const dirReal = await realpath(extensionDir);
+  const entryReal = await realpath(path.join(dirReal, main));
+  if (
+    entryReal !== dirReal &&
+    !entryReal.startsWith(dirReal + path.sep)
+  ) {
+    throw new Error("拡張の入口が拡張フォルダーの外を指しています。");
+  }
+  return entryReal;
+}
+
+function hostScriptPath(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const built = path.join(here, "extension-host.js");
+  if (existsSync(built)) return built;
+  return path.join(here, "extension-host.ts");
+}
+
+function pushLog(entry: RunningExtension, text: string): void {
+  entry.logs.push(text.slice(0, MAX_LOG_CHARS));
+  if (entry.logs.length > MAX_LOGS) entry.logs.shift();
+}
+
+function requireCapability(
+  entry: RunningExtension,
+  capability: string,
+): void {
+  if (!entry.info.capabilities.includes(capability)) {
+    throw new Error(
+      `権限 ${capability} が宣言されていないため実行できません。`,
+    );
+  }
+}
+
+function requireWorkspaceRoot(entry: RunningExtension): string {
+  if (entry.workspaceRoot === null) {
+    throw new Error("ワークスペースが開かれていません。");
+  }
+  return entry.workspaceRoot;
+}
+
+async function handleApiCall(
+  entry: RunningExtension,
+  method: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  switch (method) {
+    case "log": {
+      pushLog(entry, String(args.text ?? ""));
+      return null;
+    }
+    case "timer": {
+      const ms = Math.max(0, Math.min(Number(args.ms) || 0, 60_000));
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return null;
+    }
+    case "commands.registered": {
+      const command = String(args.command ?? "");
+      if (
+        !entry.info.capabilities.includes("commands") ||
+        !entry.info.commands.some((declared) => declared.command === command)
+      ) {
+        throw new Error(
+          `宣言されていないコマンドの登録を拒否しました: ${command}`,
+        );
+      }
+      entry.registeredCommands.add(command);
+      return null;
+    }
+    case "notify": {
+      requireCapability(entry, "notifications");
+      entry.onNotification({
+        extensionId: entry.info.id,
+        scope: entry.info.scope,
+        message: String(args.message ?? "").slice(
+          0,
+          MAX_NOTIFICATION_CHARS,
+        ),
+      });
+      return null;
+    }
+    case "workspace.readFile": {
+      requireCapability(entry, "workspace.read");
+      const snapshot = await readWorkspaceFile(
+        requireWorkspaceRoot(entry),
+        String(args.relativePath ?? ""),
+      );
+      return snapshot.content;
+    }
+    case "workspace.writeFile": {
+      requireCapability(entry, "workspace.write");
+      const content = String(args.content ?? "");
+      if (content.length > MAX_WRITE_CHARS) {
+        throw new Error("書き込む内容が大きすぎます。");
+      }
+      const relativePath = String(args.relativePath ?? "");
+      await writeWorkspaceFile(
+        requireWorkspaceRoot(entry),
+        relativePath,
+        content,
+      );
+      return { relativePath };
+    }
+    case "workspace.listFiles": {
+      requireCapability(entry, "workspace.read");
+      return listWorkspaceFiles(requireWorkspaceRoot(entry));
+    }
+    default:
+      throw new Error(`未知の拡張 API です: ${method}`);
+  }
+}
+
+type ChildMessage = {
+  type?: string;
+  requestId?: number;
+  method?: string;
+  argsJson?: string;
+  ok?: boolean;
+  resultJson?: string;
+  error?: string | null;
+};
+
+/** 💡 有効化された拡張を子プロセスで起動し、activate 完了まで待つ。 */
+export async function startExtension(options: {
+  info: ExtensionInfo;
+  extensionDir: string;
+  workspaceRoot: string | null;
+  ownerId: number;
+  onNotification: (notification: ExtensionNotification) => void;
+}): Promise<ExtensionHostState> {
+  const { info } = options;
+  const key = extensionKey(info.scope, info.id);
+  const existing = running.get(key);
+  if (existing && existing.ready) return stateOf(key, true);
+  const blocker = extensionStartBlocker(info);
+  if (blocker !== null) throw new Error(blocker);
+  const entryPath = await resolveExtensionEntry(
+    options.extensionDir,
+    info.main as string,
+  );
+  const child = fork(hostScriptPath(), [], {
+    env: { ELECTRON_RUN_AS_NODE: "1" },
+    execArgv: [],
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  const entry: RunningExtension = {
+    key,
+    info,
+    ownerId: options.ownerId,
+    workspaceRoot: options.workspaceRoot,
+    child,
+    registeredCommands: new Set(),
+    logs: [],
+    error: null,
+    ready: false,
+    nextRequestId: 1,
+    pendingInvokes: new Map(),
+    onNotification: options.onNotification,
+  };
+  running.set(key, entry);
+  lastErrors.delete(key);
+  child.stdout?.on("data", (chunk: Buffer) =>
+    pushLog(entry, chunk.toString("utf8").trimEnd()),
+  );
+  child.stderr?.on("data", (chunk: Buffer) =>
+    pushLog(entry, chunk.toString("utf8").trimEnd()),
+  );
+  child.on("message", (raw: ChildMessage) => {
+    if (raw.type === "api" && typeof raw.requestId === "number") {
+      const requestId = raw.requestId;
+      let args: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse(raw.argsJson ?? "{}");
+        if (typeof parsed === "object" && parsed !== null) {
+          args = parsed as Record<string, unknown>;
+        }
+      } catch {
+        args = {};
+      }
+      handleApiCall(entry, String(raw.method ?? ""), args).then(
+        (result) =>
+          child.send({
+            type: "apiResponse",
+            requestId,
+            ok: true,
+            resultJson: JSON.stringify(result ?? null),
+            error: null,
+          }),
+        (error: unknown) => {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          // 💡 宣言外コマンドの登録は契約違反としてホストを止める。
+          if (raw.method === "commands.registered") {
+            entry.error = message;
+            lastErrors.set(key, message);
+            child.kill("SIGKILL");
+          }
+          child.send({
+            type: "apiResponse",
+            requestId,
+            ok: false,
+            resultJson: "null",
+            error: message,
+          });
+        },
+      );
+      return;
+    }
+    if (raw.type === "invokeResult" && typeof raw.requestId === "number") {
+      const pending = entry.pendingInvokes.get(raw.requestId);
+      if (!pending) return;
+      entry.pendingInvokes.delete(raw.requestId);
+      clearTimeout(pending.timer);
+      if (raw.ok) {
+        try {
+          pending.resolve(JSON.parse(raw.resultJson ?? "null"));
+        } catch {
+          pending.resolve(null);
+        }
+      } else {
+        pending.reject(
+          new Error(raw.error ?? "コマンドの実行に失敗しました。"),
+        );
+      }
+    }
+  });
+  child.on("exit", (code) => {
+    if (running.get(key) === entry) running.delete(key);
+    for (const pending of entry.pendingInvokes.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("拡張ホストが終了しました。"));
+    }
+    entry.pendingInvokes.clear();
+    if (entry.error === null && code !== 0 && code !== null) {
+      lastErrors.set(key, `拡張ホストが異常終了しました（code ${code}）。`);
+    }
+  });
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error("拡張の起動がタイムアウトしました。"));
+      }, ACTIVATION_TIMEOUT_MS);
+      const onMessage = (raw: ChildMessage): void => {
+        if (raw.type === "ready") {
+          cleanup();
+          resolve();
+        } else if (raw.type === "fatal") {
+          cleanup();
+          reject(new Error(raw.error ?? "拡張の起動に失敗しました。"));
+        }
+      };
+      const onExit = (): void => {
+        cleanup();
+        reject(new Error("拡張ホストが起動前に終了しました。"));
+      };
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        child.off("message", onMessage);
+        child.off("exit", onExit);
+      };
+      child.on("message", onMessage);
+      child.on("exit", onExit);
+      child.send({
+        type: "init",
+        extensionId: info.id,
+        entryPath,
+        apiVersion: "1.0.0",
+        capabilities: info.capabilities,
+        declaredCommands: info.commands.map((command) => command.command),
+      });
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    lastErrors.set(key, message);
+    if (running.get(key) === entry) running.delete(key);
+    child.kill("SIGKILL");
+    throw error instanceof Error ? error : new Error(message);
+  }
+  entry.ready = true;
+  return stateOf(key, true);
+}
+
+/** 💡 実行中の拡張を止める。deactivate を待ってから強制終了する。 */
+export function stopExtension(
+  scope: "user" | "workspace",
+  id: string,
+): boolean {
+  const key = extensionKey(scope, id);
+  const entry = running.get(key);
+  if (!entry) return false;
+  running.delete(key);
+  try {
+    entry.child.send({ type: "deactivate" });
+  } catch {
+    // 💡 既に切れている場合はそのまま強制終了へ進む。
+  }
+  const child = entry.child;
+  setTimeout(() => child.kill("SIGKILL"), 2500).unref();
+  return true;
+}
+
+/** 💡 所有ウィンドウが閉じたときに、その拡張をすべて止める。 */
+export function stopExtensionsForOwner(ownerId: number): void {
+  for (const entry of [...running.values()]) {
+    if (entry.ownerId === ownerId) {
+      stopExtension(entry.info.scope, entry.info.id);
+    }
+  }
+}
+
+/** 💡 起動済み拡張のコマンドを実行し、結果を返す。 */
+export async function invokeExtensionCommand(
+  scope: "user" | "workspace",
+  id: string,
+  command: string,
+  args: unknown[] = [],
+): Promise<unknown> {
+  const key = extensionKey(scope, id);
+  const entry = running.get(key);
+  if (!entry || !entry.ready) {
+    throw new Error("拡張が起動していません。有効化してから実行してください。");
+  }
+  if (!entry.registeredCommands.has(command)) {
+    throw new Error(`コマンドが登録されていません: ${command}`);
+  }
+  const requestId = entry.nextRequestId;
+  entry.nextRequestId += 1;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      entry.pendingInvokes.delete(requestId);
+      reject(new Error("コマンドの実行がタイムアウトしました。"));
+    }, INVOKE_TIMEOUT_MS);
+    entry.pendingInvokes.set(requestId, { resolve, reject, timer });
+    entry.child.send({
+      type: "invoke",
+      requestId,
+      command,
+      argsJson: JSON.stringify(args),
+    });
+  });
+}
+
+/** 💡 拡張の現在の実行状態を返す。 */
+export function stateOf(key: string, enabled: boolean): ExtensionHostState {
+  const entry = running.get(key);
+  return {
+    enabled,
+    running: entry?.ready === true,
+    registeredCommands: entry ? [...entry.registeredCommands] : [],
+    error: entry?.error ?? lastErrors.get(key) ?? null,
+    logs: entry ? [...entry.logs] : [],
+  };
+}

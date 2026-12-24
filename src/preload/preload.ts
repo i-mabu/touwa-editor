@@ -146,6 +146,21 @@ export type ExtensionInfo = {
   compatibilityStatus: "compatible" | "legacy" | "incompatible";
   compatibilityIssues: string[];
   compatible: boolean;
+  host: ExtensionHostState;
+};
+
+export type ExtensionHostState = {
+  enabled: boolean;
+  running: boolean;
+  registeredCommands: string[];
+  error: string | null;
+  logs: string[];
+};
+
+export type ExtensionNotification = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  message: string;
 };
 
 export type ExtensionsListResult = {
@@ -345,6 +360,21 @@ const api = {
   extensions: {
     list: (): Promise<ExtensionsListResult> =>
       ipcRenderer.invoke("extensions:list"),
+    setEnabled: (
+      scope: "user" | "workspace",
+      id: string,
+      enabled: boolean,
+    ): Promise<ExtensionsListResult> =>
+      ipcRenderer.invoke("extensions:setEnabled", scope, id, enabled),
+    runCommand: (
+      scope: "user" | "workspace",
+      id: string,
+      command: string,
+    ): Promise<unknown> =>
+      ipcRenderer.invoke("extensions:runCommand", scope, id, command),
+    onNotification: (
+      callback: (event: ExtensionNotification) => void,
+    ): (() => void) => subscribe("extensions:notification", callback),
   },
   settings: {
     get: (): Promise<SettingsLoadResult> => ipcRenderer.invoke("settings:get"),

@@ -408,3 +408,188 @@ test("colorTheme setting validates ids and migrates legacy names", async () => {
     /いずれか/,
   );
 });
+
+// 🧩 Extension Host: 明示的に有効化された拡張だけを子プロセスで実行する。
+import {
+  extensionStartBlocker,
+  invokeExtensionCommand,
+  loadEnabledExtensions,
+  resolveExtensionEntry,
+  saveEnabledExtensions,
+  startExtension,
+  stopExtension,
+} from "../src/main/extensions/extension-host-manager.ts";
+
+function writeExtension(base, manifest, code) {
+  const dir = path.join(base, manifest.name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(manifest));
+  if (code !== undefined) {
+    fs.writeFileSync(path.join(dir, "main.js"), code);
+  }
+  return dir;
+}
+
+test("extension host runs enabled extension with capability-gated API", async () => {
+  const base = tempDir();
+  const workspace = path.join(base, "workspace");
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.writeFileSync(path.join(workspace, "note.txt"), "hello");
+  const manifest = {
+    name: "hello-ext",
+    publisher: "acme",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "hello.run", title: "Run" }],
+    },
+    capabilities: ["commands", "notifications", "workspace.read"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("hello.run", async () => {
+         const text = await touwa.workspace.readFile("note.txt");
+         await touwa.window.showInformationMessage("read:" + text);
+         return text.toUpperCase();
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "hello-ext",
+    "1.6.0",
+  );
+  const notifications = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: workspace,
+    ownerId: 1,
+    onNotification: (notification) => notifications.push(notification),
+  });
+  try {
+    assert.equal(state.running, true);
+    assert.deepEqual(state.registeredCommands, ["hello.run"]);
+    const result = await invokeExtensionCommand(
+      "user",
+      "acme.hello-ext",
+      "hello.run",
+    );
+    assert.equal(result, "HELLO");
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].message, "read:hello");
+  } finally {
+    stopExtension("user", "acme.hello-ext");
+  }
+});
+
+test("extension host denies undeclared capabilities and Node access", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "greedy-ext",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "greedy.write", title: "Write" },
+        { command: "greedy.escape", title: "Escape" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("greedy.write", async () => {
+         await touwa.workspace.writeFile("x.txt", "no");
+         return "wrote";
+       });
+       touwa.commands.registerCommand("greedy.escape", async () => {
+         const kinds = [typeof process, typeof Buffer];
+         try { require("node:fs"); kinds.push("fs-ok"); }
+         catch { kinds.push("fs-denied"); }
+         try {
+           touwa.commands.registerCommand.constructor("return process")();
+           kinds.push("ctor-ok");
+         } catch { kinds.push("ctor-denied"); }
+         return kinds.join(",");
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "greedy-ext",
+    "1.6.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 2,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "greedy-ext", "greedy.write"),
+      /workspace\.write/,
+    );
+    const escape = await invokeExtensionCommand(
+      "user",
+      "greedy-ext",
+      "greedy.escape",
+    );
+    assert.equal(escape, "undefined,undefined,fs-denied,ctor-denied");
+  } finally {
+    stopExtension("user", "greedy-ext");
+  }
+});
+
+test("extension start blockers and entry boundary are fail-closed", async () => {
+  const base = tempDir();
+  const unknown = parseExtensionManifest(
+    JSON.stringify({
+      name: "unknown-ext",
+      version: "1.0.0",
+      apiVersion: "^1.0.0",
+      main: "main.js",
+      capabilities: ["teleport"],
+    }),
+    "user",
+    "unknown-ext",
+    "1.6.0",
+  );
+  assert.match(extensionStartBlocker(unknown), /未知の権限/);
+  const noMain = parseExtensionManifest(
+    JSON.stringify({ name: "no-main", version: "1.0.0" }),
+    "user",
+    "no-main",
+    "1.6.0",
+  );
+  assert.match(extensionStartBlocker(noMain), /main/);
+  const dir = writeExtension(
+    base,
+    { name: "inside", version: "1.0.0", main: "../outside.js" },
+    undefined,
+  );
+  fs.writeFileSync(path.join(base, "outside.js"), "exports.activate=()=>{};");
+  await assert.rejects(
+    resolveExtensionEntry(dir, "../outside.js"),
+    /外を指しています/,
+  );
+  const enabledPath = path.join(base, "enabled.json");
+  assert.deepEqual([...(await loadEnabledExtensions(enabledPath))], []);
+  await saveEnabledExtensions(enabledPath, new Set(["user:acme.hello-ext"]));
+  assert.deepEqual(
+    [...(await loadEnabledExtensions(enabledPath))],
+    ["user:acme.hello-ext"],
+  );
+});

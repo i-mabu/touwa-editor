@@ -1,6 +1,6 @@
 # KNOWN_ISSUES
 
-現行バージョン（1.5.0）で把握している制約の一覧です。
+現行バージョン（1.6.0）で把握している制約の一覧です。
 
 ## エディタ
 
@@ -34,7 +34,7 @@
 
 ## 拡張機能
 
-- 検出と情報表示のみで、拡張コードは実行されません（Extension Host は未実装）
+- Extension Host のAPIは `commands` / `notifications` / `workspace.read` / `workspace.write` の範囲のみで、`terminal.create` / `debug.start` 権限に対応するAPIは未提供です。入口は `.js` / `.cjs` の単一ファイルのみで、`require` は `'touwa'` だけが使えます
 - `apiVersion` 未指定のマニフェストは従来形式として互換扱いになります（新しい拡張では明示宣言を推奨）
 
 ## 検証状況

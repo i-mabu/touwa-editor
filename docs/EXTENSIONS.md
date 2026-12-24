@@ -2,7 +2,7 @@
 
 ## 現在の範囲
 
-拡張機能は**検出と情報表示のみ**です。拡張コードの実行（Extension Host）は未実装で、将来の Phase として計画されています（ROADMAP.md）。
+拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
 拡張APIの現在のバージョンは **1.0.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
@@ -83,8 +83,43 @@
 - `terminal.create`
 - `debug.start`
 
-既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。検出のみの現行版では、宣言された権限が実際に付与されることはありません。
+既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。`terminal.create` / `debug.start` に対応するAPIは現行版では未提供です。
 
 ## エラー表示
 
 壊れたマニフェストがあるフォルダーは `<スコープ>/<フォルダー名>: <理由>` の形で読み込みエラーに表示され、他の拡張の走査は止まりません。結果は ID 順に並びます。
+
+## Extension Host と拡張API
+
+有効化の前提条件（すべて満たさないと起動しません）:
+
+- 互換状態が「互換」または「従来形式」であること
+- 未知の権限を宣言していないこと
+- `main` に拡張フォルダー内の `.js` / `.cjs` 入口ファイルが宣言されていること（フォルダーの外を指す入口は拒否）
+
+入口コードは CommonJS 形式で、`exports.activate(context)` を公開してください。`require` は `'touwa'` だけが使え、`process` や Node.js API へは触れません。`console` とタイマー（`setTimeout` 等）は使えます。
+
+```js
+const touwa = require("touwa");
+
+exports.activate = () => {
+  touwa.commands.registerCommand("helloExt.say", async () => {
+    const text = await touwa.workspace.readFile("README.md");
+    await touwa.window.showInformationMessage(`README は ${text.length} 文字です`);
+    return text.length;
+  });
+};
+
+exports.deactivate = () => {};
+```
+
+| API | 必要な権限 | 説明 |
+| --- | --- | --- |
+| `touwa.commands.registerCommand(id, handler)` | `commands` | `contributes.commands` に宣言済みのコマンドだけ登録可能。戻り値の `dispose()` で解除 |
+| `touwa.window.showInformationMessage(message)` | `notifications` | 拡張パネルへ通知を表示 |
+| `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
+| `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
+| `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |
+| `touwa.extension.id` / `touwa.apiVersion` | なし | 自分のIDと拡張API版 |
+
+起動は10秒、コマンド実行は30秒でタイムアウトします。ホストが異常終了してもエディタ本体には影響せず、エラーは拡張パネルに表示されます。

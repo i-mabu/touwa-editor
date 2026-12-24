@@ -18,7 +18,7 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 │ Main (Electron)                                        │
 │  IPC登録 / ワークスペース / Git / 診断 / タスク        │
 │  ターミナル (PTY・パイプ) / LSP / デバッガー (CDP・DAP)│
-│  設定 / 拡張機能検出                                   │
+│  設定 / 拡張機能（検出 + Extension Host）              │
 └────────────────────────────────────────────────────────┘
 ```
 
@@ -39,7 +39,7 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 | `src/main/terminal/`    | ターミナルサービス（PTY／パイプの選択）                         |
 | `src/main/lsp/`         | LSP クライアントと TypeScript 言語サーバー管理                  |
 | `src/main/debug/`       | 内蔵 CDP デバッガー、DAP クライアント／サービス、アダプター設定、既知アダプターの検出 |
-| `src/main/extensions/`  | 拡張マニフェストの検出と検証                                    |
+| `src/main/extensions/`  | 拡張マニフェストの検出と検証、Extension Host（子プロセス＋vm隔離）の管理 |
 | `src/main/settings/`    | 設定スキーマと3層マージ                                         |
 | `src/main/ipc/`         | IPC ハンドラ登録                                                |
 | `src/preload/`          | ブリッジと共有型（IPC 契約）                                    |
@@ -67,7 +67,11 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 
 ### 拡張APIのバージョニング
 
-拡張APIの現在の版（`1.0.0`）、権限カタログ（各権限の導入版つき）、バージョン範囲の評価、互換判定は `src/shared/extension-api.ts` が正本です。Main の拡張検出はマニフェストの `apiVersion` を拡張API版へ、`engines.touwa` を本体版へそれぞれ照合し、状態（互換／従来形式／互換なし）と理由を IPC 結果へ含めます。`apiVersion` 未指定の既存マニフェストは従来形式として互換扱いを維持します。拡張コードは実行せず、権限も付与しません。
+拡張APIの現在の版（`1.0.0`）、権限カタログ（各権限の導入版つき）、バージョン範囲の評価、互換判定は `src/shared/extension-api.ts` が正本です。Main の拡張検出はマニフェストの `apiVersion` を拡張API版へ、`engines.touwa` を本体版へそれぞれ照合し、状態（互換／従来形式／互換なし）と理由を IPC 結果へ含めます。`apiVersion` 未指定の既存マニフェストは従来形式として互換扱いを維持します。拡張コードは既定では実行せず、利用者が明示的に有効化した拡張だけを Extension Host で実行します。
+
+### Extension Host
+
+有効化された拡張は拡張ごとに子プロセス（`src/main/extensions/extension-host.ts`、ビルドでは `out/main/extension-host.js`）を fork し、その中で `node:vm` コンテキスト（文字列・Wasm のコード生成は無効）へ入口コードを閉じ込めて実行します。拡張へ渡すのはコンテキスト内で作った `touwa` API と `console`・タイマーだけで、`process` や `'touwa'` 以外の `require` へは触れません。API 呼び出しは JSON で Main へ渡り、権限（`commands` / `notifications` / `workspace.read` / `workspace.write`）とワークスペース境界を Main 側で検証してから実行します。互換でない拡張・未知の権限を宣言する拡張・入口が拡張フォルダーの外を指す拡張は起動しません。有効化状態はユーザーデータの `extensions-enabled.json` に保存され、所有ウィンドウが閉じるとホストも止まります。
 
 ### カラーテーマ
 

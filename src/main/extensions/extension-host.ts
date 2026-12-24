@@ -1,0 +1,384 @@
+// 🧩 Extension Host プロセスの入口。
+//
+// 💡 拡張ごとに1プロセスを fork し、その中で拡張コードを
+// 💡 node:vm のコンテキストへ閉じ込めて実行する。拡張へ渡すのは
+// 💡 ブートストラップがコンテキスト内で作った `touwa` API だけで、
+// 💡 process / require（'touwa' 以外）/ Node.js API には触れない。
+// 💡 API 呼び出しは JSON 文字列で親（Main）へ渡し、権限判定と
+// 💡 ワークスペース境界の検証は Main 側で必ず行う。
+
+import { readFileSync, statSync } from "node:fs";
+import vm from "node:vm";
+
+/** 💡 拡張の入口ファイルの上限。これを超える入口は実行しない。 */
+const MAX_ENTRY_BYTES = 1_000_000;
+
+type HostInit = {
+  type: "init";
+  extensionId: string;
+  entryPath: string;
+  apiVersion: string;
+  capabilities: string[];
+  declaredCommands: string[];
+};
+
+type HostMessage =
+  | HostInit
+  | { type: "invoke"; requestId: number; command: string; argsJson: string }
+  | { type: "deactivate" }
+  | {
+      type: "apiResponse";
+      requestId: number;
+      ok: boolean;
+      resultJson: string;
+      error: string | null;
+    };
+
+// 💡 コンテキスト内で実行するブートストラップ。ここで作った関数や
+// 💡 Promise だけを拡張へ見せることで、ホスト側のコンストラクタへ
+// 💡 たどる経路（fn.constructor 等）を断つ。bridge はクロージャの
+// 💡 中だけに保持し、拡張からは直接触れない。
+const BOOTSTRAP_SOURCE = `
+"use strict";
+globalThis.__touwaBootstrap = (bridge, metaJson) => {
+  const meta = JSON.parse(metaJson);
+  const capabilities = new Set(meta.capabilities);
+  const declaredCommands = new Set(meta.declaredCommands);
+  const handlers = new Map();
+  const timers = new Map();
+  let nextTimerId = 1;
+
+  const callApi = (method, args) =>
+    new Promise((resolve, reject) => {
+      bridge(method, JSON.stringify(args ?? null)).then(
+        (resultJson) => {
+          try {
+            resolve(JSON.parse(resultJson));
+          } catch {
+            resolve(null);
+          }
+        },
+        (error) => reject(new Error(String(error))),
+      );
+    });
+
+  const requireCapability = (capability) => {
+    if (!capabilities.has(capability)) {
+      throw new Error(
+        "権限 " + capability + " が宣言されていないため実行できません。",
+      );
+    }
+  };
+
+  const touwa = Object.freeze({
+    apiVersion: meta.apiVersion,
+    extension: Object.freeze({ id: meta.extensionId }),
+    commands: Object.freeze({
+      registerCommand: (command, handler) => {
+        requireCapability("commands");
+        if (typeof command !== "string" || !declaredCommands.has(command)) {
+          throw new Error(
+            "マニフェストの contributes.commands に宣言されていないコマンドは登録できません: " +
+              String(command),
+          );
+        }
+        if (typeof handler !== "function") {
+          throw new Error("コマンドハンドラーは関数で指定してください。");
+        }
+        if (handlers.has(command)) {
+          throw new Error("コマンドが二重に登録されています: " + command);
+        }
+        handlers.set(command, handler);
+        bridge("commands.registered", JSON.stringify({ command })).catch(
+          () => {},
+        );
+        return Object.freeze({
+          dispose: () => {
+            handlers.delete(command);
+          },
+        });
+      },
+    }),
+    window: Object.freeze({
+      showInformationMessage: (message) => {
+        requireCapability("notifications");
+        return callApi("notify", { message: String(message) });
+      },
+    }),
+    workspace: Object.freeze({
+      readFile: (relativePath) => {
+        requireCapability("workspace.read");
+        return callApi("workspace.readFile", {
+          relativePath: String(relativePath),
+        });
+      },
+      writeFile: (relativePath, content) => {
+        requireCapability("workspace.write");
+        return callApi("workspace.writeFile", {
+          relativePath: String(relativePath),
+          content: String(content),
+        });
+      },
+      listFiles: () => {
+        requireCapability("workspace.read");
+        return callApi("workspace.listFiles", {});
+      },
+    }),
+  });
+
+  const consoleShim = Object.freeze({
+    log: (...args) => {
+      bridge("log", JSON.stringify({ level: "log", text: args.map(String).join(" ") })).catch(() => {});
+    },
+    info: (...args) => {
+      bridge("log", JSON.stringify({ level: "info", text: args.map(String).join(" ") })).catch(() => {});
+    },
+    warn: (...args) => {
+      bridge("log", JSON.stringify({ level: "warn", text: args.map(String).join(" ") })).catch(() => {});
+    },
+    error: (...args) => {
+      bridge("log", JSON.stringify({ level: "error", text: args.map(String).join(" ") })).catch(() => {});
+    },
+  });
+
+  const schedule = (callback, ms, repeat) => {
+    const id = nextTimerId++;
+    const state = { cancelled: false };
+    timers.set(id, state);
+    const tick = () => {
+      bridge("timer", JSON.stringify({ ms: Math.max(0, Math.min(Number(ms) || 0, 60000)) })).then(
+        () => {
+          if (state.cancelled) return;
+          try {
+            callback();
+          } catch (error) {
+            bridge("log", JSON.stringify({ level: "error", text: String(error) })).catch(() => {});
+          }
+          if (repeat && !state.cancelled) tick();
+          else timers.delete(id);
+        },
+        () => timers.delete(id),
+      );
+    };
+    tick();
+    return id;
+  };
+  const cancelTimer = (id) => {
+    const state = timers.get(id);
+    if (state) state.cancelled = true;
+    timers.delete(id);
+  };
+
+  const moduleObject = { exports: {} };
+  const requireShim = (name) => {
+    if (name === "touwa") return touwa;
+    throw new Error(
+      "モジュール " + String(name) + " は拡張から読み込めません。使えるのは 'touwa' だけです。",
+    );
+  };
+
+  return {
+    context: Object.freeze({
+      extensionId: meta.extensionId,
+      apiVersion: meta.apiVersion,
+      subscriptions: [],
+    }),
+    globals: {
+      module: moduleObject,
+      exports: moduleObject.exports,
+      require: requireShim,
+      touwa,
+      console: consoleShim,
+      setTimeout: (callback, ms) => schedule(callback, ms, false),
+      clearTimeout: cancelTimer,
+      setInterval: (callback, ms) => schedule(callback, ms, true),
+      clearInterval: cancelTimer,
+      queueMicrotask: (callback) => {
+        Promise.resolve().then(callback);
+      },
+    },
+    activate: async () => {
+      const exported = moduleObject.exports;
+      const activate =
+        exported && typeof exported === "object"
+          ? exported.activate
+          : undefined;
+      if (typeof activate !== "function") {
+        throw new Error(
+          "拡張の入口は exports.activate 関数を公開してください。",
+        );
+      }
+      await activate(
+        Object.freeze({
+          extensionId: meta.extensionId,
+          apiVersion: meta.apiVersion,
+          subscriptions: [],
+        }),
+      );
+    },
+    deactivate: async () => {
+      const exported = moduleObject.exports;
+      const deactivate =
+        exported && typeof exported === "object"
+          ? exported.deactivate
+          : undefined;
+      if (typeof deactivate === "function") await deactivate();
+      for (const state of timers.values()) state.cancelled = true;
+      timers.clear();
+      handlers.clear();
+    },
+    invoke: async (command, argsJson) => {
+      const handler = handlers.get(command);
+      if (!handler) {
+        throw new Error("コマンドが登録されていません: " + command);
+      }
+      const args = JSON.parse(argsJson);
+      const result = await handler(...(Array.isArray(args) ? args : []));
+      return JSON.stringify(result ?? null);
+    },
+  };
+};
+`;
+
+type BootstrapResult = {
+  globals: Record<string, unknown>;
+  activate: () => Promise<void>;
+  deactivate: () => Promise<void>;
+  invoke: (command: string, argsJson: string) => Promise<string>;
+};
+
+let bootstrap: BootstrapResult | null = null;
+let nextApiRequestId = 1;
+const pendingApi = new Map<
+  number,
+  { resolve: (value: string) => void; reject: (error: Error) => void }
+>();
+
+function send(message: Record<string, unknown>): void {
+  process.send?.(message);
+}
+
+/** 💡 拡張から Main への API 呼び出し。結果は JSON 文字列で受け取る。 */
+function bridge(method: string, argsJson: string): Promise<string> {
+  const requestId = nextApiRequestId;
+  nextApiRequestId += 1;
+  return new Promise((resolve, reject) => {
+    pendingApi.set(requestId, { resolve, reject });
+    send({ type: "api", requestId, method, argsJson });
+  });
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function handleInit(init: HostInit): Promise<void> {
+  const stat = statSync(init.entryPath);
+  if (!stat.isFile() || stat.size > MAX_ENTRY_BYTES) {
+    throw new Error("拡張の入口ファイルが大きすぎるか、ファイルではありません。");
+  }
+  const code = readFileSync(init.entryPath, "utf8");
+  const context = vm.createContext(Object.create(null), {
+    name: `touwa-extension:${init.extensionId}`,
+    codeGeneration: { strings: false, wasm: false },
+  });
+  new vm.Script(BOOTSTRAP_SOURCE, { filename: "touwa-bootstrap.js" }).runInContext(
+    context,
+  );
+  const factory = (
+    context as { __touwaBootstrap?: unknown }
+  ).__touwaBootstrap as (
+    bridgeFn: typeof bridge,
+    metaJson: string,
+  ) => BootstrapResult;
+  delete (context as { __touwaBootstrap?: unknown }).__touwaBootstrap;
+  bootstrap = factory(
+    bridge,
+    JSON.stringify({
+      extensionId: init.extensionId,
+      apiVersion: init.apiVersion,
+      capabilities: init.capabilities,
+      declaredCommands: init.declaredCommands,
+    }),
+  );
+  const globals = bootstrap.globals;
+  // 💡 touwa / console / タイマーはグローバルとして置く（拡張側の
+  // 💡 `const touwa = require("touwa")` と衝突しない形）。
+  const sandbox = context as Record<string, unknown>;
+  sandbox.touwa = globals.touwa;
+  sandbox.console = globals.console;
+  sandbox.setTimeout = globals.setTimeout;
+  sandbox.clearTimeout = globals.clearTimeout;
+  sandbox.setInterval = globals.setInterval;
+  sandbox.clearInterval = globals.clearInterval;
+  sandbox.queueMicrotask = globals.queueMicrotask;
+  const wrapper = new vm.Script(
+    "(function (module, exports, require) {\n" + code + "\n})",
+    { filename: init.entryPath },
+  ).runInContext(context) as (...args: unknown[]) => void;
+  wrapper(globals.module, globals.exports, globals.require);
+  await bootstrap.activate();
+  send({ type: "ready" });
+}
+
+process.on("message", (message: HostMessage) => {
+  if (message.type === "apiResponse") {
+    const pending = pendingApi.get(message.requestId);
+    if (!pending) return;
+    pendingApi.delete(message.requestId);
+    if (message.ok) pending.resolve(message.resultJson);
+    else pending.reject(new Error(message.error ?? "API 呼び出しに失敗しました。"));
+    return;
+  }
+  if (message.type === "init") {
+    handleInit(message).catch((error: unknown) => {
+      send({ type: "fatal", error: errorText(error) });
+      process.exitCode = 1;
+      setTimeout(() => process.exit(1), 50).unref();
+    });
+    return;
+  }
+  if (message.type === "invoke") {
+    const current = bootstrap;
+    if (current === null) {
+      send({
+        type: "invokeResult",
+        requestId: message.requestId,
+        ok: false,
+        resultJson: "null",
+        error: "拡張が起動していません。",
+      });
+      return;
+    }
+    current.invoke(message.command, message.argsJson).then(
+      (resultJson) =>
+        send({
+          type: "invokeResult",
+          requestId: message.requestId,
+          ok: true,
+          resultJson,
+          error: null,
+        }),
+      (error: unknown) =>
+        send({
+          type: "invokeResult",
+          requestId: message.requestId,
+          ok: false,
+          resultJson: "null",
+          error: errorText(error),
+        }),
+    );
+    return;
+  }
+  if (message.type === "deactivate") {
+    const current = bootstrap;
+    bootstrap = null;
+    const finish = (): void => process.exit(0);
+    if (current === null) {
+      finish();
+      return;
+    }
+    current.deactivate().then(finish, finish);
+    setTimeout(finish, 2000).unref();
+  }
+});
