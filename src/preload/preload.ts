@@ -84,7 +84,7 @@ export type Diagnostic = {
   relativePath: string;
   line: number;
   column: number;
-  severity: "error" | "warning";
+  severity: "error" | "warning" | "information" | "hint";
   code: string;
   message: string;
   source: string;
@@ -160,6 +160,7 @@ export type ExtensionHostState = {
   outputChannels: ExtensionOutputChannel[];
   treeViews: ExtensionTreeView[];
   webviewPanels: ExtensionWebviewPanel[];
+  diagnosticCollections: ExtensionDiagnosticCollection[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -263,6 +264,30 @@ export type ExtensionWebviewMessage = {
   scope: "user" | "workspace";
   panelId: string;
   message: unknown;
+};
+
+export type ExtensionDiagnostic = {
+  relativePath: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  severity: "error" | "warning" | "information" | "hint";
+  message: string;
+  source: string;
+  code: string;
+};
+
+export type ExtensionDiagnosticCollection = {
+  id: string;
+  name: string;
+  diagnostics: ExtensionDiagnostic[];
+};
+
+export type ExtensionDiagnosticsChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  collections: ExtensionDiagnosticCollection[];
 };
 
 export type ExtensionNotification = {
@@ -554,6 +579,9 @@ const api = {
         panelId,
         message,
       ),
+    onDiagnosticsChange: (
+      callback: (event: ExtensionDiagnosticsChange) => void,
+    ): (() => void) => subscribe("extensions:diagnostics", callback),
     notificationResult: (
       notificationId: number,
       actionIndex: number | null,

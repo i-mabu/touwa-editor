@@ -15,6 +15,7 @@ import {
   isKnownExtensionEventType,
   type ExtensionEventType,
 } from "../../shared/extension-api.ts";
+import { assertWorkspacePath } from "../workspace/path-security.ts";
 import {
   listWorkspaceFiles,
   readWorkspaceFile,
@@ -218,6 +219,40 @@ export type ExtensionWebviewMessage = {
   message: unknown;
 };
 
+/** 💡 拡張が表示する診断情報の重要度。 */
+export type ExtensionDiagnosticSeverity =
+  | "error"
+  | "warning"
+  | "information"
+  | "hint";
+
+/** 💡 拡張が表示する診断情報1件。パスはワークスペース内の相対パスだけ。 */
+export type ExtensionDiagnostic = {
+  relativePath: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  severity: ExtensionDiagnosticSeverity;
+  message: string;
+  source: string;
+  code: string;
+};
+
+/** 💡 拡張ごとの診断コレクション。他拡張の診断とは分離する。 */
+export type ExtensionDiagnosticCollection = {
+  id: string;
+  name: string;
+  diagnostics: ExtensionDiagnostic[];
+};
+
+/** 💡 診断情報の変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionDiagnosticsChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  collections: ExtensionDiagnosticCollection[];
+};
+
 /** 💡 通知のボタン。実行できるのはマニフェスト宣言済みコマンドだけ。 */
 export type ExtensionNotificationAction = {
   title: string;
@@ -236,6 +271,7 @@ export type ExtensionHostState = {
   outputChannels: ExtensionOutputChannel[];
   treeViews: ExtensionTreeView[];
   webviewPanels: ExtensionWebviewPanel[];
+  diagnosticCollections: ExtensionDiagnosticCollection[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -271,6 +307,8 @@ type RunningExtension = {
   webviewPanels: Map<string, ExtensionWebviewPanel>;
   nextWebviewId: number;
   webviewMessageTimes: Map<string, number[]>;
+  diagnosticCollections: Map<string, ExtensionDiagnosticCollection>;
+  nextDiagnosticsId: number;
   services: ExtensionHostServices | null;
   storage: ExtensionStorage | null;
   logs: string[];
@@ -294,6 +332,7 @@ type RunningExtension = {
   onTreeViewChange: (change: ExtensionTreeViewChange) => void;
   onWebviewChange: (change: ExtensionWebviewChange) => void;
   onWebviewMessage: (message: ExtensionWebviewMessage) => void;
+  onDiagnosticsChange: (change: ExtensionDiagnosticsChange) => void;
   pendingNotifications: Map<
     number,
     {
@@ -377,6 +416,13 @@ const MAX_WEBVIEW_MESSAGE_DEPTH = 8;
 const MAX_WEBVIEW_MESSAGE_KEYS = 256;
 const MAX_WEBVIEW_MESSAGES_PER_WINDOW = 100;
 const WEBVIEW_MESSAGE_WINDOW_MS = 10_000;
+const MAX_DIAGNOSTIC_COLLECTIONS_PER_EXTENSION = 4;
+const MAX_DIAGNOSTICS_PER_COLLECTION = 500;
+const MAX_DIAGNOSTIC_NAME_CHARS = 64;
+const MAX_DIAGNOSTIC_MESSAGE_CHARS = 512;
+const MAX_DIAGNOSTIC_SOURCE_CHARS = 64;
+const MAX_DIAGNOSTIC_CODE_CHARS = 64;
+const MAX_DIAGNOSTIC_POSITION = 1_000_000;
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
@@ -1011,6 +1057,179 @@ function checkWebviewMessageRate(
   return true;
 }
 
+/** 💡 自分が作成した診断コレクションだけを操作できるようにする。 */
+function requireOwnedDiagnosticCollection(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionDiagnosticCollection {
+  const collection =
+    typeof id === "string" ? entry.diagnosticCollections.get(id) : undefined;
+  if (collection === undefined) {
+    throw new Error("この拡張が作成した診断コレクションではありません。");
+  }
+  return collection;
+}
+
+/** 💡 診断コレクションの現在形を所有ウィンドウへ知らせる。 */
+function notifyDiagnosticsChange(entry: RunningExtension): void {
+  try {
+    entry.onDiagnosticsChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      collections: [...entry.diagnosticCollections.values()].map(
+        (collection) => ({
+          ...collection,
+          diagnostics: collection.diagnostics.map((item) => ({ ...item })),
+        }),
+      ),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/**
+ * 💡 診断対象の相対パスを検証し、正規化して返す。絶対パス・
+ * 💡 ワークスペース外・実在するシンボリックリンク経由の外向きは拒否する。
+ */
+async function asDiagnosticRelativePath(
+  entry: RunningExtension,
+  value: unknown,
+): Promise<string> {
+  const root = requireWorkspaceRoot(entry);
+  if (
+    typeof value !== "string" ||
+    value === "" ||
+    value.length > MAX_PATH_CHARS ||
+    value.includes("\0") ||
+    path.isAbsolute(value) ||
+    /^[a-zA-Z]:[\\/]/.test(value)
+  ) {
+    throw new Error("診断情報のパスはワークスペース内の相対パスで指定してください。");
+  }
+  const normalized = value.split("\\").join("/");
+  const segments = normalized.split("/");
+  if (
+    segments.some(
+      (segment) => segment === "" || segment === "." || segment === "..",
+    )
+  ) {
+    throw new Error("診断情報のパスはワークスペース内の相対パスで指定してください。");
+  }
+  let candidate: string;
+  try {
+    candidate = assertWorkspacePath(root, normalized);
+  } catch {
+    throw new Error("診断情報のパスがワークスペースの外を指しています。");
+  }
+  // 💡 実在する場合は実パスでも境界内かを確認する（リンク経由の脱出防止）。
+  try {
+    const [realRoot, realCandidate] = await Promise.all([
+      realpath(path.resolve(root)),
+      realpath(candidate),
+    ]);
+    if (
+      realCandidate !== realRoot &&
+      !realCandidate.startsWith(realRoot + path.sep)
+    ) {
+      throw new Error("診断情報のパスがワークスペースの外を指しています。");
+    }
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes("ワークスペースの外")
+    ) {
+      throw error;
+    }
+    // 💡 まだ存在しないファイルへの診断は字句検証だけで通す。
+  }
+  return normalized;
+}
+
+function asDiagnosticPosition(value: unknown, label: string): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_DIAGNOSTIC_POSITION
+  ) {
+    throw new Error(`診断情報の ${label} が不正です。`);
+  }
+  return value;
+}
+
+/** 💡 診断情報の配列を検証する。件数・文字数・重要度に上限を設ける。 */
+function asDiagnostics(
+  collection: ExtensionDiagnosticCollection,
+  relativePath: string,
+  value: unknown,
+): ExtensionDiagnostic[] {
+  if (!Array.isArray(value) || value.length > MAX_DIAGNOSTICS_PER_COLLECTION) {
+    throw new Error(
+      `診断情報は最大 ${MAX_DIAGNOSTICS_PER_COLLECTION} 件までです。`,
+    );
+  }
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("診断情報には message が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    if (typeof record.message !== "string" || record.message.trim() === "") {
+      throw new Error("診断情報には message が必要です。");
+    }
+    if (record.message.length > MAX_DIAGNOSTIC_MESSAGE_CHARS) {
+      throw new Error("診断情報の message が長すぎます。");
+    }
+    const severity = record.severity ?? "error";
+    if (
+      severity !== "error" &&
+      severity !== "warning" &&
+      severity !== "information" &&
+      severity !== "hint"
+    ) {
+      throw new Error("診断情報の severity が不正です。");
+    }
+    const line = asDiagnosticPosition(record.line ?? 1, "line");
+    const column = asDiagnosticPosition(record.column ?? 1, "column");
+    const endLine =
+      record.endLine === undefined
+        ? line
+        : asDiagnosticPosition(record.endLine, "endLine");
+    const endColumn =
+      record.endColumn === undefined
+        ? column
+        : asDiagnosticPosition(record.endColumn, "endColumn");
+    if (endLine < line || (endLine === line && endColumn < column)) {
+      throw new Error("診断情報の範囲が不正です。");
+    }
+    const source =
+      record.source === undefined
+        ? collection.name
+        : sanitizeStatusBarText(record.source, MAX_DIAGNOSTIC_SOURCE_CHARS);
+    const code =
+      record.code === undefined
+        ? ""
+        : sanitizeStatusBarText(record.code, MAX_DIAGNOSTIC_CODE_CHARS);
+    if (
+      (record.source !== undefined && typeof record.source !== "string") ||
+      (record.code !== undefined && typeof record.code !== "string")
+    ) {
+      throw new Error("診断情報の source / code が不正です。");
+    }
+    return {
+      relativePath,
+      line,
+      column,
+      endLine,
+      endColumn,
+      severity,
+      message: sanitizeOutputText(record.message).trim(),
+      source,
+      code,
+    };
+  });
+}
+
 /** 💡 クイックピック候補を検証する。value は単純な値だけ受け付ける。 */
 function asQuickPickItems(
   value: unknown,
@@ -1229,6 +1448,10 @@ function cleanupEntryResources(entry: RunningExtension): void {
     entry.webviewPanels.clear();
     entry.webviewMessageTimes.clear();
     notifyWebviewChange(entry);
+  }
+  if (entry.diagnosticCollections.size > 0) {
+    entry.diagnosticCollections.clear();
+    notifyDiagnosticsChange(entry);
   }
   if (entry.progressItems.size > 0) {
     entry.progressItems.clear();
@@ -1937,6 +2160,101 @@ async function handleApiCall(
       const key = asExtensionStorageKey(args.key, "秘密情報");
       return storage.deleteSecret(entry.key, key);
     }
+    case "diagnostics.create": {
+      requireCapability(entry, "diagnostics");
+      requireWorkspaceRoot(entry);
+      if (
+        entry.diagnosticCollections.size >=
+        MAX_DIAGNOSTIC_COLLECTIONS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `診断コレクションは拡張ごとに最大 ${MAX_DIAGNOSTIC_COLLECTIONS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const requested = sanitizeStatusBarText(
+        args.name,
+        MAX_DIAGNOSTIC_NAME_CHARS,
+      ).trim();
+      const collection: ExtensionDiagnosticCollection = {
+        id: `diagnostics-${entry.nextDiagnosticsId}`,
+        name: requested === "" ? entry.info.id : requested,
+        diagnostics: [],
+      };
+      entry.nextDiagnosticsId += 1;
+      entry.diagnosticCollections.set(collection.id, collection);
+      notifyDiagnosticsChange(entry);
+      return { id: collection.id, name: collection.name };
+    }
+    case "diagnostics.set": {
+      requireCapability(entry, "diagnostics");
+      const collection = requireOwnedDiagnosticCollection(entry, args.id);
+      const relativePath = await asDiagnosticRelativePath(
+        entry,
+        args.relativePath,
+      );
+      const next = asDiagnostics(collection, relativePath, args.diagnostics);
+      const kept = collection.diagnostics.filter(
+        (item) => item.relativePath !== relativePath,
+      );
+      if (kept.length + next.length > MAX_DIAGNOSTICS_PER_COLLECTION) {
+        throw new Error(
+          `診断情報はコレクションごとに最大 ${MAX_DIAGNOSTICS_PER_COLLECTION} 件までです。`,
+        );
+      }
+      collection.diagnostics = [...kept, ...next];
+      notifyDiagnosticsChange(entry);
+      return true;
+    }
+    case "diagnostics.get": {
+      requireCapability(entry, "diagnostics");
+      const collection = requireOwnedDiagnosticCollection(entry, args.id);
+      const relativePath = await asDiagnosticRelativePath(
+        entry,
+        args.relativePath,
+      );
+      return collection.diagnostics
+        .filter((item) => item.relativePath === relativePath)
+        .map((item) => ({ ...item }));
+    }
+    case "diagnostics.has": {
+      requireCapability(entry, "diagnostics");
+      const collection = requireOwnedDiagnosticCollection(entry, args.id);
+      const relativePath = await asDiagnosticRelativePath(
+        entry,
+        args.relativePath,
+      );
+      return collection.diagnostics.some(
+        (item) => item.relativePath === relativePath,
+      );
+    }
+    case "diagnostics.delete": {
+      requireCapability(entry, "diagnostics");
+      const collection = requireOwnedDiagnosticCollection(entry, args.id);
+      const relativePath = await asDiagnosticRelativePath(
+        entry,
+        args.relativePath,
+      );
+      const before = collection.diagnostics.length;
+      collection.diagnostics = collection.diagnostics.filter(
+        (item) => item.relativePath !== relativePath,
+      );
+      notifyDiagnosticsChange(entry);
+      return collection.diagnostics.length !== before;
+    }
+    case "diagnostics.clear": {
+      requireCapability(entry, "diagnostics");
+      const collection = requireOwnedDiagnosticCollection(entry, args.id);
+      collection.diagnostics = [];
+      notifyDiagnosticsChange(entry);
+      return true;
+    }
+    case "diagnostics.dispose": {
+      requireCapability(entry, "diagnostics");
+      const collection = requireOwnedDiagnosticCollection(entry, args.id);
+      entry.diagnosticCollections.delete(collection.id);
+      notifyDiagnosticsChange(entry);
+      return true;
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -2023,6 +2341,7 @@ export async function startExtension(options: {
   onTreeViewChange?: (change: ExtensionTreeViewChange) => void;
   onWebviewChange?: (change: ExtensionWebviewChange) => void;
   onWebviewMessage?: (message: ExtensionWebviewMessage) => void;
+  onDiagnosticsChange?: (change: ExtensionDiagnosticsChange) => void;
   services?: ExtensionHostServices;
   storage?: ExtensionStorage;
 }): Promise<ExtensionHostState> {
@@ -2060,6 +2379,8 @@ export async function startExtension(options: {
     webviewPanels: new Map(),
     nextWebviewId: 1,
     webviewMessageTimes: new Map(),
+    diagnosticCollections: new Map(),
+    nextDiagnosticsId: 1,
     services: options.services ?? null,
     storage: options.storage ?? null,
     logs: [],
@@ -2076,6 +2397,7 @@ export async function startExtension(options: {
     onTreeViewChange: options.onTreeViewChange ?? (() => {}),
     onWebviewChange: options.onWebviewChange ?? (() => {}),
     onWebviewMessage: options.onWebviewMessage ?? (() => {}),
+    onDiagnosticsChange: options.onDiagnosticsChange ?? (() => {}),
     pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
@@ -2515,6 +2837,12 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
       : [],
     webviewPanels: entry
       ? [...entry.webviewPanels.values()].map((panel) => ({ ...panel }))
+      : [],
+    diagnosticCollections: entry
+      ? [...entry.diagnosticCollections.values()].map((collection) => ({
+          ...collection,
+          diagnostics: collection.diagnostics.map((item) => ({ ...item })),
+        }))
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],
     error: entry?.error ?? lastErrors.get(key) ?? null,

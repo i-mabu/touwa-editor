@@ -142,6 +142,10 @@ export default function App() {
   const [lspDiagnostics, setLspDiagnostics] = useState<
     Map<string, Diagnostic[]>
   >(new Map());
+  // 🧩 拡張の診断情報（拡張キーごと）。Problems へ統合して表示する。
+  const [extensionDiagnostics, setExtensionDiagnostics] = useState<
+    Map<string, Diagnostic[]>
+  >(new Map());
   const [breakpoints, setBreakpoints] = useState<Map<string, number[]>>(
     new Map(),
   );
@@ -270,6 +274,7 @@ export default function App() {
       setEntries(result.entries);
       setGroups(emptyGroups());
       setLspDiagnostics(new Map());
+      setExtensionDiagnostics(new Map());
       setBreakpoints(new Map());
       setPausedLocation(null);
       setExplorerKey((key) => key + 1);
@@ -913,6 +918,27 @@ export default function App() {
         return next;
       });
     });
+    const offExtensionDiagnostics =
+      window.touwa.extensions.onDiagnosticsChange((event) => {
+        setExtensionDiagnostics((current) => {
+          const next = new Map(current);
+          next.set(
+            `${event.scope}:${event.extensionId}`,
+            event.collections.flatMap((collection) =>
+              collection.diagnostics.map((item) => ({
+                relativePath: item.relativePath,
+                line: item.line,
+                column: item.column,
+                severity: item.severity,
+                code: item.code,
+                message: item.message,
+                source: item.source || collection.name,
+              })),
+            ),
+          );
+          return next;
+        });
+      });
     const offDebugState = window.touwa.debug.onState((event) => {
       debugActiveRef.current = event.status !== "terminated";
       if (
@@ -942,6 +968,7 @@ export default function App() {
     return () => {
       offChanged();
       offDiagnostics();
+      offExtensionDiagnostics();
       offDebugState();
       clearInterval(interval);
     };
@@ -1304,6 +1331,7 @@ export default function App() {
             {pane === "problems" && (
               <ProblemsPanel
                 lspDiagnostics={lspDiagnostics}
+                extensionDiagnostics={[...extensionDiagnostics.values()].flat()}
                 onRunDiagnostics={() => window.touwa.diagnostics.run()}
                 onJumpTo={(path, line, column) =>
                   void openFile(path, line, column)

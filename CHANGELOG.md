@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.15.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.8.0`）: `diagnostics` 権限に対応する `touwa.languages.createDiagnosticCollection(name)` を追加。戻り値の `set(relativePath, diagnostics)` / `get(relativePath)` / `has(relativePath)` / `delete(relativePath)` / `clear()` / `dispose()` は自分が作成したコレクションにだけ使える（拡張ごとに最大4個）。診断は `{ line, column, endLine, endColumn, severity, message, source, code }` で、`severity` は `error` / `warning` / `information` / `hint`（`touwa.languages.DiagnosticSeverity` でも指定可、既定は `error`）
+- Problems パネルへ拡張の診断情報を統合表示（tsc・LSP 診断と合算し、情報・ヒントも件数表示）。拡張パネルにはコレクション名と件数を表示
+
+### Changed
+
+- 診断は拡張・コレクションごとに分離し、コレクションごとに最大500件、名前64文字・message 512文字・source / code 64文字まで。表示文字列は制御文字を除く
+- 診断対象はワークスペース内の相対パスだけを受け付け、絶対パス・`..`・実在するシンボリックリンク経由でワークスペース外を指すパスは拒否する。無効化・ホスト終了で診断は消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.14.0] - 2026-12-24
 
 ### Added

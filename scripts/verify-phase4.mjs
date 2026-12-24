@@ -55,6 +55,7 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "createWebviewPanel",
   "getConfiguration",
   "secrets",
+  "createDiagnosticCollection",
   "showWarningMessage",
   "showErrorMessage",
   "onDidSaveTextDocument",
@@ -85,6 +86,7 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "deliverWebviewMessage",
   "configuration",
   "secrets",
+  "diagnostics",
   "resolveNotification",
   "emitExtensionEvent",
   "ExtensionHostServices",
@@ -115,6 +117,7 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:runTreeItem",
   "extensions:webview",
   "extensions:webviewMessage",
+  "extensions:diagnostics",
   "extensions:notificationResult",
   "settings:get",
   "settings:set",
@@ -133,6 +136,11 @@ requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
 ]);
 
 requireTokens("src/renderer/components/SettingsPanel.tsx", ["SettingsPanel"]);
+
+requireTokens("src/renderer/components/ProblemsPanel.tsx", [
+  "ProblemsPanel",
+  "extensionDiagnostics",
+]);
 
 requireTokens("src/renderer/components/ExtensionInputBox.tsx", [
   "ExtensionInputBox",

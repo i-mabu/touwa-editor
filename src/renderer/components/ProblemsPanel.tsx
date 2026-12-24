@@ -2,14 +2,16 @@
 //
 // 💡 Merges the on-demand `tsc` check (auto-run when the pane mounts,
 // re-run with the button) with the diagnostics the language server
-// keeps publishing while files are open. Clicking a positioned
-// entry jumps to it in the editor.
+// keeps publishing while files are open and the diagnostics that
+// enabled extensions publish through diagnostic collections.
+// Clicking a positioned entry jumps to it in the editor.
 
 import { useEffect, useRef, useState } from "react";
 import type { Diagnostic, DiagnosticsResult } from "./types.ts";
 
 type ProblemsPanelProps = {
   lspDiagnostics: Map<string, Diagnostic[]>;
+  extensionDiagnostics: Diagnostic[];
   onRunDiagnostics: () => Promise<DiagnosticsResult>;
   onJumpTo: (relativePath: string, line: number, column: number) => void;
 };
@@ -20,6 +22,7 @@ function errorMessage(error: unknown): string {
 
 export function ProblemsPanel({
   lspDiagnostics,
+  extensionDiagnostics,
   onRunDiagnostics,
   onJumpTo,
 }: ProblemsPanelProps) {
@@ -50,9 +53,13 @@ export function ProblemsPanel({
   const merged: Diagnostic[] = [
     ...(result?.diagnostics ?? []),
     ...[...lspDiagnostics.values()].flat(),
+    ...extensionDiagnostics,
   ];
   const errors = merged.filter((entry) => entry.severity === "error").length;
-  const warnings = merged.length - errors;
+  const warnings = merged.filter(
+    (entry) => entry.severity === "warning",
+  ).length;
+  const others = merged.length - errors - warnings;
 
   return (
     <div className="problems-panel">
@@ -66,6 +73,7 @@ export function ProblemsPanel({
       </div>
       <p className="info-text">
         エラー {errors} ・ 警告 {warnings}
+        {others > 0 ? ` ・ 情報・ヒント ${others}` : ""}
       </p>
       {result !== null && !result.available && result.reason && (
         <p className="info-text">{result.reason}</p>
@@ -83,7 +91,13 @@ export function ProblemsPanel({
                     : "problem-severity warning"
                 }
               >
-                {diagnostic.severity === "error" ? "エラー" : "警告"}
+                {diagnostic.severity === "error"
+                  ? "エラー"
+                  : diagnostic.severity === "warning"
+                    ? "警告"
+                    : diagnostic.severity === "information"
+                      ? "情報"
+                      : "ヒント"}
               </span>
               <span className="problem-location">{label}</span>
               <span className="problem-message">{diagnostic.message}</span>
@@ -119,7 +133,7 @@ export function ProblemsPanel({
       </div>
       <p className="hint-text">
         開いているファイルは言語サーバー（LSP）が常時チェックします。「再チェック」はワークスペース全体を
-        tsc で検査します。
+        tsc で検査します。有効化した拡張の診断情報もここに表示されます。
       </p>
     </div>
   );

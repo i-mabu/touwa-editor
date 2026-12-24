@@ -640,6 +640,80 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     },
   });
 
+  const createDiagnosticCollection = async (name) => {
+    requireCapability("diagnostics");
+    const info = await callApi("diagnostics.create", {
+      name: name === undefined || name === null ? "" : String(name),
+    });
+    let disposed = false;
+    const requireAlive = () => {
+      requireCapability("diagnostics");
+      if (disposed) {
+        throw new Error("破棄済みの診断コレクションは使えません。");
+      }
+    };
+    return Object.freeze({
+      id: info.id,
+      name: info.name,
+      set: (relativePath, diagnostics) => {
+        requireAlive();
+        if (!Array.isArray(diagnostics)) {
+          throw new Error("診断情報は配列で指定してください。");
+        }
+        return callApi("diagnostics.set", {
+          id: info.id,
+          relativePath: String(relativePath ?? ""),
+          diagnostics: diagnostics.map((item) => {
+            if (!item || typeof item !== "object") {
+              throw new Error("診断情報には message が必要です。");
+            }
+            return {
+              line: item.line,
+              column: item.column,
+              endLine: item.endLine,
+              endColumn: item.endColumn,
+              severity: item.severity,
+              message: item.message,
+              source: item.source,
+              code: item.code,
+            };
+          }),
+        });
+      },
+      get: (relativePath) => {
+        requireAlive();
+        return callApi("diagnostics.get", {
+          id: info.id,
+          relativePath: String(relativePath ?? ""),
+        });
+      },
+      has: (relativePath) => {
+        requireAlive();
+        return callApi("diagnostics.has", {
+          id: info.id,
+          relativePath: String(relativePath ?? ""),
+        });
+      },
+      delete: (relativePath) => {
+        requireAlive();
+        return callApi("diagnostics.delete", {
+          id: info.id,
+          relativePath: String(relativePath ?? ""),
+        });
+      },
+      clear: () => {
+        requireAlive();
+        return callApi("diagnostics.clear", { id: info.id });
+      },
+      dispose: async () => {
+        requireCapability("diagnostics");
+        if (disposed) return false;
+        disposed = true;
+        return callApi("diagnostics.dispose", { id: info.id });
+      },
+    });
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -757,6 +831,16 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           },
         });
       },
+    }),
+    languages: Object.freeze({
+      DiagnosticSeverity: Object.freeze({
+        Error: "error",
+        Warning: "warning",
+        Information: "information",
+        Hint: "hint",
+      }),
+      createDiagnosticCollection: (name) =>
+        createDiagnosticCollection(name),
     }),
     debug: Object.freeze({
       startDebugging: (relativePath, breakpoints) => {

@@ -626,6 +626,18 @@ export function ExtensionsPanel({
                 </div>
               );
             })}
+          {extension.host.diagnosticCollections.length > 0 && (
+            <p className="muted">
+              診断情報:{" "}
+              {extension.host.diagnosticCollections
+                .map(
+                  (collection) =>
+                    `${collection.name} ${collection.diagnostics.length}件`,
+                )
+                .join(" / ")}
+              （Problems に表示）
+            </p>
+          )}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}

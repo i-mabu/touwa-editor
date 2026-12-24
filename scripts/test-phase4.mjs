@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.7.0");
+  assert.equal(EXTENSION_API_VERSION, "1.8.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -183,6 +183,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "webview",
       "configuration",
       "secrets",
+      "diagnostics",
     ],
   );
   assert.deepEqual(
@@ -227,6 +228,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["configuration", "secrets"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.8.0",
+    ).map((capability) => capability.id),
+    ["diagnostics"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -261,7 +268,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.7\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.8\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -2192,4 +2199,154 @@ test("configuration and secrets are capability gated and fail closed", async () 
     /安全な保管/,
   );
   assert.equal(fs.existsSync(path.join(base, "storage2")), false);
+});
+
+// 🩺 診断情報は拡張ごとに分離し、ワークスペース外のパスは拒否する。
+test("diagnostic collections are isolated and workspace bounded", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.writeFileSync(path.join(base, "src", "main.ts"), "const x = 1;\n");
+  const manifest = {
+    name: "diag-ext",
+    version: "1.0.0",
+    apiVersion: "^1.8.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "diag.publish", title: "Publish" },
+        { command: "diag.escape", title: "Escape" },
+        { command: "diag.bad", title: "Bad" },
+        { command: "diag.tooMany", title: "TooMany" },
+      ],
+    },
+    capabilities: ["commands", "diagnostics"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let collection = null;
+     exports.activate = async () => {
+       collection = await touwa.languages.createDiagnosticCollection("lint");
+       touwa.commands.registerCommand("diag.publish", async () => {
+         await collection.set("src/main.ts", [
+           { line: 1, column: 7, endLine: 1, endColumn: 8,
+             severity: touwa.languages.DiagnosticSeverity.Warning,
+             message: "未使用の変数です", code: "no-unused" },
+           { line: 1, column: 1, message: "既定はエラー" },
+         ]);
+         const got = await collection.get("src/main.ts");
+         const has = await collection.has("src/main.ts");
+         const removed = await collection.delete("src/other.ts");
+         return [collection.name, got.length, got[0].severity,
+           got[0].source, got[0].code, got[1].severity, has, removed].join(":");
+       });
+       touwa.commands.registerCommand("diag.escape", async () => {
+         await collection.set("../outside.ts", [{ message: "x" }]);
+         return "published";
+       });
+       touwa.commands.registerCommand("diag.bad", async () => {
+         await collection.set("src/main.ts", [
+           { line: 0, message: "x" },
+         ]);
+         return "published";
+       });
+       touwa.commands.registerCommand("diag.tooMany", async () => {
+         await collection.set("src/main.ts",
+           Array.from({ length: 501 }, () => ({ message: "x" })));
+         return "published";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "diag-ext",
+    "1.15.0",
+  );
+  const snapshots = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 61,
+    onNotification: () => {},
+    onDiagnosticsChange: (change) => snapshots.push(change),
+  });
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "diag-ext", "diag.publish"),
+      "lint:2:warning:lint:no-unused:error:true:false",
+    );
+    const collections = snapshots.at(-1).collections;
+    assert.equal(collections.length, 1);
+    assert.equal(collections[0].diagnostics.length, 2);
+    assert.equal(collections[0].diagnostics[0].relativePath, "src/main.ts");
+    assert.equal(collections[0].diagnostics[0].endColumn, 8);
+    // 💡 ワークスペース外・不正な位置・件数超過は拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "diag-ext", "diag.escape"),
+      /相対パス|ワークスペースの外/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "diag-ext", "diag.bad"),
+      /line が不正/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "diag-ext", "diag.tooMany"),
+      /最大 500 件/,
+    );
+    // 💡 拒否後も既存の診断は残る。
+    assert.equal(snapshots.at(-1).collections[0].diagnostics.length, 2);
+  } finally {
+    stopExtension("user", "diag-ext");
+  }
+  // 💡 無効化で診断情報は消える。
+  assert.deepEqual(snapshots.at(-1).collections, []);
+});
+
+test("diagnostic collection is capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nodiag-ext",
+    version: "1.0.0",
+    apiVersion: "^1.8.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "nodiag.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nodiag.build", async () => {
+         await touwa.languages.createDiagnosticCollection("lint");
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nodiag-ext",
+    "1.15.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 62,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nodiag-ext", "nodiag.build"),
+      /diagnostics/,
+    );
+  } finally {
+    stopExtension("user", "nodiag-ext");
+  }
 });

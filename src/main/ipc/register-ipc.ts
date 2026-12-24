@@ -57,6 +57,7 @@ import {
   type ExtensionTreeViewChange,
   type ExtensionWebviewChange,
   type ExtensionWebviewMessage,
+  type ExtensionDiagnosticsChange,
 } from "../extensions/extension-host-manager.ts";
 import { createExtensionStorage } from "../extensions/extension-storage.ts";
 import {
@@ -625,6 +626,11 @@ export function registerIpc(options: { userDataPath: string }): void {
       onWebviewMessage: (message: ExtensionWebviewMessage) => {
         if (!sender.isDestroyed()) {
           sender.send("extensions:webviewMessageOut", message);
+        }
+      },
+      onDiagnosticsChange: (change: ExtensionDiagnosticsChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:diagnostics", change);
         }
       },
       services: extensionServices(sender),
