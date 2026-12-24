@@ -98,3 +98,70 @@ jobs:
           files: |
             release/*.exe
             release/SHA256SUMS
+
+  # 💡 Linux AppImageは容量が大きく手元からの添付が難しいため、CIで生成して添付する
+  # 💡 Windowsジョブと並行実行し、こちらでも型検査・テスト・検証を行う
+  # 💡 チェックサムはWindows側のSHA256SUMSと上書き競合しないよう別名にする
+  package-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # 💡 手動実行時は指定タグのコードをビルドし、既存リリースへ添付する
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22.18.0"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # 💡 skip_testsは手動実行時のみ有効で、タグpush時は常時テストする
+      - name: Test
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_tests }}
+        run: npm test
+
+      - name: Verify
+        run: npm run verify:all
+
+      # 💡 electron-builderはout/を同梱するため、パッケージ前に必ずビルドする
+      - name: Build
+        run: npm run build
+
+      # 💡 ランナーにFUSEが無くてもappimagetoolを実行できるようにする
+      - name: Package (Linux AppImage)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          set +e
+          npx electron-builder --linux AppImage --publish never > package-output.log 2>&1
+          code=$?
+          cat package-output.log
+          if [ "$code" -ne 0 ]; then
+            grep -E "⨯|Error" package-output.log \
+              | head -10 \
+              | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$code"
+
+      - name: Write checksums
+        run: |
+          cd release
+          sha256sum ./*.AppImage > SHA256SUMS-linux
+          cat SHA256SUMS-linux
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            release/*.AppImage
+            release/SHA256SUMS-linux
