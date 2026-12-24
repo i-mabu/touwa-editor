@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.54.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.47.0`）: `workbench.progressInfo` 権限に対応する進捗制限の情報APIを追加。`touwa.progressInfo.getAll(options?)` は拡張の進捗制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.progressInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.progressInfo.getSelf()` はこの拡張自身の進捗状況 `{ scope, ready, running, hasWorkspace, canReportProgress, activeCount, cancellableCount, cancelledCount, determinateCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は開始件数・タイトル・キャンセル可否、メッセージ・増加量・割合、キャンセル要求とトークン、所有ウィンドウへの配信と失敗、終了・片付け・所有、権限ごとの分離と所有で、タイトル・メッセージ・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは67件
+
+### Changed
+
+- 進捗制限まわりの上限（同時表示・タイトル・メッセージ）を `src/shared/progress-info.ts` へ集約し、表示系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.54.0`・拡張API `~1.47.0` / `1.47.x` へ追随
+
 ## [1.53.0] - 2026-12-24
 
 ### Added

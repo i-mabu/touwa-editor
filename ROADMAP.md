@@ -76,7 +76,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.debugExecutionInfo` 権限の拡張のデバッグ実行制限まわりの規則と自身のデバッグ実行状況の参照、拡張API `1.43.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.outputInfo` 権限の拡張の出力制限まわりの規則と自身の出力状況の参照、拡張API `1.45.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.notificationInfo` 権限の拡張の通知制限まわりの規則と自身の通知状況の参照、拡張API `1.46.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.46.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.progressInfo` 権限の拡張の進捗制限まわりの規則と自身の進捗状況の参照、拡張API `1.47.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.47.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

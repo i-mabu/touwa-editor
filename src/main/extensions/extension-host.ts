@@ -1843,6 +1843,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getNotificationSelf", {});
       },
     }),
+    progressInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.progressInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getProgressRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.progressInfo");
+        return callApi("workbench.getProgressRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.progressInfo");
+        return callApi("workbench.getProgressFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.progressInfo");
+        return callApi("workbench.getProgressCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.progressInfo");
+        return callApi("workbench.getProgressSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

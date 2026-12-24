@@ -265,6 +265,14 @@ import {
   type NotificationRuleInfo,
 } from "../../shared/notification-info.ts";
 import {
+  PROGRESS_CATEGORY_VALUES,
+  PROGRESS_RULES,
+  PROGRESS_RULE_FIELDS,
+  progressRuleForId,
+  type ProgressCategoryId,
+  type ProgressRuleInfo,
+} from "../../shared/progress-info.ts";
+import {
   TASK_EXECUTION_CATEGORY_VALUES,
   TASK_EXECUTION_LIMITS,
   TASK_EXECUTION_RULES,
@@ -2253,6 +2261,48 @@ export type ExtensionNotificationSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 進捗制限まわりの規則の一覧。 */
+export type ExtensionProgressListResult = {
+  rules: ProgressRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 進捗制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionProgressFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: ProgressCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 進捗制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionProgressCounts = {
+  total: number;
+  byCategory: Record<ProgressCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の進捗状況。タイトル・メッセージ・他の拡張の状態は
+ * 💡 含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionProgressSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canReportProgress: boolean;
+  activeCount: number;
+  cancellableCount: number;
+  cancelledCount: number;
+  determinateCount: number;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2751,6 +2801,9 @@ const MAX_OUTPUT_RULE_TEXT_CHARS = 512;
 const MAX_NOTIFICATION_RULES_RETURNED = 100;
 const MAX_NOTIFICATION_RULE_ID_CHARS = 64;
 const MAX_NOTIFICATION_RULE_TEXT_CHARS = 512;
+const MAX_PROGRESS_RULES_RETURNED = 100;
+const MAX_PROGRESS_RULE_ID_CHARS = 64;
+const MAX_PROGRESS_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -11471,6 +11524,156 @@ function getNotificationSelf(
   };
 }
 
+/** 💡 進捗制限まわりの規則を公開用に整える。 */
+function asProgressRuleInfo(rule: ProgressRuleInfo): ProgressRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_PROGRESS_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_PROGRESS_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 進捗制限まわりの規則の一覧上限を検証する。 */
+function progressListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_PROGRESS_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_PROGRESS_RULES_RETURNED
+  ) {
+    throw new Error(
+      `進捗制限まわりの規則の上限は1〜${MAX_PROGRESS_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 進捗制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getProgressRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionProgressListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.progressInfo");
+  const maxResults = progressListLimit(args.maxResults);
+  let category: ProgressCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = PROGRESS_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as ProgressCategoryId)
+    ) {
+      throw new Error("進捗制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ProgressCategoryId;
+  }
+  const filtered = PROGRESS_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asProgressRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで進捗制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getProgressRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ProgressRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.progressInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_PROGRESS_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("進捗制限まわりの規則のIDが不正です。");
+  }
+  const rule = progressRuleForId(id.trim());
+  return rule === null ? null : asProgressRuleInfo(rule);
+}
+
+/** 💡 進捗制限まわりの形式と上限を返す。 */
+function getProgressFormat(
+  entry: RunningExtension,
+): ExtensionProgressFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.progressInfo");
+  return {
+    fields: PROGRESS_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: PROGRESS_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_PROGRESS_RULES_RETURNED,
+    maxRuleIdChars: MAX_PROGRESS_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 進捗制限まわりの規則の件数を分類で集計する。 */
+function getProgressCounts(
+  entry: RunningExtension,
+): ExtensionProgressCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.progressInfo");
+  const counts: ExtensionProgressCounts = {
+    total: PROGRESS_RULES.length,
+    byCategory: {
+      creation: 0,
+      reporting: 0,
+      cancellation: 0,
+      delivery: 0,
+      lifecycle: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of PROGRESS_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の進捗状況を返す。タイトル・メッセージ・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getProgressSelf(
+  entry: RunningExtension,
+): ExtensionProgressSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.progressInfo");
+  const items = [...entry.progressItems.values()];
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canReportProgress: entry.info.capabilities.includes("progress"),
+    activeCount: items.length,
+    cancellableCount: items.filter((item) => item.cancellable).length,
+    cancelledCount: items.filter((item) => item.cancelled).length,
+    determinateCount: items.filter((item) => item.percent !== null).length,
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -13184,6 +13387,21 @@ async function handleApiCall(
     }
     case "workbench.getNotificationSelf": {
       return getNotificationSelf(entry);
+    }
+    case "workbench.getProgressRules": {
+      return getProgressRules(entry, args);
+    }
+    case "workbench.getProgressRule": {
+      return getProgressRule(entry, args);
+    }
+    case "workbench.getProgressFormat": {
+      return getProgressFormat(entry);
+    }
+    case "workbench.getProgressCounts": {
+      return getProgressCounts(entry);
+    }
+    case "workbench.getProgressSelf": {
+      return getProgressSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
