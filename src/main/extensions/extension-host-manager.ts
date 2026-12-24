@@ -186,6 +186,15 @@ import {
   type IsolationRuleInfo,
 } from "../../shared/isolation-info.ts";
 import {
+  RESPONSE_CATEGORY_VALUES,
+  RESPONSE_LIMITS,
+  RESPONSE_RULES,
+  RESPONSE_RULE_FIELDS,
+  responseRuleForId,
+  type ResponseCategoryId,
+  type ResponseRuleInfo,
+} from "../../shared/response-info.ts";
+import {
   STARTUP_CATEGORY_VALUES,
   STARTUP_LIMITS,
   STARTUP_RULES,
@@ -1699,6 +1708,47 @@ export type ExtensionStartupSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 応答制限まわりの規則の一覧。 */
+export type ExtensionResponseListResult = {
+  rules: ResponseRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 応答制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionResponseFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: ResponseCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 応答制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionResponseCounts = {
+  total: number;
+  byCategory: Record<ResponseCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の応答待ち状態。応答の本文・他の拡張の状態は
+ * 💡 含めない。参照のみで応答条件や上限は変更できない。
+ */
+export type ExtensionResponseSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  invokeTimeoutMs: number;
+  pendingInvokeCount: number;
+  pendingEditorRequestCount: number;
+  pendingNotificationCount: number;
+  pendingModalCount: number;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1988,8 +2038,9 @@ const MAX_DIAGNOSTIC_CODE_CHARS = 64;
 const MAX_DIAGNOSTIC_POSITION = 1_000_000;
 const MAX_FILE_WATCHERS_PER_EXTENSION = 4;
 const MAX_GLOB_PATTERN_CHARS = WORKBENCH_LIMITS.globPatternChars;
-const MAX_WATCHER_EVENTS_PER_WINDOW = 100;
-const WATCHER_EVENT_WINDOW_MS = 10_000;
+const MAX_WATCHER_EVENTS_PER_WINDOW =
+  RESPONSE_LIMITS.watcherEventsPerWindow;
+const WATCHER_EVENT_WINDOW_MS = RESPONSE_LIMITS.watcherWindowMs;
 const MAX_SEARCH_RESULTS = WORKBENCH_LIMITS.searchResultsMax;
 const DEFAULT_SEARCH_RESULTS = WORKBENCH_LIMITS.searchResultsDefault;
 const MAX_SEARCH_QUERY_CHARS = WORKBENCH_LIMITS.searchQueryChars;
@@ -2009,9 +2060,10 @@ const MAX_HOVER_CONTENTS_CHARS = 4096;
 const MAX_DEFINITIONS_PER_PROVIDER = 50;
 const MAX_LANGUAGE_WORD_CHARS = 256;
 const MAX_LANGUAGE_LINE_CHARS = 1024;
-const MAX_LANGUAGE_REQUESTS_PER_WINDOW = 200;
-const LANGUAGE_REQUEST_WINDOW_MS = 10_000;
-const LANGUAGE_REQUEST_TIMEOUT_MS = 5_000;
+const MAX_LANGUAGE_REQUESTS_PER_WINDOW =
+  RESPONSE_LIMITS.languageRequestsPerWindow;
+const LANGUAGE_REQUEST_WINDOW_MS = RESPONSE_LIMITS.languageWindowMs;
+const LANGUAGE_REQUEST_TIMEOUT_MS = RESPONSE_LIMITS.languageTimeoutMs;
 const LANGUAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_+.#-]{0,63}$/;
 const MAX_TASK_PROVIDERS_PER_EXTENSION = 8;
 const MAX_DEBUG_CONFIGURATION_PROVIDERS_PER_EXTENSION = 8;
@@ -2023,9 +2075,10 @@ const MAX_PROVIDED_LABEL_CHARS = 128;
 const MAX_PROVIDED_DETAIL_CHARS = 256;
 const MAX_PROVIDED_TASK_ARGS = 16;
 const MAX_PROVIDED_TASK_ARG_CHARS = 256;
-const MAX_PROVIDED_WORK_REQUESTS_PER_WINDOW = 20;
-const PROVIDED_WORK_WINDOW_MS = 10_000;
-const PROVIDED_WORK_TIMEOUT_MS = 5_000;
+const MAX_PROVIDED_WORK_REQUESTS_PER_WINDOW =
+  RESPONSE_LIMITS.providedWorkRequestsPerWindow;
+const PROVIDED_WORK_WINDOW_MS = RESPONSE_LIMITS.providedWorkWindowMs;
+const PROVIDED_WORK_TIMEOUT_MS = RESPONSE_LIMITS.providedWorkTimeoutMs;
 const NPM_SCRIPT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$/;
 const DEBUG_ADAPTER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // 💡 アプリが決めた実行形ごとの対象拡張子。ここに無い形は受け付けない。
@@ -2143,6 +2196,9 @@ const MAX_ISOLATION_TEXT_CHARS = 512;
 const MAX_STARTUP_RULES_RETURNED = 100;
 const MAX_STARTUP_RULE_ID_CHARS = 64;
 const MAX_STARTUP_TEXT_CHARS = 512;
+const MAX_RESPONSE_RULES_RETURNED = 100;
+const MAX_RESPONSE_RULE_ID_CHARS = 64;
+const MAX_RESPONSE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -9171,6 +9227,151 @@ function getStartupSelf(
   };
 }
 
+
+/** 💡 応答制限まわりの規則の公開情報を複製する。 */
+function asResponseRuleInfo(rule: ResponseRuleInfo): ResponseRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_RESPONSE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_RESPONSE_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 応答制限まわりの規則の一覧上限を検証する。 */
+function responseListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_RESPONSE_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_RESPONSE_RULES_RETURNED
+  ) {
+    throw new Error(
+      `応答制限まわりの規則の上限は1〜${MAX_RESPONSE_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 応答制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで応答条件や上限は変更できない。
+ */
+function getResponseRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionResponseListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.responseInfo");
+  const maxResults = responseListLimit(args.maxResults);
+  let category: ResponseCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = RESPONSE_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as ResponseCategoryId)
+    ) {
+      throw new Error("応答制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ResponseCategoryId;
+  }
+  const filtered = RESPONSE_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asResponseRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで応答制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getResponseRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ResponseRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.responseInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_RESPONSE_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("応答制限まわりの規則のIDが不正です。");
+  }
+  const rule = responseRuleForId(id.trim());
+  return rule === null ? null : asResponseRuleInfo(rule);
+}
+
+/** 💡 応答制限まわりの形式と上限を返す。 */
+function getResponseFormat(
+  entry: RunningExtension,
+): ExtensionResponseFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.responseInfo");
+  return {
+    fields: RESPONSE_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: RESPONSE_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_RESPONSE_RULES_RETURNED,
+    maxRuleIdChars: MAX_RESPONSE_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 応答制限まわりの規則の件数を分類で集計する。 */
+function getResponseCounts(
+  entry: RunningExtension,
+): ExtensionResponseCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.responseInfo");
+  const counts: ExtensionResponseCounts = {
+    total: RESPONSE_RULES.length,
+    byCategory: { timeout: 0, pending: 0, rate: 0, cancellation: 0 },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of RESPONSE_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の応答待ち状態を返す。応答の本文・他の拡張の
+ * 💡 状態は返さない。参照のみで応答条件や上限は変更できない。
+ */
+function getResponseSelf(
+  entry: RunningExtension,
+): ExtensionResponseSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.responseInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    invokeTimeoutMs: RESPONSE_LIMITS.invokeTimeoutMs,
+    pendingInvokeCount: entry.pendingInvokes.size,
+    pendingEditorRequestCount: entry.pendingEditorRequests.size,
+    pendingNotificationCount: entry.pendingNotifications.size,
+    pendingModalCount:
+      (entry.pendingQuickPick === null ? 0 : 1) +
+      (entry.pendingInputBox === null ? 0 : 1),
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -10719,6 +10920,21 @@ async function handleApiCall(
     }
     case "workbench.getStartupSelf": {
       return getStartupSelf(entry);
+    }
+    case "workbench.getResponseRules": {
+      return getResponseRules(entry, args);
+    }
+    case "workbench.getResponseRule": {
+      return getResponseRule(entry, args);
+    }
+    case "workbench.getResponseFormat": {
+      return getResponseFormat(entry);
+    }
+    case "workbench.getResponseCounts": {
+      return getResponseCounts(entry);
+    }
+    case "workbench.getResponseSelf": {
+      return getResponseSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

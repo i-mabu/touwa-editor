@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.43.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.36.0`）: `workbench.responseInfo` 権限に対応する応答制限の情報APIを追加。`touwa.responseInfo.getAll(options?)` は拡張ホストの応答制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.responseInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.responseInfo.getSelf()` はこの拡張自身の応答待ち状態 `{ scope, ready, running, invokeTimeoutMs, pendingInvokeCount, pendingEditorRequestCount, pendingNotificationCount, pendingModalCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則はコマンド実行・プロバイダー・エディター要求・モーダルと通知ボタンの待ち時間、同時応答待ちとモーダルと同時実行タスクの上限、ワークベンチ操作・エディター要求・検索と言語要求・提供取得とイベントの頻度、無効化とホスト終了とワークスペース切替と不正な応答の扱いで、応答の本文・他の拡張の状態は返さない。参照のみで応答条件や上限は変更できない。権限カタログは56件
+
+### Changed
+
+- 応答制限まわりの上限（待ち時間・同時応答待ち・頻度）を `src/shared/response-info.ts` へ集約し、有効化・表示・エディター・ワークベンチの各正本と同じ値を参照し、言語・提供・監視の頻度と待ち時間は Main 側も同じ値を参照するよう統一。互換判定の情報の例を本体 `1.43.0`・拡張API `~1.36.0` / `1.36.x` へ追随
+
 ## [1.42.0] - 2026-12-24
 
 ### Added
