@@ -219,12 +219,14 @@ export type ExtensionEditorRequest = {
     | "revealLine"
     | "listTabs"
     | "activateTab"
-    | "openFile";
+    | "openFile"
+    | "executeCommand";
   text: string | null;
   range: ExtensionEditorRange | null;
   line: number | null;
   relativePath: string | null;
   column: number | null;
+  commandId: string | null;
 };
 
 export type ExtensionProgressItem = {

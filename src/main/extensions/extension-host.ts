@@ -1208,6 +1208,28 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         });
       },
       registerKeybindings: (bindings) => registerKeybindings(bindings),
+      getCommands: () => {
+        requireCapability("workbench.commands");
+        return callApi("workbench.listCommands", {});
+      },
+      executeCommand: (commandId) => {
+        requireCapability("workbench.commands");
+        return callApi("workbench.executeCommand", {
+          commandId: String(commandId ?? ""),
+        });
+      },
+    }),
+    settings: Object.freeze({
+      getAll: () => {
+        requireCapability("workbench.settings");
+        return callApi("workbench.getSettings", {});
+      },
+      get: (key) => {
+        requireCapability("workbench.settings");
+        return callApi("workbench.getSetting", {
+          key: String(key ?? ""),
+        });
+      },
     }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>

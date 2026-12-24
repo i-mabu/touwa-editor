@@ -37,6 +37,17 @@ import {
   type ExtensionStorage,
 } from "./extension-storage.ts";
 import type { ExtensionInfo } from "./extensions-service.ts";
+import {
+  WORKBENCH_COMMANDS,
+  isWorkbenchCommandId,
+  type WorkbenchCommandDefinition,
+} from "../../shared/workbench-commands.ts";
+import {
+  SETTING_DEFS,
+  settingDef,
+  validateSettingValue,
+  type SettingValue,
+} from "../settings/settings-schema.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -75,6 +86,10 @@ export type ExtensionHostServices = {
     adapterId?: string | null;
   }) => Promise<{ backend: string }>;
   stopDebugging: () => Promise<boolean>;
+  // 💡 本体設定の実効値。未注入の環境では設定参照を使えない。
+  getAppSettings?: (options: {
+    workspaceRoot: string | null;
+  }) => Promise<Record<string, SettingValue>>;
 };
 
 /** 💡 拡張がステータスバーへ表示する項目。 */
@@ -612,6 +627,18 @@ export type ExtensionTabOperationResult = {
   tab: ExtensionTabInfo | null;
 };
 
+/** 💡 拡張へ公開する本体コマンド1件。 */
+export type ExtensionWorkbenchCommand = WorkbenchCommandDefinition;
+
+/** 💡 本体コマンド実行の結果。対象が無い場合は applied が false。 */
+export type ExtensionWorkbenchCommandResult = {
+  applied: boolean;
+  command: ExtensionWorkbenchCommand | null;
+};
+
+/** 💡 本体設定の参照結果。変更はできない。 */
+export type ExtensionAppSettings = Record<string, SettingValue>;
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -620,7 +647,8 @@ export type ExtensionEditorRequestKind =
   | "revealLine"
   | "listTabs"
   | "activateTab"
-  | "openFile";
+  | "openFile"
+  | "executeCommand";
 
 /**
  * 💡 所有ウィンドウへのエディタ操作要求。workspaceRoot は Main 側で
@@ -631,13 +659,14 @@ export type ExtensionEditorRequest = {
   requestId: number;
   extensionId: string;
   scope: "user" | "workspace";
-  workspaceRoot: string;
+  workspaceRoot: string | null;
   kind: ExtensionEditorRequestKind;
   text: string | null;
   range: ExtensionEditorRange | null;
   line: number | null;
   relativePath: string | null;
   column: number | null;
+  commandId: string | null;
 };
 
 /** 💡 エディタ操作の結果。対象が無い場合は applied が false になる。 */
@@ -970,6 +999,8 @@ const MAX_EDITOR_REQUESTS_PER_WINDOW = 100;
 const EDITOR_REQUEST_WINDOW_MS = 10_000;
 const EDITOR_REQUEST_TIMEOUT_MS = 5_000;
 const MAX_TABS_RETURNED = 200;
+const MAX_WORKBENCH_COMMAND_ID_CHARS = 64;
+const MAX_SETTING_KEY_CHARS = 128;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
   /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -4026,16 +4057,21 @@ function requestEditorOperation(
   entry: RunningExtension,
   kind: ExtensionEditorRequestKind,
   options: {
-    capability: "editor" | "tabs";
+    capability: "editor" | "tabs" | "workbench.commands";
     text?: string | null;
     range?: ExtensionEditorRange | null;
     line?: number | null;
     relativePath?: string | null;
     column?: number | null;
+    commandId?: string | null;
+    allowNoWorkspace?: boolean;
   },
 ): Promise<unknown> {
   requireCapability(entry, options.capability);
-  const workspaceRoot = requireWorkspaceRoot(entry);
+  const workspaceRoot =
+    options.allowNoWorkspace === true
+      ? entry.workspaceRoot
+      : requireWorkspaceRoot(entry);
   if (entry.onEditorRequest === null) {
     throw new Error("この環境ではエディタ操作を利用できません。");
   }
@@ -4079,6 +4115,7 @@ function requestEditorOperation(
         line: options.line ?? null,
         relativePath: options.relativePath ?? null,
         column: options.column ?? null,
+        commandId: options.commandId ?? null,
       });
     } catch (error) {
       entry.pendingEditorRequests.delete(requestId);
@@ -4086,6 +4123,30 @@ function requestEditorOperation(
       reject(error instanceof Error ? error : new Error(String(error)));
     }
   });
+}
+
+/**
+ * 💡 本体設定の実効値を検証して返す。既知のキーだけを通し、値は
+ * 💡 スキーマで検証する。変更経路は提供しない（参照のみ）。
+ */
+async function readAppSettings(
+  entry: RunningExtension,
+): Promise<ExtensionAppSettings> {
+  requireCapability(entry, "workbench.settings");
+  const services = entry.services;
+  if (services === null || services.getAppSettings === undefined) {
+    throw new Error("この環境では本体設定の参照を利用できません。");
+  }
+  const values = await services.getAppSettings({
+    workspaceRoot: entry.workspaceRoot,
+  });
+  const settings: ExtensionAppSettings = {};
+  for (const def of SETTING_DEFS) {
+    const value = values[def.key];
+    settings[def.key] =
+      value === undefined ? def.default : validateSettingValue(def, value);
+  }
+  return settings;
 }
 
 async function handleApiCall(
@@ -5312,6 +5373,44 @@ async function handleApiCall(
         column,
       });
     }
+    case "workbench.listCommands": {
+      requireCapability(entry, "workbench.commands");
+      return WORKBENCH_COMMANDS.map((command) => ({ ...command }));
+    }
+    case "workbench.executeCommand": {
+      requireCapability(entry, "workbench.commands");
+      const commandId = args.commandId;
+      if (
+        typeof commandId !== "string" ||
+        commandId.length > MAX_WORKBENCH_COMMAND_ID_CHARS ||
+        !isWorkbenchCommandId(commandId)
+      ) {
+        throw new Error(
+          `拡張から実行できる本体コマンドではありません: ${String(commandId)}`,
+        );
+      }
+      return requestEditorOperation(entry, "executeCommand", {
+        capability: "workbench.commands",
+        commandId,
+        allowNoWorkspace: true,
+      });
+    }
+    case "workbench.getSettings": {
+      return readAppSettings(entry);
+    }
+    case "workbench.getSetting": {
+      requireCapability(entry, "workbench.settings");
+      const key = args.key;
+      if (
+        typeof key !== "string" ||
+        key.length > MAX_SETTING_KEY_CHARS ||
+        settingDef(key) === undefined
+      ) {
+        throw new Error(`未知の本体設定キーです: ${String(key)}`);
+      }
+      const settings = await readAppSettings(entry);
+      return { key, value: settings[key] };
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -5977,6 +6076,25 @@ export function resolveEditorRequest(
       pending.resolve(result === null ? null : asActiveEditor(result));
     } else if (pending.kind === "listTabs") {
       pending.resolve(asTabsResult(result));
+    } else if (pending.kind === "executeCommand") {
+      const record =
+        typeof result === "object" && result !== null
+          ? (result as Record<string, unknown>)
+          : null;
+      const commandId =
+        record?.applied === true && typeof record.commandId === "string"
+          ? record.commandId
+          : null;
+      const command =
+        commandId !== null && isWorkbenchCommandId(commandId)
+          ? (WORKBENCH_COMMANDS.find(
+              (candidate) => candidate.id === commandId,
+            ) ?? null)
+          : null;
+      pending.resolve({
+        applied: command !== null,
+        command: command === null ? null : { ...command },
+      } satisfies ExtensionWorkbenchCommandResult);
     } else if (
       pending.kind === "activateTab" ||
       pending.kind === "openFile"

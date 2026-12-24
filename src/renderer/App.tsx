@@ -45,6 +45,7 @@ import {
   DEFAULT_ICON_THEME_ID,
   resolveColorTheme,
 } from "../shared/color-themes.ts";
+import { isWorkbenchCommandId } from "../shared/workbench-commands.ts";
 import {
   activateNextTab,
   activateTab,
@@ -267,6 +268,9 @@ export default function App() {
   paletteOpenRef.current = paletteOpen;
   const quickOpenOpenRef = useRef(quickOpenOpen);
   quickOpenOpenRef.current = quickOpenOpen;
+  // 🧩 拡張から実行できる本体コマンド。実体は後段のコマンド一覧で、
+  // 💡 ここでは参照だけを持ち、実行時に許可リストで再確認する。
+  const workbenchCommandsRef = useRef<PaletteCommand[]>([]);
 
   const editorsRef = useRef(new Map<string, EditorInstance>());
   const monacoRef = useRef<MonacoApi | null>(null);
@@ -1225,9 +1229,11 @@ export default function App() {
             ? null
             : request.kind === "listTabs"
               ? { tabs: [], truncated: false }
-              : request.kind === "activateTab" ||
-                  request.kind === "openFile"
-                ? { applied: false, tab: null }
+              : request.kind === "executeCommand"
+                ? { applied: false, commandId: null }
+                : request.kind === "activateTab" ||
+                    request.kind === "openFile"
+                  ? { applied: false, tab: null }
                 : { applied: false, selection: null };
         const reply = (result: unknown): void => {
           void window.touwa.extensions
@@ -1247,6 +1253,22 @@ export default function App() {
           groupIndex,
           tabIndex,
         });
+        if (request.kind === "executeCommand" && request.commandId) {
+          // 💡 Main 側の検証に加え、ここでも許可リストと実在を
+          // 💡 確かめてから実行する（保存・テーマ変更等は含まない）。
+          const command = isWorkbenchCommandId(request.commandId)
+            ? workbenchCommandsRef.current.find(
+                (candidate) => candidate.id === request.commandId,
+              )
+            : undefined;
+          if (!command) {
+            reply(empty);
+            return;
+          }
+          command.run();
+          reply({ applied: true, commandId: command.id });
+          return;
+        }
         if (request.kind === "listTabs") {
           const state = groupsRef.current;
           const all = state.groups.flatMap((entry, groupIndex) =>
@@ -2052,6 +2074,8 @@ export default function App() {
       providedIconThemes,
     ],
   );
+
+  workbenchCommandsRef.current = commands;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {

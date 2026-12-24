@@ -593,6 +593,19 @@ export function registerIpc(options: { userDataPath: string }): void {
         return { backend };
       },
       stopDebugging: () => stopDebugSession(sender),
+      getAppSettings: async ({ workspaceRoot }) => {
+        // 💡 拡張起動後にワークスペースが切り替わっていたら参照しない。
+        if (stateFor(sender).root !== workspaceRoot) {
+          throw new Error(
+            "ワークスペースが切り替わっているため本体設定を参照できません。",
+          );
+        }
+        const result = await getEffectiveSettings(
+          userSettingsPath,
+          workspaceRoot,
+        );
+        return result.effective;
+      },
     };
   }
 
@@ -707,9 +720,11 @@ export function registerIpc(options: { userDataPath: string }): void {
               ? null
               : request.kind === "listTabs"
                 ? { tabs: [], truncated: false }
-                : request.kind === "activateTab" ||
-                    request.kind === "openFile"
-                  ? { applied: false, tab: null }
+                : request.kind === "executeCommand"
+                  ? { applied: false, commandId: null }
+                  : request.kind === "activateTab" ||
+                      request.kind === "openFile"
+                    ? { applied: false, tab: null }
                   : { applied: false, selection: null },
           );
           return;

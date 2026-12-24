@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.23.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.16.0`）: `workbench.commands` 権限に対応する本体コマンドAPIを追加。`touwa.commands.getCommands()` は実行できる本体コマンドの一覧 `{ id, title, shortcut }` を返し、`touwa.commands.executeCommand(commandId)` は所有ウィンドウで実行して `{ applied, command }` を返す（対象が無ければ `applied: false`）
+- `workbench.settings` 権限に対応する本体設定の参照APIを追加。`touwa.settings.getAll()` は本体設定の実効値を返し、`touwa.settings.get(key)` は1件を `{ key, value }` で返す。参照のみで変更はできない
+
+### Changed
+
+- 実行できる本体コマンドは表示切り替えなど安全なものだけ（クイックオープン・行へ移動・分割・サイドバー切替・各パネル表示）に絞り、保存・タブを閉じる・フォルダーを開く・テーマ変更などファイルや設定を変えるものは含まない。一覧外のコマンドは Main 側と所有ウィンドウ側の両方で拒否し、引数は渡せない。ワークスペースが切り替わっていたら実行・参照しない
+- 本体設定は既知のキーだけを通してスキーマで検証し、未知のキーは拒否する。上限: コマンドIDは64文字、設定キーは128文字まで、操作は拡張ごとに10秒100回・同時応答待ち4件・応答5秒まで（エディタ操作と共通）。無効化・ホスト終了で応答待ちは打ち切る
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.22.0] - 2026-12-24
 
 ### Added

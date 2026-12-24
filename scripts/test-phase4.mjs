@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.15.0");
+  assert.equal(EXTENSION_API_VERSION, "1.16.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -195,6 +195,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "icons",
       "editor",
       "tabs",
+      "workbench.commands",
+      "workbench.settings",
     ],
   );
   assert.deepEqual(
@@ -287,6 +289,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["tabs"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.16.0",
+    ).map((capability) => capability.id),
+    ["workbench.commands", "workbench.settings"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -321,7 +329,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.15\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.16\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -3969,5 +3977,242 @@ test("tab operations are capability gated and fail closed", async () => {
     );
   } finally {
     stopExtension("user", "gatedtabs-ext");
+  }
+});
+
+// 🧩 コマンドと設定の参照（拡張API 1.16.0）。実行できるのは表示
+// 💡 切り替えだけの本体コマンドで、設定は参照のみ。
+test("workbench commands and settings reach only the owning window", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "workbench-ext",
+    version: "1.0.0",
+    apiVersion: "^1.16.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "wb.list", title: "List" },
+        { command: "wb.exec", title: "Exec" },
+        { command: "wb.execSave", title: "Exec save" },
+        { command: "wb.settings", title: "Settings" },
+        { command: "wb.setting", title: "Setting" },
+        { command: "wb.unknownSetting", title: "Unknown setting" },
+      ],
+    },
+    capabilities: ["commands", "workbench.commands", "workbench.settings"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("wb.list", async () =>
+         touwa.commands.getCommands());
+       touwa.commands.registerCommand("wb.exec", async () =>
+         touwa.commands.executeCommand("show-search"));
+       touwa.commands.registerCommand("wb.execSave", async () =>
+         touwa.commands.executeCommand("save"));
+       touwa.commands.registerCommand("wb.settings", async () =>
+         touwa.settings.getAll());
+       touwa.commands.registerCommand("wb.setting", async () =>
+         touwa.settings.get("editor.fontSize"));
+       touwa.commands.registerCommand("wb.unknownSetting", async () =>
+         touwa.settings.get("nope.key"));
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "workbench-ext",
+    "1.23.0",
+  );
+  const requests = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 79,
+    onNotification: () => {},
+    onEditorRequest: (request) => {
+      requests.push(request);
+      const result = { applied: true, commandId: request.commandId };
+      assert.equal(
+        resolveEditorRequest(99, request.requestId, result),
+        false,
+      );
+      assert.equal(
+        resolveEditorRequest(79, request.requestId, result),
+        true,
+      );
+    },
+    services: {
+      getAppSettings: async ({ workspaceRoot }) => {
+        assert.equal(workspaceRoot, base);
+        return {
+          "editor.fontSize": 16,
+          "editor.wordWrap": "on",
+          "bogus.key": "ignored",
+        };
+      },
+    },
+  });
+  try {
+    const listed = await invokeExtensionCommand(
+      "user",
+      "workbench-ext",
+      "wb.list",
+    );
+    assert.ok(listed.some((command) => command.id === "show-search"));
+    assert.ok(!listed.some((command) => command.id === "save"));
+    assert.ok(!listed.some((command) => command.id === "open-folder"));
+    const executed = await invokeExtensionCommand(
+      "user",
+      "workbench-ext",
+      "wb.exec",
+    );
+    assert.equal(executed.applied, true);
+    assert.equal(executed.command.id, "show-search");
+    assert.equal(requests.at(-1).kind, "executeCommand");
+    assert.equal(requests.at(-1).commandId, "show-search");
+    await assert.rejects(
+      invokeExtensionCommand("user", "workbench-ext", "wb.execSave"),
+      /実行できる本体コマンドではありません/,
+    );
+    const settings = await invokeExtensionCommand(
+      "user",
+      "workbench-ext",
+      "wb.settings",
+    );
+    assert.equal(settings["editor.fontSize"], 16);
+    assert.equal(settings["editor.wordWrap"], "on");
+    assert.equal(settings["bogus.key"], undefined);
+    assert.equal(typeof settings["workbench.colorTheme"], "string");
+    const setting = await invokeExtensionCommand(
+      "user",
+      "workbench-ext",
+      "wb.setting",
+    );
+    assert.deepEqual(setting, { key: "editor.fontSize", value: 16 });
+    await assert.rejects(
+      invokeExtensionCommand("user", "workbench-ext", "wb.unknownSetting"),
+      /未知の本体設定キー/,
+    );
+  } finally {
+    stopExtension("user", "workbench-ext");
+  }
+});
+
+test("workbench commands and settings are capability gated and fail closed", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noworkbench-ext",
+    version: "1.0.0",
+    apiVersion: "^1.16.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nowb.list", title: "List" },
+        { command: "nowb.settings", title: "Settings" },
+        { command: "nowb.ok", title: "OK" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nowb.list", async () =>
+         touwa.commands.getCommands());
+       touwa.commands.registerCommand("nowb.settings", async () =>
+         touwa.settings.getAll());
+       touwa.commands.registerCommand("nowb.ok", async () => "ok");
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "noworkbench-ext",
+    "1.23.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 80,
+    onNotification: () => {},
+    onEditorRequest: () => {
+      throw new Error("must not be called");
+    },
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "noworkbench-ext", "nowb.list"),
+      /workbench\.commands/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "noworkbench-ext", "nowb.settings"),
+      /workbench\.settings/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "noworkbench-ext", "nowb.ok"),
+      "ok",
+    );
+  } finally {
+    stopExtension("user", "noworkbench-ext");
+  }
+
+  // 💡 権限があっても所有ウィンドウ／設定への経路が無ければ使えない。
+  const gated = {
+    ...manifest,
+    name: "gatedworkbench-ext",
+    capabilities: ["commands", "workbench.commands", "workbench.settings"],
+    contributes: {
+      commands: [
+        { command: "gatedwb.exec", title: "Exec" },
+        { command: "gatedwb.settings", title: "Settings" },
+      ],
+    },
+  };
+  const gatedDir = writeExtension(
+    base,
+    gated,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("gatedwb.exec", async () =>
+         touwa.commands.executeCommand("show-search"));
+       touwa.commands.registerCommand("gatedwb.settings", async () =>
+         touwa.settings.getAll());
+     };`,
+  );
+  const gatedInfo = parseExtensionManifest(
+    JSON.stringify(gated),
+    "user",
+    "gatedworkbench-ext",
+    "1.23.0",
+  );
+  await startExtension({
+    info: gatedInfo,
+    extensionDir: gatedDir,
+    workspaceRoot: base,
+    ownerId: 81,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "gatedworkbench-ext", "gatedwb.exec"),
+      /エディタ操作を利用できません/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand(
+        "user",
+        "gatedworkbench-ext",
+        "gatedwb.settings",
+      ),
+      /本体設定の参照を利用できません/,
+    );
+  } finally {
+    stopExtension("user", "gatedworkbench-ext");
   }
 });

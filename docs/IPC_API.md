@@ -83,8 +83,8 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | `extensions:runKeybinding` | `scope, id, registrationId, bindingId` | コマンドの戻り値 | キーバインドの実行。結び付いたマニフェスト宣言済みコマンドだけを Main 側保持の `args` で実行し、実行直前に宣言を再検証する。所有ウィンドウ以外は拒否 |
 | `extensions:colorThemes`（イベント） | `ExtensionColorThemesChange` | — | 拡張のカラーテーマ登録の現在形（検証済みの16進色のみ、テーマIDは名前空間化済み）を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:iconThemes`（イベント） | `ExtensionIconThemesChange` | — | 拡張のファイルアイコンテーマ登録の現在形（検証済みのグリフと16進色のみ、テーマIDは名前空間化済み）を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
-| `extensions:editorRequest`（イベント） | `ExtensionEditorRequest` | — | エディタ・タブ操作の要求を所有ウィンドウへ配信（対象は所有ウィンドウの現在のエディタとタブだけ。ワークスペースが切り替わっていたら配信せず対象なしとして返す） |
-| `extensions:editorResult` | `requestId, result` | `boolean` | エディタ・タブ操作の結果を返す。結果の形は Main 側で検証し、所有ウィンドウ以外は受け付けない |
+| `extensions:editorRequest`（イベント） | `ExtensionEditorRequest` | — | エディタ・タブ・本体コマンド操作の要求を所有ウィンドウへ配信（対象は所有ウィンドウの現在のエディタとタブだけで、本体コマンドは許可リストで再確認する。ワークスペースが切り替わっていたら配信せず対象なしとして返す） |
+| `extensions:editorResult` | `requestId, result` | `boolean` | エディタ・タブ・本体コマンド操作の結果を返す。結果の形は Main 側で検証し、所有ウィンドウ以外は受け付けない |
 | `extensions:statusBar`（イベント） | `ExtensionStatusBarChange` | — | 拡張のステータスバー項目の現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:runStatusBarItem` | `scope, id, itemId` | コマンドの戻り値 | ステータスバー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを実行し、所有ウィンドウ以外は拒否 |
 | `extensions:quickPick`（イベント） | `ExtensionQuickPickRequest \| null` | — | クイックピックの表示要求を所有ウィンドウへ配信（候補の表示文字列のみ、`value` は含まない）。`null` で閉じる |

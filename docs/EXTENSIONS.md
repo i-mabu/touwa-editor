@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.15.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.16.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の28個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0、`tabs` は拡張API 1.15.0 で導入されました。
+既知の権限は以下の30個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0、`tabs` は拡張API 1.15.0、`workbench.commands` と `workbench.settings` は拡張API 1.16.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -104,6 +104,8 @@
 - `icons`
 - `editor`
 - `tabs`
+- `workbench.commands`
+- `workbench.settings`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -161,6 +163,10 @@ exports.deactivate = () => {};
 | `touwa.window.getOpenTabs()` | `tabs` | 開いているタブの一覧 `{ tabs, truncated }` を返す。各タブは `{ relativePath, languageId, isDirty, isActive, groupIndex, tabIndex }`（グループとタブの位置は0始まり）で、最大200件まで（超えた場合は `truncated: true`）。パスはワークスペース内の相対パスだけで、本文や絶対パスは渡らない |
 | `touwa.window.activateTab(relativePath)` | `tabs` | 指定した相対パスのタブへ切り替える。`{ applied, tab }` を返し、開いていないファイルなら `applied: false` |
 | `touwa.window.openWorkspaceFile(relativePath, { line, column })` | `tabs` | ワークスペース内のファイルを開く（既に開いていればそのタブへ切り替える）。`line` / `column`（1始まり、任意）を指定するとその位置へ移動する。`{ applied, tab }` を返す。開くファイルはワークスペース内の実在ファイルだけで、Main 側で相対パスの形と境界（シンボリックリンク経由の外向きを含む）を確かめてから所有ウィンドウへ要求し、読み込みは既存の境界検証を通る経路で行う。タブ操作は所有ウィンドウだけが対象で、ワークスペースが切り替わっていたら操作しない。操作は拡張ごとに10秒100回・同時応答待ち4件・応答5秒までで、無効化・ホスト終了で応答待ちは打ち切る |
+| `touwa.commands.getCommands()` | `workbench.commands` | 拡張から実行できる本体コマンドの一覧 `{ id, title, shortcut }`（`shortcut` は無い場合 `null`）を返す。表示切り替えなど安全なものだけ（クイックオープン・行へ移動・分割・サイドバー切替・各パネル表示）で、保存・タブを閉じる・フォルダーを開く・テーマ変更などは含まない |
+| `touwa.commands.executeCommand(commandId)` | `workbench.commands` | 一覧にある本体コマンドを所有ウィンドウで実行する。`{ applied, command }` を返し、対象が無ければ `applied: false`。一覧外のコマンドは Main 側と所有ウィンドウ側の両方で拒否する。引数は渡せない。ワークスペースが切り替わっていたら実行しない。操作は拡張ごとに10秒100回・同時応答待ち4件・応答5秒までで、無効化・ホスト終了で応答待ちは打ち切る |
+| `touwa.settings.getAll()` | `workbench.settings` | 本体設定の実効値（既定値 ← ユーザー設定 ← ワークスペース設定）をキーと値の組で返す。既知のキーだけを通し、値はスキーマで検証する。参照のみで変更はできない |
+| `touwa.settings.get(key)` | `workbench.settings` | 本体設定1件の実効値を `{ key, value }` で返す。未知のキーは拒否する。ワークスペースが切り替わっていたら参照しない |
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |
