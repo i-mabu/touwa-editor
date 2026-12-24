@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.26.0");
+  assert.equal(EXTENSION_API_VERSION, "1.27.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -214,6 +214,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.colorThemes",
       "workbench.iconThemes",
       "workbench.settingDefinitions",
+      "workbench.displayInfo",
     ],
   );
   assert.deepEqual(
@@ -372,6 +373,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.settingDefinitions"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.27.0",
+    ).map((capability) => capability.id),
+    ["workbench.displayInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -406,7 +413,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.26.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.27.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5395,9 +5402,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.26.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.27.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.settingDefinitions");
+    assert.equal(app.capabilities.at(-1).id, "workbench.displayInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -6435,5 +6442,145 @@ test("setting definition info is capability gated separately from settings", asy
     assert.equal(await invokeExtensionCommand("user", "nosettinginfo-ext", "nosettinginfo.ok"), "ok");
   } finally {
     stopExtension("user", "nosettinginfo-ext");
+  }
+});
+
+// 🖥️ 通知と出力の情報（拡張API 1.27.0）。表示系の上限と形式と
+// 💡 現在の使用件数だけを返し、表示・変更はできない。
+test("display info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "displayinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.27.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "displayinfo.all", title: "All" },
+        { command: "displayinfo.panel", title: "Panel" },
+        { command: "displayinfo.notification", title: "Notification" },
+        { command: "displayinfo.output", title: "Output" },
+        { command: "displayinfo.unknown", title: "Unknown" },
+        { command: "displayinfo.format", title: "Format" },
+        { command: "displayinfo.counts", title: "Counts" },
+        { command: "displayinfo.badLimit", title: "Bad Limit" },
+        { command: "displayinfo.badCategory", title: "Bad Category" },
+        { command: "displayinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: ["commands", "workbench.displayInfo", "output"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      await touwa.window.createOutputChannel("ログ");
+      touwa.commands.registerCommand("displayinfo.all", async () => touwa.display.getSurfaces());
+      touwa.commands.registerCommand("displayinfo.panel", async () => touwa.display.getSurfaces({ category: "panel", maxResults: 2 }));
+      touwa.commands.registerCommand("displayinfo.notification", async () => touwa.display.getSurface("notification"));
+      touwa.commands.registerCommand("displayinfo.output", async () => touwa.display.getSurface("output"));
+      touwa.commands.registerCommand("displayinfo.unknown", async () => touwa.display.getSurface("terminal"));
+      touwa.commands.registerCommand("displayinfo.format", async () => touwa.display.getFormat());
+      touwa.commands.registerCommand("displayinfo.counts", async () => touwa.display.getCounts());
+      touwa.commands.registerCommand("displayinfo.badLimit", async () => touwa.display.getSurfaces({ maxResults: 101 }));
+      touwa.commands.registerCommand("displayinfo.badCategory", async () => touwa.display.getSurfaces({ category: "editor" }));
+      touwa.commands.registerCommand("displayinfo.badId", async () => touwa.display.getSurface(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.34.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 110, onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.all");
+    assert.equal(all.total, 8);
+    assert.equal(all.truncated, false);
+    assert.deepEqual(all.surfaces.map((item) => item.id), [
+      "notification", "output", "statusBar", "quickPick",
+      "inputBox", "progress", "treeView", "webview",
+    ]);
+    const notification = all.surfaces[0];
+    assert.equal(notification.capability, "notifications");
+    assert.equal(notification.category, "message");
+    assert.equal(notification.currentCount, 0);
+    assert.deepEqual(
+      notification.limits.map((item) => [item.name, item.value]),
+      [
+        ["messageChars", 1000], ["actions", 4], ["actionTitleChars", 64],
+        ["pendingPerExtension", 4], ["timeoutMs", 120000],
+      ],
+    );
+    const panel = await invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.panel");
+    assert.equal(panel.total, 3);
+    assert.equal(panel.surfaces.length, 2);
+    assert.equal(panel.truncated, true);
+    const output = await invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.output");
+    assert.equal(output.capability, "output");
+    assert.equal(output.currentCount, 1);
+    assert.deepEqual(
+      output.limits.map((item) => [item.name, item.value]),
+      [
+        ["channelsPerExtension", 4], ["nameChars", 64],
+        ["appendChars", 10000], ["retainedChars", 50000],
+      ],
+    );
+    assert.equal(
+      (await invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.notification")).title,
+      "通知",
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "capability",
+      "methods", "limits", "fields", "currentCount",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "message", "panel", "bar", "modal", "indicator",
+    ]);
+    assert.equal(format.maxSurfacesReturned, 100);
+    assert.equal(format.maxSurfaceIdChars, 64);
+    assert.deepEqual(
+      await invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.counts"),
+      {
+        total: 8,
+        byCategory: { message: 1, panel: 3, bar: 1, modal: 2, indicator: 1 },
+        totalLimits: 44,
+      },
+    );
+    await assert.rejects(invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "displayinfo-ext", "displayinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "displayinfo-ext");
+  }
+});
+
+test("display info is capability gated separately from notifications", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nodisplayinfo-ext", version: "1.0.0", apiVersion: "^1.27.0", main: "main.js",
+    contributes: { commands: [
+      { command: "nodisplayinfo.all", title: "All" },
+      { command: "nodisplayinfo.one", title: "One" },
+      { command: "nodisplayinfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "notifications", "output"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("nodisplayinfo.all", async () => touwa.display.getSurfaces());
+      touwa.commands.registerCommand("nodisplayinfo.one", async () => touwa.display.getSurface("output"));
+      touwa.commands.registerCommand("nodisplayinfo.ok", async () => "ok");
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.34.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 111, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "nodisplayinfo-ext", "nodisplayinfo.all"), /workbench\.displayInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "nodisplayinfo-ext", "nodisplayinfo.one"), /workbench\.displayInfo/);
+    assert.equal(await invokeExtensionCommand("user", "nodisplayinfo-ext", "nodisplayinfo.ok"), "ok");
+  } finally {
+    stopExtension("user", "nodisplayinfo-ext");
   }
 });

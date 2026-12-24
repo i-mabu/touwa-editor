@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.34.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.27.0`）: `workbench.displayInfo` 権限に対応する通知と出力の情報APIを追加。`touwa.display.getSurfaces(options?)` は通知・出力チャンネル・ステータスバー項目・クイックピック・入力ボックス・進捗表示・ツリービュー・Webviewパネルの8件の一覧 `{ surfaces, truncated, total }`（各項目は `{ id, title, description, category, capability, methods, limits, fields, currentCount }`、分類で絞り込み可、`currentCount` はこの拡張の現在の使用件数）を返し、`touwa.display.getSurface(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を返す
+
+### Changed
+
+- 表示系の上限と形式を `src/shared/display-info.ts` へ集約し、Main 側の上限判定も同じ値を参照するようになった。参照のみで、表示・変更はできず、通知や出力の権限とは分離した権限ゲートにした
+- 上限: 一覧は最大100件、IDは64文字、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計47個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.33.0] - 2026-12-24
 
 ### Added

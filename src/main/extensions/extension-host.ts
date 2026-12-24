@@ -1257,6 +1257,32 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getSettingDefinitionCounts", {});
       },
     }),
+    display: Object.freeze({
+      getSurfaces: (options) => {
+        requireCapability("workbench.displayInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getDisplaySurfaces", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      getSurface: (id) => {
+        requireCapability("workbench.displayInfo");
+        return callApi("workbench.getDisplaySurface", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.displayInfo");
+        return callApi("workbench.getDisplayFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.displayInfo");
+        return callApi("workbench.getDisplayCounts", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

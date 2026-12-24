@@ -113,6 +113,16 @@ import {
   type SettingScopeId,
   type SettingTypeId,
 } from "../../shared/setting-info.ts";
+import {
+  DISPLAY_CATEGORY_VALUES,
+  DISPLAY_LIMITS,
+  DISPLAY_SURFACES,
+  DISPLAY_SURFACE_FIELDS,
+  displaySurfaceForId,
+  type DisplayCategoryId,
+  type DisplayLimitInfo,
+  type DisplaySurfaceInfo,
+} from "../../shared/display-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1307,6 +1317,36 @@ export type ExtensionSettingDefinitionCounts = {
   byCategory: Record<SettingCategoryId, number>;
 };
 
+/**
+ * 💡 表示系1件の情報。上限と形式に、この拡張の現在の使用件数を
+ * 💡 付けて返す。参照のみで表示・変更はできない。
+ */
+export type ExtensionDisplaySurfaceInfo = DisplaySurfaceInfo & {
+  currentCount: number;
+};
+
+/** 💡 表示系の一覧。 */
+export type ExtensionDisplaySurfaceListResult = {
+  surfaces: ExtensionDisplaySurfaceInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 表示系の形式の情報。分類の説明と上限つき。 */
+export type ExtensionDisplayFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: DisplayCategoryId; description: string }[];
+  maxSurfacesReturned: number;
+  maxSurfaceIdChars: number;
+};
+
+/** 💡 表示系の件数集計。分類別と上限の合計。 */
+export type ExtensionDisplayCounts = {
+  total: number;
+  byCategory: Record<DisplayCategoryId, number>;
+  totalLimits: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1525,7 +1565,7 @@ const ACTIVATION_TIMEOUT_MS = 10_000;
 const INVOKE_TIMEOUT_MS = 30_000;
 const MAX_LOGS = 100;
 const MAX_LOG_CHARS = 500;
-const MAX_NOTIFICATION_CHARS = 1000;
+const MAX_NOTIFICATION_CHARS = DISPLAY_LIMITS.notificationMessageChars;
 const MAX_WRITE_CHARS = 2_000_000;
 const MAX_ENABLED_IDS = 200;
 const MAX_TERMINALS_PER_EXTENSION = 4;
@@ -1534,51 +1574,59 @@ const MAX_TERMINAL_TEXT_CHARS = 10_000;
 const MAX_BREAKPOINTS = 500;
 const MAX_BREAKPOINT_LINE = 1_000_000;
 const MAX_PATH_CHARS = 1024;
-const MAX_STATUS_BAR_ITEMS_PER_EXTENSION = 4;
-const MAX_STATUS_BAR_TEXT_CHARS = 128;
-const MAX_STATUS_BAR_TOOLTIP_CHARS = 256;
+const MAX_STATUS_BAR_ITEMS_PER_EXTENSION =
+  DISPLAY_LIMITS.statusBarItemsPerExtension;
+const MAX_STATUS_BAR_TEXT_CHARS = DISPLAY_LIMITS.statusBarTextChars;
+const MAX_STATUS_BAR_TOOLTIP_CHARS = DISPLAY_LIMITS.statusBarTooltipChars;
 const MAX_EVENT_SUBSCRIPTIONS_PER_TYPE = 32;
 const MAX_COMMAND_CHARS = 256;
-const MAX_QUICK_PICK_ITEMS = 200;
-const MAX_QUICK_PICK_LABEL_CHARS = 128;
-const MAX_QUICK_PICK_DESCRIPTION_CHARS = 256;
-const MAX_QUICK_PICK_DETAIL_CHARS = 512;
-const MAX_QUICK_PICK_PLACEHOLDER_CHARS = 128;
-const MAX_QUICK_PICK_VALUE_CHARS = 1024;
-const QUICK_PICK_TIMEOUT_MS = 120_000;
-const MAX_INPUT_BOX_PROMPT_CHARS = 128;
-const MAX_INPUT_BOX_PLACEHOLDER_CHARS = 128;
-const MAX_INPUT_BOX_VALUE_CHARS = 1024;
-const MAX_INPUT_BOX_RESULT_CHARS = 4096;
-const INPUT_BOX_TIMEOUT_MS = 120_000;
-const MAX_PROGRESS_ITEMS_PER_EXTENSION = 4;
-const MAX_PROGRESS_TITLE_CHARS = 128;
-const MAX_PROGRESS_MESSAGE_CHARS = 256;
-const MAX_OUTPUT_CHANNELS_PER_EXTENSION = 4;
-const MAX_OUTPUT_NAME_CHARS = 64;
-const MAX_OUTPUT_APPEND_CHARS = 10_000;
-const MAX_OUTPUT_TEXT_CHARS = 50_000;
-const MAX_NOTIFICATION_ACTIONS = 4;
-const MAX_NOTIFICATION_ACTION_TITLE_CHARS = 64;
-const MAX_PENDING_NOTIFICATIONS_PER_EXTENSION = 4;
-const NOTIFICATION_TIMEOUT_MS = 120_000;
-const MAX_TREE_VIEWS_PER_EXTENSION = 4;
-const MAX_TREE_TITLE_CHARS = 64;
-const MAX_TREE_ITEMS = 500;
-const MAX_TREE_DEPTH = 8;
-const MAX_TREE_LABEL_CHARS = 128;
-const MAX_TREE_DESCRIPTION_CHARS = 256;
-const MAX_TREE_TOOLTIP_CHARS = 256;
-const MAX_TREE_COMMAND_ARGS = 8;
-const MAX_TREE_COMMAND_ARG_CHARS = 1024;
-const MAX_WEBVIEW_PANELS_PER_EXTENSION = 4;
-const MAX_WEBVIEW_TITLE_CHARS = 64;
-const MAX_WEBVIEW_HTML_CHARS = 262_144;
-const MAX_WEBVIEW_MESSAGE_CHARS = 65_536;
-const MAX_WEBVIEW_MESSAGE_DEPTH = 8;
-const MAX_WEBVIEW_MESSAGE_KEYS = 256;
-const MAX_WEBVIEW_MESSAGES_PER_WINDOW = 100;
-const WEBVIEW_MESSAGE_WINDOW_MS = 10_000;
+const MAX_QUICK_PICK_ITEMS = DISPLAY_LIMITS.quickPickItems;
+const MAX_QUICK_PICK_LABEL_CHARS = DISPLAY_LIMITS.quickPickLabelChars;
+const MAX_QUICK_PICK_DESCRIPTION_CHARS =
+  DISPLAY_LIMITS.quickPickDescriptionChars;
+const MAX_QUICK_PICK_DETAIL_CHARS = DISPLAY_LIMITS.quickPickDetailChars;
+const MAX_QUICK_PICK_PLACEHOLDER_CHARS =
+  DISPLAY_LIMITS.quickPickPlaceHolderChars;
+const MAX_QUICK_PICK_VALUE_CHARS = DISPLAY_LIMITS.quickPickValueChars;
+const QUICK_PICK_TIMEOUT_MS = DISPLAY_LIMITS.quickPickTimeoutMs;
+const MAX_INPUT_BOX_PROMPT_CHARS = DISPLAY_LIMITS.inputBoxPromptChars;
+const MAX_INPUT_BOX_PLACEHOLDER_CHARS = DISPLAY_LIMITS.inputBoxPlaceHolderChars;
+const MAX_INPUT_BOX_VALUE_CHARS = DISPLAY_LIMITS.inputBoxInitialValueChars;
+const MAX_INPUT_BOX_RESULT_CHARS = DISPLAY_LIMITS.inputBoxResultChars;
+const INPUT_BOX_TIMEOUT_MS = DISPLAY_LIMITS.inputBoxTimeoutMs;
+const MAX_PROGRESS_ITEMS_PER_EXTENSION =
+  DISPLAY_LIMITS.progressItemsPerExtension;
+const MAX_PROGRESS_TITLE_CHARS = DISPLAY_LIMITS.progressTitleChars;
+const MAX_PROGRESS_MESSAGE_CHARS = DISPLAY_LIMITS.progressMessageChars;
+const MAX_OUTPUT_CHANNELS_PER_EXTENSION =
+  DISPLAY_LIMITS.outputChannelsPerExtension;
+const MAX_OUTPUT_NAME_CHARS = DISPLAY_LIMITS.outputNameChars;
+const MAX_OUTPUT_APPEND_CHARS = DISPLAY_LIMITS.outputAppendChars;
+const MAX_OUTPUT_TEXT_CHARS = DISPLAY_LIMITS.outputRetainedChars;
+const MAX_NOTIFICATION_ACTIONS = DISPLAY_LIMITS.notificationActions;
+const MAX_NOTIFICATION_ACTION_TITLE_CHARS =
+  DISPLAY_LIMITS.notificationActionTitleChars;
+const MAX_PENDING_NOTIFICATIONS_PER_EXTENSION =
+  DISPLAY_LIMITS.pendingNotificationsPerExtension;
+const NOTIFICATION_TIMEOUT_MS = DISPLAY_LIMITS.notificationTimeoutMs;
+const MAX_TREE_VIEWS_PER_EXTENSION = DISPLAY_LIMITS.treeViewsPerExtension;
+const MAX_TREE_TITLE_CHARS = DISPLAY_LIMITS.treeTitleChars;
+const MAX_TREE_ITEMS = DISPLAY_LIMITS.treeItems;
+const MAX_TREE_DEPTH = DISPLAY_LIMITS.treeDepth;
+const MAX_TREE_LABEL_CHARS = DISPLAY_LIMITS.treeLabelChars;
+const MAX_TREE_DESCRIPTION_CHARS = DISPLAY_LIMITS.treeDescriptionChars;
+const MAX_TREE_TOOLTIP_CHARS = DISPLAY_LIMITS.treeTooltipChars;
+const MAX_TREE_COMMAND_ARGS = DISPLAY_LIMITS.treeCommandArgs;
+const MAX_TREE_COMMAND_ARG_CHARS = DISPLAY_LIMITS.treeCommandArgChars;
+const MAX_WEBVIEW_PANELS_PER_EXTENSION =
+  DISPLAY_LIMITS.webviewPanelsPerExtension;
+const MAX_WEBVIEW_TITLE_CHARS = DISPLAY_LIMITS.webviewTitleChars;
+const MAX_WEBVIEW_HTML_CHARS = DISPLAY_LIMITS.webviewHtmlChars;
+const MAX_WEBVIEW_MESSAGE_CHARS = DISPLAY_LIMITS.webviewMessageChars;
+const MAX_WEBVIEW_MESSAGE_DEPTH = DISPLAY_LIMITS.webviewMessageDepth;
+const MAX_WEBVIEW_MESSAGE_KEYS = DISPLAY_LIMITS.webviewMessageKeys;
+const MAX_WEBVIEW_MESSAGES_PER_WINDOW = DISPLAY_LIMITS.webviewMessagesPerWindow;
+const WEBVIEW_MESSAGE_WINDOW_MS = DISPLAY_LIMITS.webviewMessageWindowMs;
 const MAX_DIAGNOSTIC_COLLECTIONS_PER_EXTENSION = 4;
 const MAX_DIAGNOSTICS_PER_COLLECTION = 500;
 const MAX_DIAGNOSTIC_NAME_CHARS = 64;
@@ -1707,6 +1755,9 @@ const MAX_THEME_INFO_ID_CHARS = 256;
 const MAX_ICON_INFO_RETURNED = 100;
 const MAX_SETTING_DEFINITIONS_RETURNED = 100;
 const MAX_SETTING_DEFINITION_TEXT_CHARS = 512;
+const MAX_DISPLAY_SURFACES_RETURNED = 100;
+const MAX_DISPLAY_SURFACE_ID_CHARS = 64;
+const MAX_DISPLAY_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -7343,6 +7394,157 @@ function getSettingDefinitionCounts(
   return counts;
 }
 
+/** 💡 この拡張が現在使っている表示系の件数を返す。 */
+function displayCurrentCount(
+  entry: RunningExtension,
+  surfaceId: string,
+): number {
+  switch (surfaceId) {
+    case "notification":
+      return entry.pendingNotifications.size;
+    case "output":
+      return entry.outputChannels.size;
+    case "statusBar":
+      return entry.statusBarItems.size;
+    case "quickPick":
+      return entry.pendingQuickPick === null ? 0 : 1;
+    case "inputBox":
+      return entry.pendingInputBox === null ? 0 : 1;
+    case "progress":
+      return entry.progressItems.size;
+    case "treeView":
+      return entry.treeViews.size;
+    case "webview":
+      return entry.webviewPanels.size;
+    default:
+      return 0;
+  }
+}
+
+/** 💡 表示系の公開情報を複製し、現在の使用件数を付ける。 */
+function asDisplaySurfaceInfo(
+  entry: RunningExtension,
+  surface: DisplaySurfaceInfo,
+): ExtensionDisplaySurfaceInfo {
+  return {
+    id: surface.id.slice(0, MAX_DISPLAY_SURFACE_ID_CHARS),
+    title: sanitizeStatusBarText(surface.title, MAX_DISPLAY_TEXT_CHARS).trim(),
+    description: sanitizeStatusBarText(
+      surface.description,
+      MAX_DISPLAY_TEXT_CHARS,
+    ).trim(),
+    category: surface.category,
+    capability: surface.capability,
+    methods: surface.methods.slice(0, 16),
+    limits: surface.limits.map(
+      (entryLimit): DisplayLimitInfo => ({ ...entryLimit }),
+    ),
+    fields: surface.fields.map((field) => ({ ...field })),
+    currentCount: displayCurrentCount(entry, surface.id),
+  };
+}
+
+/** 💡 表示系の一覧上限を検証する。 */
+function displaySurfaceListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_DISPLAY_SURFACES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_DISPLAY_SURFACES_RETURNED
+  ) {
+    throw new Error(
+      `表示系の上限は1〜${MAX_DISPLAY_SURFACES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 表示系の一覧を返す。分類で絞り込める。参照のみで
+ * 💡 表示・変更はできない。
+ */
+function getDisplaySurfaces(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionDisplaySurfaceListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.displayInfo");
+  const maxResults = displaySurfaceListLimit(args.maxResults);
+  let category: DisplayCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = DISPLAY_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as DisplayCategoryId)
+    ) {
+      throw new Error("表示系の分類が不正です。");
+    }
+    category = args.category as DisplayCategoryId;
+  }
+  const filtered = DISPLAY_SURFACES.filter(
+    (surface) => category === null || surface.category === category,
+  ).map((surface) => asDisplaySurfaceInfo(entry, surface));
+  return {
+    surfaces: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで表示系1件を返す。未知のIDは null、形式が不正なIDは
+ * 💡 拒否する。
+ */
+function getDisplaySurface(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionDisplaySurfaceInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.displayInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_DISPLAY_SURFACE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("表示系のIDが不正です。");
+  }
+  const surface = displaySurfaceForId(id.trim());
+  return surface === null ? null : asDisplaySurfaceInfo(entry, surface);
+}
+
+/** 💡 表示系の形式と上限を返す。 */
+function getDisplayFormat(
+  entry: RunningExtension,
+): ExtensionDisplayFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.displayInfo");
+  return {
+    fields: DISPLAY_SURFACE_FIELDS.map((field) => ({ ...field })),
+    categories: DISPLAY_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxSurfacesReturned: MAX_DISPLAY_SURFACES_RETURNED,
+    maxSurfaceIdChars: MAX_DISPLAY_SURFACE_ID_CHARS,
+  };
+}
+
+/** 💡 表示系の件数を分類で集計する。 */
+function getDisplayCounts(
+  entry: RunningExtension,
+): ExtensionDisplayCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.displayInfo");
+  const counts: ExtensionDisplayCounts = {
+    total: DISPLAY_SURFACES.length,
+    byCategory: { message: 0, panel: 0, bar: 0, modal: 0, indicator: 0 },
+    totalLimits: 0,
+  };
+  for (const surface of DISPLAY_SURFACES) {
+    counts.byCategory[surface.category] += 1;
+    counts.totalLimits += surface.limits.length;
+  }
+  return counts;
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -8768,6 +8970,18 @@ async function handleApiCall(
     }
     case "workbench.getSettingDefinitionCounts": {
       return getSettingDefinitionCounts(entry);
+    }
+    case "workbench.getDisplaySurfaces": {
+      return getDisplaySurfaces(entry, args);
+    }
+    case "workbench.getDisplaySurface": {
+      return getDisplaySurface(entry, args);
+    }
+    case "workbench.getDisplayFormat": {
+      return getDisplayFormat(entry);
+    }
+    case "workbench.getDisplayCounts": {
+      return getDisplayCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
