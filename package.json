@@ -51,6 +51,19 @@
   "license": "MIT",
   "main": "out/main/main.js",
   "name": "touwa-editor",
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "^11.0.8",
+      "semver": "^7.8.6",
+      "tar": "^8.0.2"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.8"
+    },
+    "node-gyp": {
+      "tar": "^8.0.2"
+    }
+  },
   "scripts": {
     "build": "electron-vite build",
     "dev": "electron-vite dev",
