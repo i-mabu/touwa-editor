@@ -1335,6 +1335,34 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getWorkbenchCounts", {});
       },
     }),
+    permissionInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.permissionInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getPermissions", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+          since: opts.since === undefined ? undefined : String(opts.since),
+          declared: opts.declared,
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.permissionInfo");
+        return callApi("workbench.getPermission", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.permissionInfo");
+        return callApi("workbench.getPermissionFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.permissionInfo");
+        return callApi("workbench.getPermissionCounts", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

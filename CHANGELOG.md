@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.37.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.30.0`）: `workbench.permissionInfo` 権限に対応する権限の情報APIを追加。`touwa.permissionInfo.getAll(options?)` は権限カタログ50件の一覧 `{ permissions, truncated, total }`（各項目は `{ id, since, description, category, namespace, declared }`、分類・導入版・宣言有無で絞り込み可、`declared` はこの拡張が宣言しているか）を返し、`touwa.permissionInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別／導入版別の件数集計を返す
+
+### Changed
+
+- 権限の分類と形式を `src/shared/permission-info.ts` へ集約し、権限そのものは `src/shared/extension-api.ts` のカタログから生成するようになった。参照のみで、権限の付与・剥奪はできず、他の権限とは分離した権限ゲートにした
+- 上限: 一覧は最大100件、IDは64文字、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計50個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.36.0] - 2026-12-24
 
 ### Added

@@ -143,6 +143,14 @@ import {
   type WorkbenchLimitInfo,
   type WorkbenchOperationInfo,
 } from "../../shared/workbench-info.ts";
+import {
+  PERMISSIONS,
+  PERMISSION_CATEGORY_VALUES,
+  PERMISSION_FIELDS,
+  permissionForId,
+  type PermissionCategoryId,
+  type PermissionInfo,
+} from "../../shared/permission-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1427,6 +1435,37 @@ export type ExtensionWorkbenchCounts = {
   totalLimits: number;
 };
 
+/**
+ * 💡 権限1件の情報。カタログの内容に、この拡張が宣言しているかを
+ * 💡 付けて返す。参照のみで付与・剥奪はできない。
+ */
+export type ExtensionPermissionInfo = PermissionInfo & {
+  declared: boolean;
+};
+
+/** 💡 権限の一覧。 */
+export type ExtensionPermissionListResult = {
+  permissions: ExtensionPermissionInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 権限の形式の情報。分類の説明と上限つき。 */
+export type ExtensionPermissionFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: PermissionCategoryId; description: string }[];
+  maxPermissionsReturned: number;
+  maxPermissionIdChars: number;
+};
+
+/** 💡 権限の件数集計。分類別・導入版別とこの拡張の宣言件数。 */
+export type ExtensionPermissionCounts = {
+  total: number;
+  byCategory: Record<PermissionCategoryId, number>;
+  bySince: Record<string, number>;
+  declaredCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1851,6 +1890,9 @@ const MAX_EDITOR_TAB_TEXT_CHARS = 512;
 const MAX_WORKBENCH_OPERATIONS_RETURNED = 100;
 const MAX_WORKBENCH_OPERATION_ID_CHARS = 64;
 const MAX_WORKBENCH_TEXT_CHARS = 512;
+const MAX_PERMISSIONS_RETURNED = 100;
+const MAX_PERMISSION_ID_CHARS = 64;
+const MAX_PERMISSION_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -7941,6 +7983,158 @@ function getWorkbenchCounts(
   return counts;
 }
 
+/** 💡 権限の公開情報を複製し、この拡張の宣言有無を付ける。 */
+function asPermissionInfo(
+  entry: RunningExtension,
+  permission: PermissionInfo,
+): ExtensionPermissionInfo {
+  return {
+    id: permission.id.slice(0, MAX_PERMISSION_ID_CHARS),
+    since: permission.since,
+    description: sanitizeStatusBarText(
+      permission.description,
+      MAX_PERMISSION_TEXT_CHARS,
+    ).trim(),
+    category: permission.category,
+    namespace: permission.namespace,
+    declared: entry.info.capabilities.includes(permission.id),
+  };
+}
+
+/** 💡 権限の一覧上限を検証する。 */
+function permissionListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_PERMISSIONS_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_PERMISSIONS_RETURNED
+  ) {
+    throw new Error(
+      `権限の上限は1〜${MAX_PERMISSIONS_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 権限カタログの一覧を返す。分類・導入版・宣言有無で絞り込める。
+ * 💡 参照のみで付与・剥奪はできない。
+ */
+function getPermissions(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionPermissionListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.permissionInfo");
+  const maxResults = permissionListLimit(args.maxResults);
+  let category: PermissionCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = PERMISSION_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as PermissionCategoryId)
+    ) {
+      throw new Error("権限の分類が不正です。");
+    }
+    category = args.category as PermissionCategoryId;
+  }
+  let since: string | null = null;
+  if (args.since !== undefined && args.since !== null) {
+    if (
+      typeof args.since !== "string" ||
+      !/^\d+\.\d+\.\d+$/.test(args.since.trim())
+    ) {
+      throw new Error("権限の導入版が不正です。");
+    }
+    since = args.since.trim();
+  }
+  let declared: boolean | null = null;
+  if (args.declared !== undefined && args.declared !== null) {
+    if (typeof args.declared !== "boolean") {
+      throw new Error("権限の宣言有無の指定が不正です。");
+    }
+    declared = args.declared;
+  }
+  const filtered = PERMISSIONS.filter(
+    (permission) =>
+      (category === null || permission.category === category) &&
+      (since === null || permission.since === since) &&
+      (declared === null ||
+        entry.info.capabilities.includes(permission.id) === declared),
+  ).map((permission) => asPermissionInfo(entry, permission));
+  return {
+    permissions: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで権限1件を返す。未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getPermission(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionPermissionInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.permissionInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_PERMISSION_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("権限のIDが不正です。");
+  }
+  const permission = permissionForId(id.trim());
+  return permission === null ? null : asPermissionInfo(entry, permission);
+}
+
+/** 💡 権限の形式と上限を返す。 */
+function getPermissionFormat(
+  entry: RunningExtension,
+): ExtensionPermissionFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.permissionInfo");
+  return {
+    fields: PERMISSION_FIELDS.map((field) => ({ ...field })),
+    categories: PERMISSION_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxPermissionsReturned: MAX_PERMISSIONS_RETURNED,
+    maxPermissionIdChars: MAX_PERMISSION_ID_CHARS,
+  };
+}
+
+/** 💡 権限の件数を分類・導入版で集計する。 */
+function getPermissionCounts(
+  entry: RunningExtension,
+): ExtensionPermissionCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.permissionInfo");
+  const counts: ExtensionPermissionCounts = {
+    total: PERMISSIONS.length,
+    byCategory: {
+      contribution: 0,
+      workspace: 0,
+      window: 0,
+      execution: 0,
+      storage: 0,
+      editor: 0,
+      workbench: 0,
+    },
+    bySince: {},
+    declaredCount: 0,
+  };
+  for (const permission of PERMISSIONS) {
+    counts.byCategory[permission.category] += 1;
+    counts.bySince[permission.since] =
+      (counts.bySince[permission.since] ?? 0) + 1;
+    if (entry.info.capabilities.includes(permission.id)) {
+      counts.declaredCount += 1;
+    }
+  }
+  return counts;
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -9402,6 +9596,18 @@ async function handleApiCall(
     }
     case "workbench.getWorkbenchCounts": {
       return getWorkbenchCounts(entry);
+    }
+    case "workbench.getPermissions": {
+      return getPermissions(entry, args);
+    }
+    case "workbench.getPermission": {
+      return getPermission(entry, args);
+    }
+    case "workbench.getPermissionFormat": {
+      return getPermissionFormat(entry);
+    }
+    case "workbench.getPermissionCounts": {
+      return getPermissionCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
