@@ -88,7 +88,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.themeIconInfo` 権限の拡張のテーマ・アイコン制限まわりの規則と自身の登録状況の参照、拡張API `1.56.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.editorOperationInfo` 権限の拡張のエディタ操作制限まわりの規則と自身の要求状況の参照、拡張API `1.57.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.tabWorkspaceInfo` 権限の拡張のタブ・ワークスペース制限まわりの規則と自身の要求状況の参照、拡張API `1.58.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.58.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.workbenchOperationInfo` 権限の拡張のワークベンチ操作制限まわりの規則と自身の利用可否の参照、拡張API `1.59.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.59.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

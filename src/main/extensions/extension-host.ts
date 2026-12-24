@@ -2203,6 +2203,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getTabWorkspaceSelf", {});
       },
     }),
+    workbenchOperationInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.workbenchOperationInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getWorkbenchOperationRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.workbenchOperationInfo");
+        return callApi("workbench.getWorkbenchOperationRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.workbenchOperationInfo");
+        return callApi("workbench.getWorkbenchOperationFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.workbenchOperationInfo");
+        return callApi("workbench.getWorkbenchOperationCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.workbenchOperationInfo");
+        return callApi("workbench.getWorkbenchOperationSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),
