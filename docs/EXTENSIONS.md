@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.8.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.9.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の17個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0 で導入されました。
+既知の権限は以下の19個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -93,6 +93,8 @@
 - `configuration`
 - `secrets`
 - `diagnostics`
+- `workspace.watch`
+- `workspace.search`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -134,6 +136,9 @@ exports.deactivate = () => {};
 | `touwa.workspace.getConfiguration(section)` | `configuration` | 拡張ごとの設定を読み書きする。戻り値の `get(key, defaultValue)` / `has(key)` / `keys()` / `update(key, value)`（`value` が `undefined` で削除）/ `delete(key)` が使え、`section` を付けるとキーは `section.key` になる。値は単純な JSON 値（16384文字・入れ子8段まで）で最大256件。スコープ＋拡張IDごとに分離して保管され、他拡張・画面・ログへ値は出ない |
 | `touwa.secrets.get(key)` / `store(key, value)` / `delete(key)`（`context.secrets` でも同じ） | `secrets` | 拡張ごとの秘密情報を保管する（最大64件、値8192文字まで）。OS の安全な保管（Electron `safeStorage`）で暗号化できた場合だけ保存し、暗号化できない環境では平文で残さず拒否する。値は要求した拡張だけへ返し、他拡張・画面・ログへ出ない |
 | `touwa.languages.createDiagnosticCollection(name)` | `diagnostics` | 診断コレクションを作成（拡張ごとに最大4個、名前64文字まで）。戻り値の `set(relativePath, diagnostics)` / `get(relativePath)` / `has(relativePath)` / `delete(relativePath)` / `clear()` / `dispose()` は自分が作成したコレクションにだけ使える。診断は `{ line, column, endLine, endColumn, severity, message, source, code }` で、`severity` は `error` / `warning` / `information` / `hint`（`touwa.languages.DiagnosticSeverity` でも指定可、既定 `error`、位置の既定は1行1列）。コレクションごとに最大500件、message 512文字・source / code 64文字まで。対象はワークスペース内の相対パスだけで、絶対パス・`..`・シンボリックリンク経由の外向きは拒否する。Problems パネルへ tsc・LSP 診断と統合表示され、無効化で消える |
+| `touwa.workspace.createFileSystemWatcher(patternOrOptions)` | `workspace.watch` | ファイル監視を作成（拡張ごとに最大4個）。`patternOrOptions` は glob 文字列（既定 `**/*`）または `{ pattern, ignoreCreate, ignoreChange, ignoreDelete }`。glob は `*` / `**` / `?` のみ128文字までで、絶対パス・`..`・波括弧展開は拒否する。戻り値の `onDidCreate(handler)` / `onDidChange(handler)` / `onDidDelete(handler)`（引数は `{ kind, relativePath }`、相対パスのみ）と `dispose()` は自分が作成した監視にだけ使える。改名は delete＋create、外部変更は change として届く。イベントは監視ごとに10秒100件までで、無効化で消える |
+| `touwa.workspace.findFiles(pattern, maxResults)` | `workspace.search` | glob に合うワークスペース内の相対パス一覧を返す（既定200件・最大500件）。隠しフォルダーや `node_modules` 等は本体と同じく除外する |
+| `touwa.workspace.searchText(query, options)` | `workspace.search` | ワークスペース内を本文検索し `{ matches, truncated, filesSearched }` を返す。各一致は `{ relativePath, line, column, lineText }`（行は512文字で切る）。`options` は `{ caseSensitive, regex, maxResults, includePattern }` で、検索文字列200文字まで、結果は既定200件・最大500件、検索は10秒に10回まで |
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |

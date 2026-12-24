@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.8.0";
+export const EXTENSION_API_VERSION = "1.9.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -99,6 +99,16 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       id: "diagnostics",
       since: "1.8.0",
       description: "診断情報（Problems）を表示する",
+    },
+    {
+      id: "workspace.watch",
+      since: "1.9.0",
+      description: "ワークスペース内のファイル変更を監視する",
+    },
+    {
+      id: "workspace.search",
+      since: "1.9.0",
+      description: "ワークスペース内のファイルを検索する",
     },
   ];
 

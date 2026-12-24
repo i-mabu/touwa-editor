@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.8.0");
+  assert.equal(EXTENSION_API_VERSION, "1.9.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -184,6 +184,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "configuration",
       "secrets",
       "diagnostics",
+      "workspace.watch",
+      "workspace.search",
     ],
   );
   assert.deepEqual(
@@ -234,6 +236,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["diagnostics"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.9.0",
+    ).map((capability) => capability.id),
+    ["workspace.watch", "workspace.search"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -268,7 +276,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.8\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.9\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -2348,5 +2356,166 @@ test("diagnostic collection is capability gated", async () => {
     );
   } finally {
     stopExtension("user", "nodiag-ext");
+  }
+});
+
+// 👁️ ファイル監視と検索はワークスペース内に限定し、上限で切る。
+test("file watcher and workspace search are bounded", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.writeFileSync(path.join(base, "src", "main.ts"), "const needle = 1;\n");
+  fs.writeFileSync(path.join(base, "src", "sub.md"), "needle here\n");
+  fs.writeFileSync(path.join(base, "top.txt"), "nothing\n");
+  const manifest = {
+    name: "watch-ext",
+    version: "1.0.0",
+    apiVersion: "^1.9.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "watch.report", title: "Report" },
+        { command: "watch.escape", title: "Escape" },
+        { command: "watch.badSearch", title: "BadSearch" },
+      ],
+    },
+    capabilities: ["commands", "workspace.watch", "workspace.search"],
+  };
+  const seen = [];
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     const events = [];
+     exports.activate = async () => {
+       const watcher = await touwa.workspace.createFileSystemWatcher({
+         pattern: "src/**/*.ts",
+       });
+       watcher.onDidCreate((event) => {
+         events.push("create:" + event.relativePath);
+       });
+       watcher.onDidChange((event) => {
+         events.push("change:" + event.relativePath);
+       });
+       watcher.onDidDelete((event) => {
+         events.push("delete:" + event.relativePath);
+       });
+       touwa.commands.registerCommand("watch.report", async () => {
+         const files = await touwa.workspace.findFiles("src/**");
+         const found = await touwa.workspace.searchText("needle", {
+           includePattern: "**/*.ts",
+         });
+         return [
+           watcher.pattern,
+           files.join(","),
+           found.matches.length,
+           found.matches[0].relativePath,
+           found.matches[0].line,
+           events.join(","),
+         ].join(":");
+       });
+       touwa.commands.registerCommand("watch.escape", async () => {
+         await touwa.workspace.createFileSystemWatcher("../**");
+         return "watched";
+       });
+       touwa.commands.registerCommand("watch.badSearch", async () => {
+         await touwa.workspace.searchText("(", { regex: true });
+         return "searched";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "watch-ext",
+    "1.16.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 63,
+    onNotification: () => {},
+  });
+  try {
+    emitExtensionEvent(63, {
+      type: "didCreateFiles",
+      relativePath: "src/new.ts",
+    });
+    emitExtensionEvent(63, {
+      type: "didChangeFiles",
+      relativePath: "src/sub.md",
+    });
+    emitExtensionEvent(63, {
+      type: "didRenameFiles",
+      relativePath: "src/old.ts",
+      newRelativePath: "src/renamed.ts",
+    });
+    // 💡 別ウィンドウの変化は届かない。
+    emitExtensionEvent(99, {
+      type: "didCreateFiles",
+      relativePath: "src/other.ts",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(
+      await invokeExtensionCommand("user", "watch-ext", "watch.report"),
+      "src/**/*.ts:src/main.ts,src/sub.md:1:src/main.ts:1:" +
+        "create:src/new.ts,delete:src/old.ts,create:src/renamed.ts",
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "watch-ext", "watch.escape"),
+      /相対パターン/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "watch-ext", "watch.badSearch"),
+      /正規表現が不正/,
+    );
+  } finally {
+    stopExtension("user", "watch-ext");
+  }
+});
+
+test("file watcher and search are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nowatch-ext",
+    version: "1.0.0",
+    apiVersion: "^1.9.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "nowatch.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nowatch.build", async () => {
+         await touwa.workspace.searchText("x");
+         return "searched";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nowatch-ext",
+    "1.16.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 64,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nowatch-ext", "nowatch.build"),
+      /workspace\.search/,
+    );
+  } finally {
+    stopExtension("user", "nowatch-ext");
   }
 });

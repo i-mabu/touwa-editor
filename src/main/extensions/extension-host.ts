@@ -28,6 +28,12 @@ type HostMessage =
   | { type: "event"; eventType: string; payloadJson: string }
   | { type: "progressCancel"; progressId: number }
   | { type: "webviewMessage"; panelId: string; messageJson: string }
+  | {
+      type: "watcherEvent";
+      watcherId: string;
+      kind: string;
+      relativePath: string;
+    }
   | { type: "deactivate" }
   | {
       type: "apiResponse";
@@ -52,6 +58,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
   const pendingRegistrations = [];
   const progressTasks = new Map();
   const webviewHandlers = new Map();
+  const watcherHandlers = new Map();
   const timers = new Map();
   let nextTimerId = 1;
 
@@ -714,6 +721,62 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     });
   };
 
+  const createFileSystemWatcher = async (patternOrOptions) => {
+    requireCapability("workspace.watch");
+    const opts =
+      typeof patternOrOptions === "string"
+        ? { pattern: patternOrOptions }
+        : patternOrOptions && typeof patternOrOptions === "object"
+          ? patternOrOptions
+          : {};
+    const info = await callApi("workspace.createFileWatcher", {
+      pattern:
+        opts.pattern === undefined ? undefined : String(opts.pattern),
+      ignoreCreate: opts.ignoreCreate === true,
+      ignoreChange: opts.ignoreChange === true,
+      ignoreDelete: opts.ignoreDelete === true,
+    });
+    let disposed = false;
+    const listeners = {
+      create: new Set(),
+      change: new Set(),
+      delete: new Set(),
+    };
+    watcherHandlers.set(info.id, listeners);
+    const subscribe = (kind, handler) => {
+      requireCapability("workspace.watch");
+      if (disposed) {
+        throw new Error("破棄済みのファイル監視は使えません。");
+      }
+      if (typeof handler !== "function") {
+        throw new Error("ファイル監視の受け手は関数で指定してください。");
+      }
+      listeners[kind].add(handler);
+      return Object.freeze({
+        dispose: () => {
+          listeners[kind].delete(handler);
+        },
+      });
+    };
+    return Object.freeze({
+      id: info.id,
+      pattern: info.pattern,
+      onDidCreate: (handler) => subscribe("create", handler),
+      onDidChange: (handler) => subscribe("change", handler),
+      onDidDelete: (handler) => subscribe("delete", handler),
+      dispose: async () => {
+        requireCapability("workspace.watch");
+        if (disposed) return false;
+        disposed = true;
+        watcherHandlers.delete(info.id);
+        listeners.create.clear();
+        listeners.change.clear();
+        listeners.delete.clear();
+        return callApi("workspace.disposeFileWatcher", { id: info.id });
+      },
+    });
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -886,6 +949,30 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       onDidChangeWorkspace: (handler) =>
         subscribeEvent("didChangeWorkspace", handler),
       getConfiguration: (section) => getConfiguration(section),
+      createFileSystemWatcher: (patternOrOptions) =>
+        createFileSystemWatcher(patternOrOptions),
+      findFiles: (pattern, maxResults) => {
+        requireCapability("workspace.search");
+        return callApi("workspace.findFiles", {
+          pattern: pattern === undefined ? undefined : String(pattern),
+          maxResults,
+        });
+      },
+      searchText: (query, options) => {
+        requireCapability("workspace.search");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workspace.searchText", {
+          query: String(query ?? ""),
+          caseSensitive: opts.caseSensitive === true,
+          regex: opts.regex === true,
+          maxResults: opts.maxResults,
+          includePattern:
+            opts.includePattern === undefined
+              ? undefined
+              : String(opts.includePattern),
+        });
+      },
     }),
   });
 
@@ -1012,6 +1099,31 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         }
       }
     },
+    dispatchWatcherEvent: (watcherId, kind, relativePath) => {
+      const listeners = watcherHandlers.get(watcherId);
+      const set = listeners ? listeners[kind] : undefined;
+      if (!set || set.size === 0) return;
+      for (const handler of [...set]) {
+        try {
+          const result = handler(
+            Object.freeze({ kind, relativePath }),
+          );
+          if (result && typeof result.catch === "function") {
+            result.catch((error) => {
+              bridge(
+                "log",
+                JSON.stringify({ level: "error", text: String(error) }),
+              ).catch(() => {});
+            });
+          }
+        } catch (error) {
+          bridge(
+            "log",
+            JSON.stringify({ level: "error", text: String(error) }),
+          ).catch(() => {});
+        }
+      }
+    },
     dispatchProgressCancel: (progressId) => {
       const state = progressTasks.get(progressId);
       if (!state || state.cancelled) return;
@@ -1069,6 +1181,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       eventHandlers.clear();
       progressTasks.clear();
       webviewHandlers.clear();
+      watcherHandlers.clear();
     },
     invoke: async (command, argsJson) => {
       const handler = handlers.get(command);
@@ -1090,6 +1203,11 @@ type BootstrapResult = {
   dispatchEvent: (eventType: string, payloadJson: string) => void;
   dispatchProgressCancel: (progressId: number) => void;
   dispatchWebviewMessage: (panelId: string, messageJson: string) => void;
+  dispatchWatcherEvent: (
+    watcherId: string,
+    kind: string,
+    relativePath: string,
+  ) => void;
   invoke: (command: string, argsJson: string) => Promise<string>;
 };
 
@@ -1186,6 +1304,14 @@ process.on("message", (message: HostMessage) => {
   }
   if (message.type === "event") {
     bootstrap?.dispatchEvent(message.eventType, message.payloadJson);
+    return;
+  }
+  if (message.type === "watcherEvent") {
+    bootstrap?.dispatchWatcherEvent(
+      message.watcherId,
+      message.kind,
+      message.relativePath,
+    );
     return;
   }
   if (message.type === "progressCancel") {

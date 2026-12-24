@@ -638,6 +638,14 @@ export function ExtensionsPanel({
               （Problems に表示）
             </p>
           )}
+          {extension.host.fileWatchers.length > 0 && (
+            <p className="muted">
+              ファイル監視:{" "}
+              {extension.host.fileWatchers
+                .map((watcher) => watcher.pattern)
+                .join(" / ")}
+            </p>
+          )}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}

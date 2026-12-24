@@ -161,6 +161,7 @@ export type ExtensionHostState = {
   treeViews: ExtensionTreeView[];
   webviewPanels: ExtensionWebviewPanel[];
   diagnosticCollections: ExtensionDiagnosticCollection[];
+  fileWatchers: { id: string; pattern: string }[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];

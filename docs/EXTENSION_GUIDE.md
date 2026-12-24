@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.8.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.9.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -58,6 +58,8 @@ extensions/
 - `webview` 権限（拡張API 1.6.0）では `touwa.window.createWebviewPanel({ title, html })` で Webview パネルを表示できます。`html` は本文断片で、外部リソース読み込みと Node アクセスは禁止されます（CSP とサンドボックス iframe）。パネル内では `touwaWebview.postMessage(message)` / `touwaWebview.onMessage(handler)`、拡張側では `panel.postMessage(message)` / `panel.onDidReceiveMessage(handler)` で、単純な JSON 値だけを交換できます
 - `configuration` 権限（拡張API 1.7.0）では `touwa.workspace.getConfiguration(section)` の `get(key, defaultValue)` / `update(key, value)` などで、自分の拡張だけの設定を読み書きできます。値は単純な JSON 値で、他拡張や画面・ログへは出ません
 - `secrets` 権限（拡張API 1.7.0）では `touwa.secrets.store(key, value)` / `get(key)` / `delete(key)`（`context.secrets` でも同じ）で秘密情報を保管できます。OS の安全な保管で暗号化できる環境でのみ保存され、平文では残りません
+- `workspace.watch` 権限（拡張API 1.9.0）では `touwa.workspace.createFileSystemWatcher("src/**/*.ts")` の `onDidCreate` / `onDidChange` / `onDidDelete` で、ワークスペース内のファイル変化（相対パスのみ）を受け取れます。glob は `*` / `**` / `?` のみで、監視は拡張ごとに最大4個です
+- `workspace.search` 権限（拡張API 1.9.0）では `touwa.workspace.findFiles(pattern)` でファイル一覧、`touwa.workspace.searchText(query, options)` で本文検索（結果は最大500件）ができます
 - `diagnostics` 権限（拡張API 1.8.0）では `touwa.languages.createDiagnosticCollection(name)` の `set(relativePath, diagnostics)` で、ワークスペース内のファイルへ診断情報（Problems）を表示できます。診断は `{ line, column, severity, message, source, code }` の形で、`severity` は `error` / `warning` / `information` / `hint` です。コレクションごとに最大500件で、ワークスペース外のパスは拒否されます
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 

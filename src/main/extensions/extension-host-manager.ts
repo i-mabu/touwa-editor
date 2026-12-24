@@ -19,6 +19,7 @@ import { assertWorkspacePath } from "../workspace/path-security.ts";
 import {
   listWorkspaceFiles,
   readWorkspaceFile,
+  searchWorkspace,
   writeWorkspaceFile,
 } from "../workspace/workspace-service.ts";
 import {
@@ -253,6 +254,23 @@ export type ExtensionDiagnosticsChange = {
   collections: ExtensionDiagnosticCollection[];
 };
 
+/** 💡 拡張が作成したファイル監視。対象はワークスペース内だけ。 */
+export type ExtensionFileWatcher = {
+  id: string;
+  pattern: string;
+};
+
+/** 💡 ファイル監視へ届ける変化の種類。 */
+export type ExtensionFileWatcherKind = "create" | "change" | "delete";
+
+type StoredExtensionFileWatcher = ExtensionFileWatcher & {
+  matcher: RegExp;
+  ignoreCreate: boolean;
+  ignoreChange: boolean;
+  ignoreDelete: boolean;
+  eventTimes: number[];
+};
+
 /** 💡 通知のボタン。実行できるのはマニフェスト宣言済みコマンドだけ。 */
 export type ExtensionNotificationAction = {
   title: string;
@@ -272,6 +290,7 @@ export type ExtensionHostState = {
   treeViews: ExtensionTreeView[];
   webviewPanels: ExtensionWebviewPanel[];
   diagnosticCollections: ExtensionDiagnosticCollection[];
+  fileWatchers: ExtensionFileWatcher[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -309,6 +328,9 @@ type RunningExtension = {
   webviewMessageTimes: Map<string, number[]>;
   diagnosticCollections: Map<string, ExtensionDiagnosticCollection>;
   nextDiagnosticsId: number;
+  fileWatchers: Map<string, StoredExtensionFileWatcher>;
+  nextFileWatcherId: number;
+  searchTimes: number[];
   services: ExtensionHostServices | null;
   storage: ExtensionStorage | null;
   logs: string[];
@@ -423,6 +445,16 @@ const MAX_DIAGNOSTIC_MESSAGE_CHARS = 512;
 const MAX_DIAGNOSTIC_SOURCE_CHARS = 64;
 const MAX_DIAGNOSTIC_CODE_CHARS = 64;
 const MAX_DIAGNOSTIC_POSITION = 1_000_000;
+const MAX_FILE_WATCHERS_PER_EXTENSION = 4;
+const MAX_GLOB_PATTERN_CHARS = 128;
+const MAX_WATCHER_EVENTS_PER_WINDOW = 100;
+const WATCHER_EVENT_WINDOW_MS = 10_000;
+const MAX_SEARCH_RESULTS = 500;
+const DEFAULT_SEARCH_RESULTS = 200;
+const MAX_SEARCH_QUERY_CHARS = 200;
+const MAX_SEARCH_LINE_CHARS = 512;
+const MAX_SEARCHES_PER_WINDOW = 10;
+const SEARCH_WINDOW_MS = 10_000;
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
@@ -1057,6 +1089,84 @@ function checkWebviewMessageRate(
   return true;
 }
 
+/**
+ * 💡 ワークスペース内の相対パスに対する glob を検証し、正規表現へ変換する。
+ * 💡 使えるのは `*`（区切りを跨がない）、`**`（跨ぐ）、`?` だけで、
+ * 💡 絶対パス・`..`・波括弧展開などは受け付けない（fail-closed）。
+ */
+function asGlobMatcher(value: unknown): { pattern: string; matcher: RegExp } {
+  const pattern =
+    value === undefined || value === null || value === ""
+      ? "**/*"
+      : value;
+  if (
+    typeof pattern !== "string" ||
+    pattern.length > MAX_GLOB_PATTERN_CHARS ||
+    pattern.includes("\\") ||
+    pattern.includes("\0") ||
+    /[\u0000-\u001f\u007f{}[\]]/.test(pattern) ||
+    path.isAbsolute(pattern) ||
+    /^[a-zA-Z]:/.test(pattern)
+  ) {
+    throw new Error("ファイル監視・検索のパターンが不正です。");
+  }
+  const segments = pattern.split("/");
+  if (
+    segments.some(
+      (segment) => segment === "" || segment === "." || segment === "..",
+    )
+  ) {
+    throw new Error(
+      "ファイル監視・検索のパターンはワークスペース内の相対パターンで指定してください。",
+    );
+  }
+  let source = "^";
+  segments.forEach((segment, index) => {
+    if (segment === "**") {
+      if (index > 0 && segments[index - 1] !== "**") source += "/";
+      source += index === segments.length - 1 ? "(?:[^/]+/)*[^/]+" : "(?:[^/]+/)*";
+      return;
+    }
+    if (index > 0 && segments[index - 1] !== "**") source += "/";
+    for (const char of segment) {
+      if (char === "*") source += "[^/]*";
+      else if (char === "?") source += "[^/]";
+      else source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    }
+  });
+  source += "$";
+  return { pattern, matcher: new RegExp(source) };
+}
+
+/** 💡 自分が作成したファイル監視だけを操作できるようにする。 */
+function requireOwnedFileWatcher(
+  entry: RunningExtension,
+  id: unknown,
+): StoredExtensionFileWatcher {
+  const watcher =
+    typeof id === "string" ? entry.fileWatchers.get(id) : undefined;
+  if (watcher === undefined) {
+    throw new Error("この拡張が作成したファイル監視ではありません。");
+  }
+  return watcher;
+}
+
+/** 💡 検索・監視の結果上限を検証する。 */
+function asMaxResults(value: unknown): number {
+  if (value === undefined || value === null) return DEFAULT_SEARCH_RESULTS;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_SEARCH_RESULTS
+  ) {
+    throw new Error(
+      `検索結果の上限は1〜${MAX_SEARCH_RESULTS}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
 /** 💡 自分が作成した診断コレクションだけを操作できるようにする。 */
 function requireOwnedDiagnosticCollection(
   entry: RunningExtension,
@@ -1462,6 +1572,8 @@ function cleanupEntryResources(entry: RunningExtension): void {
     notifyStatusBarChange(entry);
   }
   entry.eventSubscriptions.clear();
+  entry.fileWatchers.clear();
+  entry.searchTimes = [];
   const services = entry.services;
   if (services !== null) {
     for (const terminal of entry.terminals.values()) {
@@ -2160,6 +2272,105 @@ async function handleApiCall(
       const key = asExtensionStorageKey(args.key, "秘密情報");
       return storage.deleteSecret(entry.key, key);
     }
+    case "workspace.createFileWatcher": {
+      requireCapability(entry, "workspace.watch");
+      requireWorkspaceRoot(entry);
+      if (entry.fileWatchers.size >= MAX_FILE_WATCHERS_PER_EXTENSION) {
+        throw new Error(
+          `ファイル監視は拡張ごとに最大 ${MAX_FILE_WATCHERS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      for (const flag of ["ignoreCreate", "ignoreChange", "ignoreDelete"]) {
+        if (args[flag] !== undefined && typeof args[flag] !== "boolean") {
+          throw new Error("ファイル監視の除外指定が不正です。");
+        }
+      }
+      const { pattern, matcher } = asGlobMatcher(args.pattern);
+      const watcher: StoredExtensionFileWatcher = {
+        id: `watcher-${entry.nextFileWatcherId}`,
+        pattern,
+        matcher,
+        ignoreCreate: args.ignoreCreate === true,
+        ignoreChange: args.ignoreChange === true,
+        ignoreDelete: args.ignoreDelete === true,
+        eventTimes: [],
+      };
+      entry.nextFileWatcherId += 1;
+      entry.fileWatchers.set(watcher.id, watcher);
+      return { id: watcher.id, pattern: watcher.pattern };
+    }
+    case "workspace.disposeFileWatcher": {
+      requireCapability(entry, "workspace.watch");
+      const watcher = requireOwnedFileWatcher(entry, args.id);
+      entry.fileWatchers.delete(watcher.id);
+      return true;
+    }
+    case "workspace.findFiles": {
+      requireCapability(entry, "workspace.search");
+      const root = requireWorkspaceRoot(entry);
+      const { matcher } = asGlobMatcher(args.pattern);
+      const maxResults = asMaxResults(args.maxResults);
+      const files = await listWorkspaceFiles(root);
+      return files.filter((file) => matcher.test(file)).slice(0, maxResults);
+    }
+    case "workspace.searchText": {
+      requireCapability(entry, "workspace.search");
+      const root = requireWorkspaceRoot(entry);
+      if (
+        typeof args.query !== "string" ||
+        args.query === "" ||
+        args.query.length > MAX_SEARCH_QUERY_CHARS ||
+        args.query.includes("\0")
+      ) {
+        throw new Error(
+          `検索文字列は1〜${MAX_SEARCH_QUERY_CHARS}文字で指定してください。`,
+        );
+      }
+      for (const flag of ["caseSensitive", "regex"]) {
+        if (args[flag] !== undefined && typeof args[flag] !== "boolean") {
+          throw new Error("検索オプションが不正です。");
+        }
+      }
+      const maxResults = asMaxResults(args.maxResults);
+      const include =
+        args.includePattern === undefined || args.includePattern === null
+          ? null
+          : asGlobMatcher(args.includePattern).matcher;
+      if (args.regex === true) {
+        try {
+          new RegExp(args.query);
+        } catch {
+          throw new Error("検索の正規表現が不正です。");
+        }
+      }
+      const now = Date.now();
+      entry.searchTimes = entry.searchTimes.filter(
+        (time) => now - time < SEARCH_WINDOW_MS,
+      );
+      if (entry.searchTimes.length >= MAX_SEARCHES_PER_WINDOW) {
+        throw new Error("検索が頻繁すぎます。少し待ってから実行してください。");
+      }
+      entry.searchTimes.push(now);
+      const result = await searchWorkspace(root, args.query, {
+        caseSensitive: args.caseSensitive === true,
+        regex: args.regex === true,
+      });
+      const filtered =
+        include === null
+          ? result.matches
+          : result.matches.filter((match) => include.test(match.relativePath));
+      const matches = filtered.slice(0, maxResults).map((match) => ({
+        relativePath: match.relativePath,
+        line: match.line,
+        column: match.column,
+        lineText: match.lineText.slice(0, MAX_SEARCH_LINE_CHARS),
+      }));
+      return {
+        matches,
+        truncated: result.truncated || filtered.length > matches.length,
+        filesSearched: result.filesSearched,
+      };
+    }
     case "diagnostics.create": {
       requireCapability(entry, "diagnostics");
       requireWorkspaceRoot(entry);
@@ -2302,6 +2513,68 @@ export function emitExtensionEvent(
   if (event.hasWorkspace !== undefined) {
     payload.hasWorkspace = event.hasWorkspace === true;
   }
+  // 💡 ファイル監視へも同じ変化を届ける。外部変更は種類を特定できない
+  // 💡 ため change として扱い、改名は delete＋create に分ける。
+  const watcherEvents: { kind: ExtensionFileWatcherKind; relativePath: string }[] =
+    [];
+  if (relativePath !== undefined) {
+    if (event.type === "didCreateFiles") {
+      watcherEvents.push({ kind: "create", relativePath });
+    } else if (event.type === "didDeleteFiles") {
+      watcherEvents.push({ kind: "delete", relativePath });
+    } else if (
+      event.type === "didChangeFiles" ||
+      event.type === "didSaveTextDocument"
+    ) {
+      watcherEvents.push({ kind: "change", relativePath });
+    } else if (event.type === "didRenameFiles") {
+      watcherEvents.push({ kind: "delete", relativePath });
+      if (newRelativePath !== undefined) {
+        watcherEvents.push({ kind: "create", relativePath: newRelativePath });
+      }
+    }
+  }
+  if (watcherEvents.length > 0) {
+    const now = Date.now();
+    for (const entry of running.values()) {
+      if (
+        entry.ownerId !== ownerId ||
+        !entry.ready ||
+        !entry.info.capabilities.includes("workspace.watch")
+      ) {
+        continue;
+      }
+      for (const watcher of entry.fileWatchers.values()) {
+        for (const watcherEvent of watcherEvents) {
+          if (
+            (watcherEvent.kind === "create" && watcher.ignoreCreate) ||
+            (watcherEvent.kind === "change" && watcher.ignoreChange) ||
+            (watcherEvent.kind === "delete" && watcher.ignoreDelete) ||
+            !watcher.matcher.test(watcherEvent.relativePath)
+          ) {
+            continue;
+          }
+          watcher.eventTimes = watcher.eventTimes.filter(
+            (time) => now - time < WATCHER_EVENT_WINDOW_MS,
+          );
+          if (watcher.eventTimes.length >= MAX_WATCHER_EVENTS_PER_WINDOW) {
+            continue;
+          }
+          watcher.eventTimes.push(now);
+          try {
+            entry.child.send({
+              type: "watcherEvent",
+              watcherId: watcher.id,
+              kind: watcherEvent.kind,
+              relativePath: watcherEvent.relativePath,
+            });
+          } catch {
+            // 💡 既に切れているホストへは届けられないまま進む。
+          }
+        }
+      }
+    }
+  }
   let delivered = 0;
   for (const entry of running.values()) {
     if (
@@ -2381,6 +2654,9 @@ export async function startExtension(options: {
     webviewMessageTimes: new Map(),
     diagnosticCollections: new Map(),
     nextDiagnosticsId: 1,
+    fileWatchers: new Map(),
+    nextFileWatcherId: 1,
+    searchTimes: [],
     services: options.services ?? null,
     storage: options.storage ?? null,
     logs: [],
@@ -2842,6 +3118,12 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
       ? [...entry.diagnosticCollections.values()].map((collection) => ({
           ...collection,
           diagnostics: collection.diagnostics.map((item) => ({ ...item })),
+        }))
+      : [],
+    fileWatchers: entry
+      ? [...entry.fileWatchers.values()].map((watcher) => ({
+          id: watcher.id,
+          pattern: watcher.pattern,
         }))
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],

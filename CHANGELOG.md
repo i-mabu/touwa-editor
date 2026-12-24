@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.16.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.9.0`）: `workspace.watch` 権限に対応する `touwa.workspace.createFileSystemWatcher(patternOrOptions)` を追加。`pattern`（既定 `**/*`、`ignoreCreate` / `ignoreChange` / `ignoreDelete` で種類を除外）で対象を絞り、戻り値の `onDidCreate(handler)` / `onDidChange(handler)` / `onDidDelete(handler)`（引数は `{ kind, relativePath }`）と `dispose()` は自分が作成した監視にだけ使える（拡張ごとに最大4個）。改名は delete＋create として届く。拡張パネルには監視パターンを表示
+- `workspace.search` 権限に対応する `touwa.workspace.findFiles(pattern, maxResults)` と `touwa.workspace.searchText(query, options)` を追加。`findFiles` は glob に合うワークスペース内の相対パスを返し、`searchText` は `{ matches, truncated, filesSearched }`（各一致は `{ relativePath, line, column, lineText }`）を返す。`options` は `caseSensitive` / `regex` / `maxResults` / `includePattern`
+
+### Changed
+
+- glob は `*`（区切りを跨がない）・`**`（跨ぐ）・`?` だけを受け付け、絶対パス・`..`・波括弧展開などは拒否する（128文字まで）。監視・検索の対象はワークスペース内だけで、隠しフォルダーや `node_modules` 等の除外規則は本体の検索・一覧と同じ。外部変更は種類を特定できないため change として届く
+- 上限: 検索結果は既定200件・最大500件、検索文字列200文字、一致行は512文字で切る。検索は10秒に10回まで、監視イベントは監視ごとに10秒に100件までで超過分は落とす。無効化・ホスト終了で監視は消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.15.0] - 2026-12-24
 
 ### Added
