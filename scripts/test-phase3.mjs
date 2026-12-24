@@ -578,6 +578,7 @@ import {
   isDebuggablePath as debugIsDebuggablePath,
   mapCallFrame,
   mapRemoteProperties,
+  scriptUrlMatchesBreakpoint,
   urlToRelativePath,
 } from "../src/main/debug/debug-service.ts";
 import {
@@ -862,6 +863,32 @@ test("debug mappers convert CDP shapes", () => {
     "--experimental-strip-types",
     "/tmp/a.ts",
   ]);
+  // 💡 Windows spellings of the same file still match a breakpoint.
+  assert.equal(
+    scriptUrlMatchesBreakpoint(
+      "file:///C:/Users/runneradmin/AppData/Local/Temp/touwa-x/script.ts",
+      "file:///c:/Users/RUNNER%7E1/AppData/Local/Temp/touwa-x/script.ts",
+    ),
+    true,
+  );
+  assert.equal(
+    scriptUrlMatchesBreakpoint(
+      "file:///home/user/work/src/app.ts",
+      "file:///home/user/other/src/app.ts",
+    ),
+    true,
+  );
+  assert.equal(
+    scriptUrlMatchesBreakpoint(
+      "file:///home/user/work/src/app.ts",
+      "file:///home/user/work/lib/app.ts",
+    ),
+    false,
+  );
+  assert.equal(
+    scriptUrlMatchesBreakpoint("file:///home/user/work/app.ts", ""),
+    false,
+  );
 });
 
 test(

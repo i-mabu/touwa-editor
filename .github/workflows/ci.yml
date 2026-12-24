@@ -46,8 +46,8 @@ jobs:
           code=$?
           cat test-output.log
           if [ "$code" -ne 0 ]; then
-            grep -E "^(not ok|.*AssertionError|.*error:|.*ERR_|.*Error:|.*hello)" test-output.log \
-              | head -20 \
+            grep -E "^not ok" test-output.log \
+              | head -10 \
               | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit "$code"

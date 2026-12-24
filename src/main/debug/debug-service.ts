@@ -144,6 +144,39 @@ export function urlToRelativePath(root: string, url: string): string {
   return relative.split(path.sep).join("/");
 }
 
+/** 💡 Normalizes a script URL/path for suffix comparison. */
+function normalizeScriptPath(url: string): string {
+  let value = url;
+  try {
+    value = decodeURIComponent(new URL(url).pathname);
+  } catch {
+    // 💡 Keep the raw value for plain paths.
+  }
+  return value.replace(/\\/g, "/").toLowerCase();
+}
+
+/**
+ * 💡 Whether a parsed script is the file a breakpoint URL points at.
+ * Node may report the loaded script under a different spelling than
+ * the canonical file URL (Windows 8.3 short names vs long names,
+ * drive-letter case, type-stripped .ts entry points), in which case
+ * an exact-URL breakpoint never binds. Comparing the last two path
+ * segments (parent directory + file name) tolerates those spellings
+ * while still distinguishing same-named files in different folders.
+ */
+export function scriptUrlMatchesBreakpoint(
+  breakpointUrl: string,
+  scriptUrl: string,
+): boolean {
+  const desired = normalizeScriptPath(breakpointUrl);
+  const actual = normalizeScriptPath(scriptUrl);
+  if (actual === "") return false;
+  if (actual === desired) return true;
+  const segments = desired.split("/").filter(Boolean);
+  const tail = segments.slice(-2).join("/");
+  return tail !== "" && (actual.endsWith(`/${tail}`) || actual === tail);
+}
+
 type RawCallFrame = {
   functionName?: string;
   location?: { scriptId?: string; lineNumber?: number; columnNumber?: number };
@@ -451,6 +484,26 @@ export class DebugService {
         const url = params.url;
         if (typeof scriptId === "string" && typeof url === "string") {
           this.scripts.set(scriptId, url);
+          // 💡 Bind breakpoints by script id as well: the reported
+          // URL spelling can differ from the canonical file URL
+          // (see scriptUrlMatchesBreakpoint), which would leave an
+          // exact-URL breakpoint unbound and never paused.
+          for (const [breakpointUrl, lines] of this.desiredBreakpoints) {
+            if (!scriptUrlMatchesBreakpoint(breakpointUrl, url)) continue;
+            for (const line of lines) {
+              void this.sendBenign("Debugger.setBreakpoint", {
+                location: { scriptId, lineNumber: line - 1 },
+              }).then((result) => {
+                const id = (result as { breakpointId?: string } | null)
+                  ?.breakpointId;
+                if (typeof id === "string") {
+                  const ids = this.appliedBreakpointIds.get(breakpointUrl) ?? [];
+                  ids.push(id);
+                  this.appliedBreakpointIds.set(breakpointUrl, ids);
+                }
+              });
+            }
+          }
         }
       });
       cdp.on("Debugger.paused", (params) => {
