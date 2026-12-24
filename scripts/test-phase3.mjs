@@ -1007,7 +1007,7 @@ test(
         () => states.find((state) => state.status === "paused") ?? null,
         20000,
       );
-      assert.ok(paused, `states were ${JSON.stringify(states)}`);
+      assert.ok(paused, `states were ${JSON.stringify(states)} output: ${output}`);
       assert.equal(paused.frames[0].relativePath, "script.ts");
       await service.resume();
       const terminated = await waitFor(
