@@ -17,6 +17,13 @@ import {
   validateSettingValue,
 } from "../src/main/settings/settings-schema.ts";
 import {
+  COLOR_THEME_IDS,
+  COLOR_THEMES,
+  DEFAULT_COLOR_THEME_ID,
+  isColorThemeId,
+  resolveColorTheme,
+} from "../src/shared/color-themes.ts";
+import {
   getEffectiveSettings,
   mergeSettings,
   parseSettingsFile,
@@ -199,4 +206,60 @@ test("workspace layer wins over the user layer end to end", async () => {
   assert.equal(result.effective["editor.tabSize"], 3);
   assert.equal(result.errors.user, null);
   assert.equal(result.errors.workspace, null);
+});
+
+test("color themes resolve known ids and fall back to the default", () => {
+  assert.deepEqual(COLOR_THEME_IDS, [
+    "touwa-dark",
+    "touwa-light",
+    "touwa-high-contrast",
+  ]);
+  assert.equal(DEFAULT_COLOR_THEME_ID, "touwa-dark");
+  for (const theme of COLOR_THEMES) {
+    assert.equal(isColorThemeId(theme.id), true);
+    assert.equal(resolveColorTheme(theme.id), theme);
+    assert.ok(theme.label.length > 0);
+    assert.ok(Object.keys(theme.monacoColors).length > 0);
+  }
+  assert.equal(isColorThemeId("vs-dark"), false);
+  assert.equal(resolveColorTheme("saved-before-themes").id, "touwa-dark");
+  assert.equal(resolveColorTheme(undefined).id, "touwa-dark");
+  assert.equal(resolveColorTheme(42).id, "touwa-dark");
+});
+
+test("colorTheme setting validates ids and migrates legacy names", async () => {
+  const def = settingDef("workbench.colorTheme");
+  assert.equal(def.type, "enum");
+  assert.equal(def.scope, "user");
+  assert.equal(validateSettingValue(def, "touwa-light"), "touwa-light");
+  assert.throws(() => validateSettingValue(def, "other"), /いずれか/);
+  // 💡 A name saved before themes existed must not invalidate the
+  // whole user layer; it migrates to the default.
+  const legacy = parseSettingsFile(
+    JSON.stringify({
+      "editor.fontSize": 18,
+      "workbench.colorTheme": "my-old-theme",
+    }),
+    "user",
+  );
+  assert.deepEqual(legacy, {
+    "editor.fontSize": 18,
+    "workbench.colorTheme": "touwa-dark",
+  });
+  const base = tempDir();
+  const userPath = path.join(base, "settings.json");
+  const applied = await setUserSetting(
+    userPath,
+    null,
+    "workbench.colorTheme",
+    "touwa-high-contrast",
+  );
+  assert.equal(
+    applied.effective["workbench.colorTheme"],
+    "touwa-high-contrast",
+  );
+  await assert.rejects(
+    setUserSetting(userPath, null, "workbench.colorTheme", "nope"),
+    /いずれか/,
+  );
 });

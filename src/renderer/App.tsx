@@ -35,6 +35,10 @@ import {
   type SettingsLoadResult,
 } from "./components/types.ts";
 import {
+  COLOR_THEMES,
+  resolveColorTheme,
+} from "../shared/color-themes.ts";
+import {
   activateNextTab,
   activateTab,
   activeGroup,
@@ -862,11 +866,10 @@ export default function App() {
 
   // ⚙️ Settings
 
+  // 💡 Load even before a folder opens so the user color theme
+  // applies from startup; reload on workspace switch for the
+  // workspace layer.
   useEffect(() => {
-    if (root === null) {
-      setSettings(null);
-      return;
-    }
     void window.touwa.settings
       .get()
       .then(setSettings)
@@ -886,6 +889,14 @@ export default function App() {
   const wordWrap: "on" | "off" =
     effective["editor.wordWrap"] === "on" ? "on" : "off";
   const minimapEnabled = effective["editor.minimap.enabled"] === true;
+  const colorTheme = resolveColorTheme(effective["workbench.colorTheme"]);
+
+  // 🎨 Mirror the active theme onto the document for the CSS
+  // variables; Monaco receives the same id through the theme prop.
+  useEffect(() => {
+    document.documentElement.dataset.colorTheme = colorTheme.id;
+    document.documentElement.style.colorScheme = colorTheme.colorScheme;
+  }, [colorTheme]);
 
   // 🎛️ Commands and keyboard
 
@@ -1017,6 +1028,16 @@ export default function App() {
         shortcut: "Ctrl+,",
         run: () => showPane("settings"),
       },
+      ...COLOR_THEMES.map((theme) => ({
+        id: `color-theme-${theme.id}`,
+        title: `Preferences: Color Theme — ${theme.label}`,
+        run: () => {
+          void window.touwa.settings
+            .set("workbench.colorTheme", theme.id)
+            .then(setSettings)
+            .catch((error: unknown) => setStatus(errorMessage(error)));
+        },
+      })),
       {
         id: "reload",
         title: "File: Reload from Disk",
@@ -1343,7 +1364,7 @@ export default function App() {
                     path={groupTab.relativePath}
                     language={languageForPath(groupTab.relativePath)}
                     value={groupTab.content}
-                    theme="vs-dark"
+                    theme={colorTheme.id}
                     onChange={handleEditorChange(group.id)}
                     onMount={handleEditorMount(group.id)}
                     options={{

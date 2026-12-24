@@ -6,7 +6,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 
 | 項目       | 内容                                                         |
 | ---------- | ------------------------------------------------------------ |
-| バージョン | 1.0.0                                                        |
+| バージョン | 1.1.0                                                        |
 | 状態       | 開発中（Phase 1〜3 完了、Phase 4 部分完了）                  |
 | 稼働先     | ローカル（Windows デスクトップアプリ）                       |
 | 実装       | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.52 |
@@ -22,6 +22,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 - **デバッガー**: .js / .mjs / .cjs は内蔵 Node.js デバッガー（CDP）、それ以外は `.touwa/debug.json` で外部 DAP アダプターを定義可能。ブレークポイントはガタークリックで切替
 - **タスク**: `.touwa/tasks.json` に定義したコマンドを手動実行（自動実行はしません）
 - **設定**: 既定値 ← ユーザー設定 ← ワークスペース設定（`.touwa/settings.json`）の3層マージ
+- **カラーテーマ**: Touwa Dark / Touwa Light / Touwa High Contrast を設定パネルとコマンドパレットから即時切替（エディタと画面全体へ反映、ユーザー設定に保存）
 - **拡張機能**: ユーザーフォルダーと `.touwa/extensions` のマニフェストを検出して表示（コード実行はしません）
 
 ## セキュリティ方針
@@ -39,7 +40,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 npm install
 npm run dev        # 開発モードで起動
 npm run typecheck  # 型チェック
-npm test           # テスト（69件）
+npm test           # テスト（73件）
 npm run verify:all # 構造・セキュリティ検証
 npm run build      # out/ へビルド
 npm run package    # Windows 向け NSIS インストーラー（release/）

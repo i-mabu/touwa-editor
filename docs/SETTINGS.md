@@ -26,7 +26,7 @@
 | `editor.tabSize`         | 数値             | 1〜8                              | 2              | 可                           |
 | `editor.wordWrap`        | `"off"` / `"on"` | —                                 | `"off"`        | 可                           |
 | `editor.minimap.enabled` | 真偽値           | —                                 | `false`        | 可                           |
-| `workbench.colorTheme`   | 文字列           | 100文字まで                       | `"touwa-dark"` | **不可**（ユーザー設定専用） |
+| `workbench.colorTheme`   | 列挙             | `"touwa-dark"` / `"touwa-light"` / `"touwa-high-contrast"` | `"touwa-dark"` | **不可**（ユーザー設定専用） |
 
 ワークスペース層でユーザー専用キーを指定しても無視されます。
 
@@ -40,4 +40,5 @@
 ## 反映先
 
 - フォントサイズ／フォントファミリー／タブサイズ／ワードラップ／ミニマップは、開いているエディタに即時反映されます
-- `workbench.colorTheme` は保存されるだけで、現在のバージョンでは配色に反映されません（既知の制約）
+- `workbench.colorTheme` は選択するとすぐにエディタと画面全体へ反映されます。設定パネルとコマンドパレット（Preferences: Color Theme）から切り替えられます
+- テーマ実装前に保存された未知のテーマ名は、既定の `"touwa-dark"` へ移行されます（設定ファイル全体は無効化されません）

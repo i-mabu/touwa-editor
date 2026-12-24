@@ -12,6 +12,7 @@ import jsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
 import cssWorker from "monaco-editor/esm/vs/language/css/css.worker?worker";
 import htmlWorker from "monaco-editor/esm/vs/language/html/html.worker?worker";
 import tsWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
+import { COLOR_THEMES } from "../shared/color-themes.ts";
 
 type MonacoEnvironmentShape = {
   getWorker: (workerId: string, label: string) => Worker;
@@ -36,5 +37,16 @@ globalScope.MonacoEnvironment = {
     return new editorWorker();
   },
 };
+
+// 🎨 Register one Monaco theme per built-in color theme; the
+// active one is selected through the Editor theme prop.
+for (const theme of COLOR_THEMES) {
+  monaco.editor.defineTheme(theme.id, {
+    base: theme.monacoBase,
+    inherit: true,
+    rules: [],
+    colors: theme.monacoColors,
+  });
+}
 
 loader.config({ monaco });

@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.1.0] - 2026-12-24
+
+### Added
+
+- カラーテーマの実効化: 組み込み3テーマ（Touwa Dark / Touwa Light / Touwa High Contrast）を `workbench.colorTheme` で選択でき、設定パネルとコマンドパレット（Preferences: Color Theme）から即時切替。Monaco エディタと画面全体（CSS 変数）の両方へ反映され、フォルダーを開く前からユーザー設定のテーマが適用される
+- テーマカタログを `src/shared/color-themes.ts` に一元化し、設定スキーマの検証・設定パネルの選択肢・Monaco テーマ登録が同じ定義を参照
+
+### Changed
+
+- `workbench.colorTheme` は自由文字列から組み込みテーマ ID の列挙型に変更。テーマ実装前に保存された未知の名前は、ユーザー設定全体を無効化せず既定の Touwa Dark へ移行する
+- テーマは従来どおりユーザー設定専用で、ワークスペース設定では指定できない（未信頼コンテンツによる配色変更を防ぐ）
+
 ## [1.0.0] - 2026-11-29
 
 再構築版の初回リリース。従来実装（0.1.0 系）の全機能をゼロから再実装し、パリティを確保したうえでバージョンを 1.0.0 にリセットした。

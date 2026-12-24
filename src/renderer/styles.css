@@ -1,11 +1,122 @@
 /*
- * 🎨 Touwa Editor dark theme.
-  *
- * 💡 Layout: 42px title bar, 52px activity bar, 245-300px sidebar,
- * tabbed editor groups and a 24px blue status bar. Panels share
- * the #171d28 surface over the #10141c background with #2b3443
- * borders and the #61a8ff accent.
+ * 🎨 Touwa Editor color themes.
+ *
+ * 💡 Every color below is a CSS variable. The active theme id
+ * (workbench.colorTheme) is mirrored onto the document element as
+ * data-color-theme by App.tsx, and each theme block redefines the
+ * same variables; Monaco gets a matching editor theme from
+ * src/shared/color-themes.ts. Layout: 42px title bar, 52px
+ * activity bar, 300px sidebar, tabbed editor groups and a 24px
+ * status bar.
  */
+
+:root {
+  --touwa-bg: #10141c;
+  --touwa-surface: #171d28;
+  --touwa-surface-alt: #141a24;
+  --touwa-surface-raised: #1e2531;
+  --touwa-surface-card: #1b2230;
+  --touwa-border: #2b3443;
+  --touwa-text: #d9e1ee;
+  --touwa-text-strong: #ffffff;
+  --touwa-muted: #8996a8;
+  --touwa-muted-2: #91a0b5;
+  --touwa-faint: #738198;
+  --touwa-accent: #61a8ff;
+  --touwa-hover: #25334a;
+  --touwa-button-bg: #283448;
+  --touwa-button-border: #3a4b64;
+  --touwa-editor-bg: #1e1e1e;
+  --touwa-error: #f48771;
+  --touwa-warning: #e2c08d;
+  --touwa-success: #89d185;
+  --touwa-info: #75beff;
+  --touwa-ignored: #5a6474;
+  --touwa-terminal-bg: #0b0f16;
+  --touwa-status-bg: #2565a8;
+  --touwa-status-text: #ffffff;
+  --touwa-status-hover: rgba(255, 255, 255, 0.15);
+  --touwa-banner-bg: #4a2f10;
+  --touwa-banner-text: #ffd9a0;
+  --touwa-var-name: #9cdcfe;
+  --touwa-var-value: #ce9178;
+  --touwa-breakpoint: #e51400;
+  --touwa-paused-line: rgba(230, 180, 0, 0.22);
+  --touwa-overlay: rgba(0, 0, 0, 0.35);
+  --touwa-shadow: rgba(0, 0, 0, 0.5);
+}
+
+:root[data-color-theme="touwa-light"] {
+  --touwa-bg: #eef1f6;
+  --touwa-surface: #f4f6fa;
+  --touwa-surface-alt: #e8edf4;
+  --touwa-surface-raised: #ffffff;
+  --touwa-surface-card: #ffffff;
+  --touwa-border: #c9d2df;
+  --touwa-text: #1f2733;
+  --touwa-text-strong: #000000;
+  --touwa-muted: #5b6779;
+  --touwa-muted-2: #4c586c;
+  --touwa-faint: #7a8699;
+  --touwa-accent: #2f6fd0;
+  --touwa-hover: #dde7f5;
+  --touwa-button-bg: #e2e9f4;
+  --touwa-button-border: #b7c4d6;
+  --touwa-editor-bg: #ffffff;
+  --touwa-error: #c72e1f;
+  --touwa-warning: #9a6700;
+  --touwa-success: #1a7f37;
+  --touwa-info: #0969da;
+  --touwa-ignored: #8a94a6;
+  --touwa-terminal-bg: #ffffff;
+  --touwa-status-bg: #2f6fd0;
+  --touwa-status-text: #ffffff;
+  --touwa-status-hover: rgba(255, 255, 255, 0.2);
+  --touwa-banner-bg: #fff3d6;
+  --touwa-banner-text: #6b4e00;
+  --touwa-var-name: #0550ae;
+  --touwa-var-value: #953800;
+  --touwa-breakpoint: #d1242f;
+  --touwa-paused-line: rgba(210, 153, 34, 0.3);
+  --touwa-overlay: rgba(31, 39, 51, 0.35);
+  --touwa-shadow: rgba(31, 39, 51, 0.3);
+}
+
+:root[data-color-theme="touwa-high-contrast"] {
+  --touwa-bg: #000000;
+  --touwa-surface: #000000;
+  --touwa-surface-alt: #000000;
+  --touwa-surface-raised: #000000;
+  --touwa-surface-card: #000000;
+  --touwa-border: #ffffff;
+  --touwa-text: #ffffff;
+  --touwa-text-strong: #ffffff;
+  --touwa-muted: #e8e8e8;
+  --touwa-muted-2: #ffffff;
+  --touwa-faint: #c8c8c8;
+  --touwa-accent: #ffff00;
+  --touwa-hover: #2a2a2a;
+  --touwa-button-bg: #000000;
+  --touwa-button-border: #ffffff;
+  --touwa-editor-bg: #000000;
+  --touwa-error: #ff8080;
+  --touwa-warning: #ffff00;
+  --touwa-success: #00ff80;
+  --touwa-info: #00ffff;
+  --touwa-ignored: #a8a8a8;
+  --touwa-terminal-bg: #000000;
+  --touwa-status-bg: #000000;
+  --touwa-status-text: #ffff00;
+  --touwa-status-hover: #2a2a2a;
+  --touwa-banner-bg: #000000;
+  --touwa-banner-text: #ffff00;
+  --touwa-var-name: #00ffff;
+  --touwa-var-value: #ffb86b;
+  --touwa-breakpoint: #ff0000;
+  --touwa-paused-line: rgba(255, 255, 0, 0.35);
+  --touwa-overlay: rgba(0, 0, 0, 0.7);
+  --touwa-shadow: rgba(255, 255, 255, 0.4);
+}
 
 * {
   box-sizing: border-box;
@@ -19,17 +130,17 @@ body,
 }
 
 body {
-  background: #10141c;
-  color: #d9e1ee;
+  background: var(--touwa-bg);
+  color: var(--touwa-text);
   font-family: Inter, "Segoe UI", "Hiragino Kaku Gothic ProN", sans-serif;
   font-size: 13px;
   overflow: hidden;
 }
 
 button {
-  background: #283448;
-  color: #d9e1ee;
-  border: 1px solid #3a4b64;
+  background: var(--touwa-button-bg);
+  color: var(--touwa-text);
+  border: 1px solid var(--touwa-button-border);
   border-radius: 4px;
   padding: 3px 10px;
   font-size: 12px;
@@ -37,7 +148,7 @@ button {
 }
 
 button:hover:not(:disabled) {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 button:disabled {
@@ -62,8 +173,8 @@ button:disabled {
   align-items: center;
   gap: 12px;
   padding: 0 12px;
-  background: #171d28;
-  border-bottom: 1px solid #2b3443;
+  background: var(--touwa-surface);
+  border-bottom: 1px solid var(--touwa-border);
 }
 
 .app-title {
@@ -71,7 +182,7 @@ button:disabled {
 }
 
 .workspace-label {
-  color: #8996a8;
+  color: var(--touwa-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -95,8 +206,8 @@ button:disabled {
 
 .activity {
   flex: 0 0 52px;
-  background: #141a24;
-  border-right: 1px solid #2b3443;
+  background: var(--touwa-surface-alt);
+  border-right: 1px solid var(--touwa-border);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -110,7 +221,7 @@ button:disabled {
   background: transparent;
   border: none;
   border-left: 2px solid transparent;
-  color: #8996a8;
+  color: var(--touwa-muted);
   font-size: 11px;
   font-weight: 600;
   border-radius: 0;
@@ -118,19 +229,19 @@ button:disabled {
 
 .activity-button:hover:not(:disabled) {
   background: transparent;
-  color: #d9e1ee;
+  color: var(--touwa-text);
 }
 
 .activity-button.active {
-  color: #ffffff;
-  border-left-color: #61a8ff;
+  color: var(--touwa-text-strong);
+  border-left-color: var(--touwa-accent);
 }
 
 .sidebar {
   flex: 0 0 300px;
   width: 300px;
-  background: #171d28;
-  border-right: 1px solid #2b3443;
+  background: var(--touwa-surface);
+  border-right: 1px solid var(--touwa-border);
   overflow-y: auto;
   padding: 0 10px 16px;
 }
@@ -148,10 +259,10 @@ button:disabled {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  color: #91a0b5;
+  color: var(--touwa-muted-2);
   position: sticky;
   top: 0;
-  background: #171d28;
+  background: var(--touwa-surface);
   z-index: 2;
 }
 
@@ -168,30 +279,30 @@ button:disabled {
 .section-title {
   font-size: 11px;
   letter-spacing: 0.08em;
-  color: #91a0b5;
+  color: var(--touwa-muted-2);
   margin: 14px 0 6px;
 }
 
 .field-label {
   display: block;
   font-size: 11px;
-  color: #91a0b5;
+  color: var(--touwa-muted-2);
   margin: 8px 0 4px;
 }
 
 .text-input {
   width: 100%;
-  background: #10141c;
-  border: 1px solid #2b3443;
+  background: var(--touwa-bg);
+  border: 1px solid var(--touwa-border);
   border-radius: 4px;
-  color: #d9e1ee;
+  color: var(--touwa-text);
   padding: 5px 8px;
   font-size: 13px;
   font-family: inherit;
 }
 
 .text-input:focus {
-  outline: 1px solid #61a8ff;
+  outline: 1px solid var(--touwa-accent);
 }
 
 textarea.text-input {
@@ -219,30 +330,30 @@ textarea.text-input {
 }
 
 .info-text {
-  color: #91a0b5;
+  color: var(--touwa-muted-2);
   margin: 6px 0;
 }
 
 .error-text {
-  color: #f48771;
+  color: var(--touwa-error);
   margin: 6px 0;
   word-break: break-word;
 }
 
 .hint-text {
-  color: #738198;
+  color: var(--touwa-faint);
   font-size: 12px;
   margin-top: 14px;
   line-height: 1.5;
 }
 
 .empty-note {
-  color: #738198;
+  color: var(--touwa-faint);
   margin: 6px 0;
 }
 
 .muted {
-  color: #8996a8;
+  color: var(--touwa-muted);
 }
 
 /*
@@ -264,36 +375,36 @@ textarea.text-input {
 }
 
 .tree-row:hover {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 .tree-row.active {
-  background: #25334a;
-  color: #ffffff;
+  background: var(--touwa-hover);
+  color: var(--touwa-text-strong);
 }
 
 .tree-icon {
   flex: 0 0 12px;
-  color: #8996a8;
+  color: var(--touwa-muted);
   text-align: center;
 }
 
 .tree-note {
-  color: #738198;
+  color: var(--touwa-faint);
   padding: 2px 4px;
 }
 
 .context-menu {
   position: fixed;
   z-index: 50;
-  background: #1e2531;
-  border: 1px solid #2b3443;
+  background: var(--touwa-surface-raised);
+  border: 1px solid var(--touwa-border);
   border-radius: 6px;
   padding: 4px;
   display: flex;
   flex-direction: column;
   min-width: 150px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--touwa-shadow);
 }
 
 .context-menu button {
@@ -305,7 +416,7 @@ textarea.text-input {
 }
 
 .context-menu button:hover:not(:disabled) {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 /*
@@ -339,11 +450,11 @@ textarea.text-input {
 }
 
 .search-match:hover:not(:disabled) {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 .search-position {
-  color: #61a8ff;
+  color: var(--touwa-accent);
   flex: 0 0 auto;
 }
 
@@ -372,25 +483,25 @@ textarea.text-input {
 }
 
 .git-badge.modified {
-  color: #e2c08d;
+  color: var(--touwa-warning);
 }
 
 .git-badge.added,
 .git-badge.untracked {
-  color: #89d185;
+  color: var(--touwa-success);
 }
 
 .git-badge.deleted,
 .git-badge.unmerged {
-  color: #f48771;
+  color: var(--touwa-error);
 }
 
 .git-badge.renamed {
-  color: #75beff;
+  color: var(--touwa-info);
 }
 
 .git-badge.ignored {
-  color: #5a6474;
+  color: var(--touwa-ignored);
 }
 
 .git-path {
@@ -405,11 +516,11 @@ textarea.text-input {
 }
 
 .git-path:hover:not(:disabled) {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 .git-path.static {
-  color: #738198;
+  color: var(--touwa-faint);
 }
 
 .git-path.static:hover {
@@ -424,7 +535,7 @@ textarea.text-input {
 }
 
 .git-hash {
-  color: #61a8ff;
+  color: var(--touwa-accent);
   font-family: Consolas, "Courier New", monospace;
   font-size: 12px;
 }
@@ -454,19 +565,19 @@ textarea.text-input {
 }
 
 button.problem-row:hover:not(:disabled) {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 .problem-severity.error {
-  color: #f48771;
+  color: var(--touwa-error);
 }
 
 .problem-severity.warning {
-  color: #e2c08d;
+  color: var(--touwa-warning);
 }
 
 .problem-location {
-  color: #61a8ff;
+  color: var(--touwa-accent);
 }
 
 .problem-message {
@@ -478,7 +589,7 @@ button.problem-row:hover:not(:disabled) {
  */
 
 .task-block {
-  border-bottom: 1px solid #2b3443;
+  border-bottom: 1px solid var(--touwa-border);
   padding: 6px 0;
 }
 
@@ -500,8 +611,8 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .task-output {
-  background: #10141c;
-  border: 1px solid #2b3443;
+  background: var(--touwa-bg);
+  border: 1px solid var(--touwa-border);
   border-radius: 4px;
   padding: 6px 8px;
   font-size: 12px;
@@ -512,7 +623,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .task-output.stderr {
-  color: #f48771;
+  color: var(--touwa-error);
 }
 
 /*
@@ -520,8 +631,8 @@ button.problem-row:hover:not(:disabled) {
  */
 
 .terminal-output {
-  background: #0b0f16;
-  border: 1px solid #2b3443;
+  background: var(--touwa-terminal-bg);
+  border: 1px solid var(--touwa-border);
   border-radius: 4px;
   padding: 8px;
   height: 260px;
@@ -540,7 +651,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .terminal-prompt {
-  color: #61a8ff;
+  color: var(--touwa-accent);
   font-family: Consolas, "Courier New", monospace;
 }
 
@@ -561,7 +672,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .frame-row:hover:not(:disabled) {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 .variable-row {
@@ -574,19 +685,19 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .variable-name {
-  color: #9cdcfe;
+  color: var(--touwa-var-name);
 }
 
 .variable-value {
-  color: #ce9178;
+  color: var(--touwa-var-value);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .debug-output {
-  background: #0b0f16;
-  border: 1px solid #2b3443;
+  background: var(--touwa-terminal-bg);
+  border: 1px solid var(--touwa-border);
   border-radius: 4px;
   padding: 6px 8px;
   font-size: 12px;
@@ -601,11 +712,11 @@ button.problem-row:hover:not(:disabled) {
  */
 
 .extension-card {
-  border: 1px solid #2b3443;
+  border: 1px solid var(--touwa-border);
   border-radius: 6px;
   padding: 8px 10px;
   margin-bottom: 8px;
-  background: #1b2230;
+  background: var(--touwa-surface-card);
 }
 
 .extension-head {
@@ -619,12 +730,12 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .extension-version {
-  color: #8996a8;
+  color: var(--touwa-muted);
 }
 
 .extension-scope {
   margin-left: auto;
-  background: #283448;
+  background: var(--touwa-button-bg);
   border-radius: 8px;
   padding: 1px 8px;
   font-size: 11px;
@@ -650,7 +761,7 @@ button.problem-row:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-left: 1px solid #2b3443;
+  border-left: 1px solid var(--touwa-border);
 }
 
 .editor-group:first-child {
@@ -661,7 +772,7 @@ button.problem-row:hover:not(:disabled) {
   flex: 0 0 36px;
   display: flex;
   align-items: stretch;
-  background: #141a24;
+  background: var(--touwa-surface-alt);
   overflow-x: auto;
 }
 
@@ -671,24 +782,24 @@ button.problem-row:hover:not(:disabled) {
   gap: 6px;
   padding: 0 10px;
   cursor: pointer;
-  color: #8996a8;
-  border-right: 1px solid #2b3443;
+  color: var(--touwa-muted);
+  border-right: 1px solid var(--touwa-border);
   white-space: nowrap;
 }
 
 .tab.active {
-  background: #1e1e1e;
-  color: #ffffff;
-  box-shadow: inset 0 2px 0 #61a8ff;
+  background: var(--touwa-editor-bg);
+  color: var(--touwa-text-strong);
+  box-shadow: inset 0 2px 0 var(--touwa-accent);
 }
 
 .tab-dirty {
-  color: #e2c08d;
+  color: var(--touwa-warning);
   font-size: 9px;
 }
 
 .tab-conflict {
-  color: #f48771;
+  color: var(--touwa-error);
   font-size: 11px;
 }
 
@@ -701,22 +812,22 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .tab-close:hover:not(:disabled) {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 .group-close {
   margin-left: auto;
   background: transparent;
   border: none;
-  color: #8996a8;
+  color: var(--touwa-muted);
 }
 
 .conflict-banner {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: #4a2f10;
-  color: #ffd9a0;
+  background: var(--touwa-banner-bg);
+  color: var(--touwa-banner-text);
   padding: 6px 12px;
   font-size: 12px;
 }
@@ -727,12 +838,12 @@ button.problem-row:hover:not(:disabled) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #8996a8;
+  color: var(--touwa-muted);
   gap: 6px;
 }
 
 .welcome h1 {
-  color: #d9e1ee;
+  color: var(--touwa-text);
   font-size: 28px;
   font-weight: 300;
   margin: 0;
@@ -751,7 +862,7 @@ button.problem-row:hover:not(:disabled) {
  */
 
 .touwa-breakpoint {
-  background: #e51400;
+  background: var(--touwa-breakpoint);
   border-radius: 50%;
   width: 11px !important;
   height: 11px !important;
@@ -759,7 +870,7 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .touwa-paused-line {
-  background: rgba(230, 180, 0, 0.22);
+  background: var(--touwa-paused-line);
 }
 
 /*
@@ -769,8 +880,8 @@ button.problem-row:hover:not(:disabled) {
 .statusbar {
   flex: 0 0 24px;
   height: 24px;
-  background: #2565a8;
-  color: #ffffff;
+  background: var(--touwa-status-bg);
+  color: var(--touwa-status-text);
   display: flex;
   align-items: center;
   gap: 16px;
@@ -788,13 +899,13 @@ button.problem-row:hover:not(:disabled) {
 .statusbar button {
   background: transparent;
   border: none;
-  color: #ffffff;
+  color: var(--touwa-status-text);
   padding: 0 4px;
   font-size: 12px;
 }
 
 .statusbar button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--touwa-status-hover);
 }
 
 /*
@@ -804,7 +915,7 @@ button.problem-row:hover:not(:disabled) {
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  background: var(--touwa-overlay);
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -815,19 +926,19 @@ button.problem-row:hover:not(:disabled) {
 .palette {
   width: 560px;
   max-width: 92vw;
-  background: #1e2531;
-  border: 1px solid #2b3443;
+  background: var(--touwa-surface-raised);
+  border: 1px solid var(--touwa-border);
   border-radius: 8px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 12px 40px var(--touwa-shadow);
   overflow: hidden;
 }
 
 .palette-input {
   width: 100%;
-  background: #10141c;
+  background: var(--touwa-bg);
   border: none;
-  border-bottom: 1px solid #2b3443;
-  color: #d9e1ee;
+  border-bottom: 1px solid var(--touwa-border);
+  color: var(--touwa-text);
   padding: 10px 12px;
   font-size: 14px;
 }
@@ -854,14 +965,14 @@ button.problem-row:hover:not(:disabled) {
 }
 
 .palette-item.selected {
-  background: #25334a;
+  background: var(--touwa-hover);
 }
 
 .palette-shortcut {
-  color: #8996a8;
+  color: var(--touwa-muted);
 }
 
 .palette-empty {
   padding: 8px 10px;
-  color: #738198;
+  color: var(--touwa-faint);
 }

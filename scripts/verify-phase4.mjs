@@ -44,7 +44,29 @@ requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
 
 requireTokens("src/renderer/components/SettingsPanel.tsx", ["SettingsPanel"]);
 
-requireTokens("src/renderer/App.tsx", ["extensions", "settings"]);
+requireTokens("src/renderer/App.tsx", [
+  "extensions",
+  "settings",
+  "resolveColorTheme",
+  "dataset.colorTheme",
+  "theme={colorTheme.id}",
+]);
+
+requireTokens("src/shared/color-themes.ts", [
+  "COLOR_THEMES",
+  "touwa-dark",
+  "touwa-light",
+  "touwa-high-contrast",
+  "resolveColorTheme",
+]);
+
+requireTokens("src/renderer/monaco-setup.ts", ["defineTheme"]);
+
+requireTokens("src/renderer/styles.css", [
+  "--touwa-bg",
+  'data-color-theme="touwa-light"',
+  'data-color-theme="touwa-high-contrast"',
+]);
 
 requireTokens("src/main/settings/settings-schema.ts", [
   "SETTING_DEFS",

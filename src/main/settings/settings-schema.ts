@@ -5,6 +5,11 @@
 // sensitive by policy: a workspace (which is untrusted content) can
 // never set them, so they are filtered out of the workspace layer.
 
+import {
+  COLOR_THEME_IDS,
+  DEFAULT_COLOR_THEME_ID,
+} from "../../shared/color-themes.ts";
+
 export type SettingValue = boolean | number | string;
 
 export type SettingDef = {
@@ -57,9 +62,9 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   {
     key: "workbench.colorTheme",
-    type: "string",
-    default: "touwa-dark",
-    maxLength: 100,
+    type: "enum",
+    default: DEFAULT_COLOR_THEME_ID,
+    values: COLOR_THEME_IDS,
     scope: "user",
   },
 ];

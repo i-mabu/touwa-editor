@@ -10,6 +10,10 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  DEFAULT_COLOR_THEME_ID,
+  isColorThemeId,
+} from "../../shared/color-themes.ts";
+import {
   SETTING_DEFS,
   settingDef,
   validateSettingValue,
@@ -45,6 +49,17 @@ export function parseSettingsFile(
       throw new Error(`未知の設定キーです: ${key}`);
     }
     if (scope === "workspace" && def.scope === "user") continue;
+    // 💡 Names saved before themes were implemented (any string was
+    // accepted then) migrate to the default instead of invalidating
+    // the whole layer.
+    if (
+      key === "workbench.colorTheme" &&
+      typeof value === "string" &&
+      !isColorThemeId(value)
+    ) {
+      values[key] = DEFAULT_COLOR_THEME_ID;
+      continue;
+    }
     values[key] = validateSettingValue(def, value);
   }
   return values;

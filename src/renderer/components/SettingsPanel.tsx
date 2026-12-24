@@ -7,6 +7,10 @@
 // are clamped and rounded locally before they are sent.
 
 import { useEffect, useState } from "react";
+import {
+  COLOR_THEMES,
+  resolveColorTheme,
+} from "../../shared/color-themes.ts";
 import type { SettingValue, SettingsLoadResult } from "./types.ts";
 
 type SettingsPanelProps = {
@@ -82,10 +86,7 @@ export function SettingsPanel({ result, onSet, onReload }: SettingsPanelProps) {
   const fontFamilyText =
     drafts["editor.fontFamily"] ??
     (typeof fontFamilyCurrent === "string" ? fontFamilyCurrent : "");
-  const colorThemeCurrent = value("workbench.colorTheme");
-  const colorThemeText =
-    drafts["workbench.colorTheme"] ??
-    (typeof colorThemeCurrent === "string" ? colorThemeCurrent : "");
+  const colorTheme = resolveColorTheme(value("workbench.colorTheme")).id;
   const wordWrap = value("editor.wordWrap") === "on" ? "on" : "off";
   const minimap = value("editor.minimap.enabled") !== false;
 
@@ -190,25 +191,22 @@ export function SettingsPanel({ result, onSet, onReload }: SettingsPanelProps) {
       <label className="field-label" htmlFor="setting-color-theme">
         カラーテーマ
       </label>
-      <input
+      <select
         id="setting-color-theme"
         className="text-input"
-        value={colorThemeText}
+        value={colorTheme}
         onChange={(event) =>
-          setDrafts((existing) => ({
-            ...existing,
-            "workbench.colorTheme": event.target.value,
-          }))
+          commit("workbench.colorTheme", event.target.value)
         }
-        onBlur={() => commit("workbench.colorTheme", colorThemeText)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            commit("workbench.colorTheme", colorThemeText);
-          }
-        }}
-      />
+      >
+        {COLOR_THEMES.map((theme) => (
+          <option key={theme.id} value={theme.id}>
+            {theme.label}
+          </option>
+        ))}
+      </select>
       <p className="hint-text">
-        カラーテーマはユーザー設定に保存されるだけで、現在のエディターの配色には反映されません（テーマ機能は未実装）。ワークスペース設定（.touwa/settings.json）は読み取り専用で、ユーザー設定より優先されます。
+        カラーテーマは選択するとすぐにエディターと画面全体へ反映され、ユーザー設定に保存されます。ワークスペース設定（.touwa/settings.json）は読み取り専用で、ユーザー設定より優先されます（カラーテーマはユーザー設定専用のためワークスペースでは指定できません）。
       </p>
     </div>
   );

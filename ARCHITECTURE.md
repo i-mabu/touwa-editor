@@ -44,6 +44,7 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 | `src/main/ipc/`         | IPC ハンドラ登録                                                |
 | `src/preload/`          | ブリッジと共有型（IPC 契約）                                    |
 | `src/renderer/`         | React アプリ（`App.tsx`、各ペイン、`state/` の純粋な状態遷移）  |
+| `src/shared/`              | Main / Renderer 共通の純粋な定義（カラーテーマカタログ）        |
 | `scripts/`              | テスト（`test-*.mjs`）と検証（`verify-*.mjs`）                  |
 
 ## 主要なデータフロー
@@ -63,6 +64,10 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 ### プロセス実行
 
 すべての子プロセスは共通ランナー経由で、`shell: false`、裸のコマンド名のみ、引数は配列、タイムアウトと出力上限つきで実行します。ターミナルの対話セッションだけはセッション管理（パイプ）／PTY 管理が担います。
+
+### カラーテーマ
+
+組み込みテーマ（Touwa Dark / Light / High Contrast）は `src/shared/color-themes.ts` のカタログが正本です。Main の設定スキーマが ID を検証し（ユーザー設定専用、未知の旧名は既定へ移行）、Renderer は有効な ID を `data-color-theme` として文書へ写して CSS 変数を切り替え、Monaco へも同 ID の登録済みテーマを渡します。
 
 ## 状態管理（Renderer）
 
