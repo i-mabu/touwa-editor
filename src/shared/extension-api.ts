@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.31.0";
+export const EXTENSION_API_VERSION = "1.32.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -276,6 +276,12 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       description:
         "マニフェスト宣言の上限と形式の情報の参照（変更はできない）",
     },
+    {
+      id: "workbench.compatibilityInfo",
+      since: "1.32.0",
+      description:
+        "互換判定の規則とこの拡張の判定結果の参照（変更はできない）",
+    },
   ];
 
 /**
@@ -314,9 +320,16 @@ export interface VersionRangeEvaluation {
 
 type VersionTuple = readonly [number, number, number];
 
-const MAX_RANGE_LENGTH = 128;
-const MAX_RANGE_CLAUSES = 8;
-const MAX_RANGE_COMPARATORS = 16;
+/** 💡 バージョン範囲の上限。互換判定の情報も同じ値を参照する。 */
+export const VERSION_RANGE_LIMITS = {
+  rangeChars: 128,
+  clauses: 8,
+  comparators: 16,
+} as const;
+
+const MAX_RANGE_LENGTH = VERSION_RANGE_LIMITS.rangeChars;
+const MAX_RANGE_CLAUSES = VERSION_RANGE_LIMITS.clauses;
+const MAX_RANGE_COMPARATORS = VERSION_RANGE_LIMITS.comparators;
 const COMPARATOR_PATTERN =
   /^(>=|<=|>|<|=|\^|~)?(\d+)\.(\d+)\.(\d+)$/;
 const WILDCARD_PATTERN = /^(?:(\d+)(?:\.(\d+))?\.)?(?:x|X|\*)$/;

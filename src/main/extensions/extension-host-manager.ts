@@ -159,6 +159,14 @@ import {
   type ManifestCategoryId,
   type ManifestDeclarationInfo,
 } from "../../shared/manifest-info.ts";
+import {
+  COMPATIBILITY_CATEGORY_VALUES,
+  COMPATIBILITY_RULES,
+  COMPATIBILITY_RULE_FIELDS,
+  compatibilityRuleForId,
+  type CompatibilityCategoryId,
+  type CompatibilityRuleInfo,
+} from "../../shared/compatibility-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1507,6 +1515,43 @@ export type ExtensionManifestCounts = {
   totalLimits: number;
 };
 
+/** 💡 互換判定の規則の一覧。 */
+export type ExtensionCompatibilityListResult = {
+  rules: CompatibilityRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 互換判定の形式の情報。分類の説明と上限つき。 */
+export type ExtensionCompatibilityFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: CompatibilityCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 互換判定の規則の件数集計。分類別と上限の合計。 */
+export type ExtensionCompatibilityCounts = {
+  total: number;
+  byCategory: Record<CompatibilityCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の互換判定結果。本体版は注入された値だけを使い、
+ * 💡 未注入の環境では参照できない（fail-closed）。参照のみで変更はできない。
+ */
+export type ExtensionCompatibilitySelfInfo = {
+  appVersion: string;
+  extensionApiVersion: string;
+  engineRequirement: string | null;
+  apiVersionRequirement: string | null;
+  compatible: boolean;
+  status: string;
+  issues: string[];
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1937,6 +1982,10 @@ const MAX_PERMISSION_TEXT_CHARS = 512;
 const MAX_MANIFEST_DECLARATIONS_RETURNED = 100;
 const MAX_MANIFEST_DECLARATION_ID_CHARS = 64;
 const MAX_MANIFEST_TEXT_CHARS = 512;
+const MAX_COMPATIBILITY_RULES_RETURNED = 100;
+const MAX_COMPATIBILITY_RULE_ID_CHARS = 64;
+const MAX_COMPATIBILITY_TEXT_CHARS = 512;
+const MAX_COMPATIBILITY_ISSUES_RETURNED = 8;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -8370,6 +8419,172 @@ function getManifestCounts(
   return counts;
 }
 
+/** 💡 互換判定の規則の公開情報を複製する。 */
+function asCompatibilityRuleInfo(
+  rule: CompatibilityRuleInfo,
+): CompatibilityRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_COMPATIBILITY_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_COMPATIBILITY_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 互換判定の規則の一覧上限を検証する。 */
+function compatibilityListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_COMPATIBILITY_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_COMPATIBILITY_RULES_RETURNED
+  ) {
+    throw new Error(
+      `互換判定の規則の上限は1〜${MAX_COMPATIBILITY_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 互換判定の規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで判定結果や宣言は変更できない。
+ */
+function getCompatibilityRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionCompatibilityListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.compatibilityInfo");
+  const maxResults = compatibilityListLimit(args.maxResults);
+  let category: CompatibilityCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = COMPATIBILITY_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as CompatibilityCategoryId)
+    ) {
+      throw new Error("互換判定の規則の分類が不正です。");
+    }
+    category = args.category as CompatibilityCategoryId;
+  }
+  const filtered = COMPATIBILITY_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asCompatibilityRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで互換判定の規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getCompatibilityRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): CompatibilityRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.compatibilityInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_COMPATIBILITY_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("互換判定の規則のIDが不正です。");
+  }
+  const rule = compatibilityRuleForId(id.trim());
+  return rule === null ? null : asCompatibilityRuleInfo(rule);
+}
+
+/** 💡 互換判定の形式と上限を返す。 */
+function getCompatibilityFormat(
+  entry: RunningExtension,
+): ExtensionCompatibilityFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.compatibilityInfo");
+  return {
+    fields: COMPATIBILITY_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: COMPATIBILITY_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_COMPATIBILITY_RULES_RETURNED,
+    maxRuleIdChars: MAX_COMPATIBILITY_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 互換判定の規則の件数を分類で集計する。 */
+function getCompatibilityCounts(
+  entry: RunningExtension,
+): ExtensionCompatibilityCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.compatibilityInfo");
+  const counts: ExtensionCompatibilityCounts = {
+    total: COMPATIBILITY_RULES.length,
+    byCategory: { target: 0, range: 0, status: 0 },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of COMPATIBILITY_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の互換判定結果を返す。本体版は注入された値だけを使い、
+ * 💡 未注入・不正な環境では参照できない（fail-closed）。
+ * 💡 他の拡張の判定結果は返さない。
+ */
+function getCompatibilitySelf(
+  entry: RunningExtension,
+): ExtensionCompatibilitySelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.compatibilityInfo");
+  const services = entry.services;
+  if (services === null || services.getAppVersion === undefined) {
+    throw new Error("この環境では互換判定の結果を参照できません。");
+  }
+  const version = services.getAppVersion();
+  if (
+    typeof version !== "string" ||
+    version.trim() === "" ||
+    version.length > 64 ||
+    /[\u0000-\u001f\u007f]/.test(version)
+  ) {
+    throw new Error("この環境では互換判定の結果を参照できません。");
+  }
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_COMPATIBILITY_TEXT_CHARS).trim();
+  return {
+    appVersion: version.trim(),
+    extensionApiVersion: EXTENSION_API_VERSION,
+    engineRequirement:
+      entry.info.engineRequirement === null
+        ? null
+        : clean(entry.info.engineRequirement),
+    apiVersionRequirement:
+      entry.info.apiVersionRequirement === null
+        ? null
+        : clean(entry.info.apiVersionRequirement),
+    compatible: entry.info.compatible,
+    status: entry.info.compatibilityStatus,
+    issues: entry.info.compatibilityIssues
+      .slice(0, MAX_COMPATIBILITY_ISSUES_RETURNED)
+      .map((issue) => clean(issue)),
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -9855,6 +10070,21 @@ async function handleApiCall(
     }
     case "workbench.getManifestCounts": {
       return getManifestCounts(entry);
+    }
+    case "workbench.getCompatibilityRules": {
+      return getCompatibilityRules(entry, args);
+    }
+    case "workbench.getCompatibilityRule": {
+      return getCompatibilityRule(entry, args);
+    }
+    case "workbench.getCompatibilityFormat": {
+      return getCompatibilityFormat(entry);
+    }
+    case "workbench.getCompatibilityCounts": {
+      return getCompatibilityCounts(entry);
+    }
+    case "workbench.getCompatibilitySelf": {
+      return getCompatibilitySelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

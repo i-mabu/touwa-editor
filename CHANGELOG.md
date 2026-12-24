@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.39.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.32.0`）: `workbench.compatibilityInfo` 権限に対応する互換判定の情報APIを追加。`touwa.compatibilityInfo.getAll(options?)` は互換判定の規則13件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.compatibilityInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.compatibilityInfo.getSelf()` はこの拡張自身の判定結果 `{ appVersion, extensionApiVersion, engineRequirement, apiVersionRequirement, compatible, status, issues }` を返す
+
+### Changed
+
+- 互換判定の規則と形式を `src/shared/compatibility-info.ts` へ集約し、バージョン範囲の上限は `src/shared/extension-api.ts` の評価側と同じ値を参照するようになった。参照のみで、判定結果や宣言は変更できず、他の拡張の判定結果は返さず、他の権限とは分離した権限ゲートにした。本体版が注入されていない環境では `getSelf()` を参照できない（fail-closed）
+- 上限: 一覧は最大100件、IDは64文字、理由は最大8件、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計52個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.38.0] - 2026-12-24
 
 ### Added
