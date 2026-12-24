@@ -132,12 +132,18 @@ export function fetchInspectorWsUrl(
 
 /** 💡 Converts a script URL to a workspace-relative path ("" if outside). */
 export function urlToRelativePath(root: string, url: string): string {
-  if (!url.startsWith("file://")) return "";
+  if (url === "" || url.startsWith("node:")) return "";
   let absolute: string;
-  try {
-    absolute = fileURLToPath(url);
-  } catch {
-    return "";
+  if (url.startsWith("file://")) {
+    try {
+      absolute = fileURLToPath(url);
+    } catch {
+      return "";
+    }
+  } else {
+    // 💡 Type-stripped entry points can be reported as a plain path
+    // instead of a file URL (observed on Windows).
+    absolute = url;
   }
   const relative = path.relative(path.resolve(root), absolute);
   if (!relative.startsWith("..") && !path.isAbsolute(relative)) {
@@ -149,11 +155,11 @@ export function urlToRelativePath(root: string, url: string): string {
   // locating the root's last two segments inside the script path.
   const rootSegments = path
     .resolve(root)
-    .split(path.sep)
+    .split(/[\\/]+/)
     .filter(Boolean)
     .map((segment) => segment.toLowerCase());
   const tail = rootSegments.slice(-2);
-  const absoluteSegments = absolute.split(path.sep).filter(Boolean);
+  const absoluteSegments = absolute.split(/[\\/]+/).filter(Boolean);
   const lowered = absoluteSegments.map((segment) => segment.toLowerCase());
   for (let index = lowered.length - tail.length - 1; index >= 0; index--) {
     if (tail.every((segment, offset) => lowered[index + offset] === segment)) {

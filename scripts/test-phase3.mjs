@@ -891,16 +891,10 @@ test("debug mappers convert CDP shapes", () => {
   );
   // 💡 A differently-spelled root still maps frames into the workspace.
   assert.equal(
-    urlToRelativePath(
-      "/home/user/work/proj",
-      "file:///mnt/other/work/proj/src/app.ts",
-    ),
+    urlToRelativePath("/home/user/work/proj", "/mnt/other/work/proj/src/app.ts"),
     "src/app.ts",
   );
-  assert.equal(
-    urlToRelativePath("/home/user/work/proj", "file:///etc/passwd"),
-    "",
-  );
+  assert.equal(urlToRelativePath("/home/user/work/proj", "/etc/passwd"), "");
 });
 
 test(
