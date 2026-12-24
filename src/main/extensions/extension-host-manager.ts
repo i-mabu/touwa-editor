@@ -263,6 +263,78 @@ export type ExtensionFileWatcher = {
 /** 💡 ファイル監視へ届ける変化の種類。 */
 export type ExtensionFileWatcherKind = "create" | "change" | "delete";
 
+/** 💡 拡張が提供できる言語機能の種類。 */
+export type ExtensionLanguageProviderKind =
+  | "completion"
+  | "hover"
+  | "definition";
+
+/** 💡 拡張が登録した言語機能プロバイダー。対象は言語IDで絞る。 */
+export type ExtensionLanguageProvider = {
+  id: string;
+  kind: ExtensionLanguageProviderKind;
+  languages: string[];
+  triggerCharacters: string[];
+};
+
+/** 💡 言語機能プロバイダーの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionLanguageProvidersChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  providers: ExtensionLanguageProvider[];
+};
+
+/**
+ * 💡 言語機能の要求。拡張へ渡すのは相対パス・言語ID・現在行・
+ * 💡 カーソル位置の単語だけで、本文全体や絶対パスは含めない。
+ */
+export type ExtensionLanguageRequest = {
+  languageId: string;
+  relativePath: string;
+  line: number;
+  column: number;
+  word: string;
+  lineText: string;
+};
+
+/** 💡 拡張が返す補完候補1件。表示文字列は上限で切ってある。 */
+export type ExtensionCompletionItem = {
+  label: string;
+  kind: string;
+  detail: string;
+  documentation: string;
+  insertText: string;
+  filterText: string;
+  sortText: string;
+};
+
+/** 💡 拡張が返すホバー。contents は表示用テキストだけ。 */
+export type ExtensionHover = {
+  contents: string;
+  range: {
+    startLine: number;
+    startColumn: number;
+    endLine: number;
+    endColumn: number;
+  } | null;
+};
+
+/** 💡 拡張が返す定義位置。パスはワークスペース内の相対パスだけ。 */
+export type ExtensionDefinitionLocation = {
+  relativePath: string;
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+};
+
+/** 💡 言語機能の集約結果。種類ごとに使う項目だけが埋まる。 */
+export type ExtensionLanguageResult = {
+  completions: ExtensionCompletionItem[];
+  hovers: ExtensionHover[];
+  definitions: ExtensionDefinitionLocation[];
+};
+
 type StoredExtensionFileWatcher = ExtensionFileWatcher & {
   matcher: RegExp;
   ignoreCreate: boolean;
@@ -291,6 +363,7 @@ export type ExtensionHostState = {
   webviewPanels: ExtensionWebviewPanel[];
   diagnosticCollections: ExtensionDiagnosticCollection[];
   fileWatchers: ExtensionFileWatcher[];
+  languageProviders: ExtensionLanguageProvider[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -330,6 +403,9 @@ type RunningExtension = {
   nextDiagnosticsId: number;
   fileWatchers: Map<string, StoredExtensionFileWatcher>;
   nextFileWatcherId: number;
+  languageProviders: Map<string, ExtensionLanguageProvider>;
+  nextLanguageProviderId: number;
+  languageRequestTimes: number[];
   searchTimes: number[];
   services: ExtensionHostServices | null;
   storage: ExtensionStorage | null;
@@ -355,6 +431,9 @@ type RunningExtension = {
   onWebviewChange: (change: ExtensionWebviewChange) => void;
   onWebviewMessage: (message: ExtensionWebviewMessage) => void;
   onDiagnosticsChange: (change: ExtensionDiagnosticsChange) => void;
+  onLanguageProvidersChange: (
+    change: ExtensionLanguageProvidersChange,
+  ) => void;
   pendingNotifications: Map<
     number,
     {
@@ -455,6 +534,23 @@ const MAX_SEARCH_QUERY_CHARS = 200;
 const MAX_SEARCH_LINE_CHARS = 512;
 const MAX_SEARCHES_PER_WINDOW = 10;
 const SEARCH_WINDOW_MS = 10_000;
+const MAX_LANGUAGE_PROVIDERS_PER_EXTENSION = 12;
+const MAX_LANGUAGE_IDS_PER_PROVIDER = 8;
+const MAX_TRIGGER_CHARACTERS = 16;
+const MAX_COMPLETION_ITEMS_PER_PROVIDER = 200;
+const MAX_COMPLETION_ITEMS_TOTAL = 500;
+const MAX_COMPLETION_LABEL_CHARS = 128;
+const MAX_COMPLETION_DETAIL_CHARS = 256;
+const MAX_COMPLETION_DOCUMENTATION_CHARS = 1024;
+const MAX_COMPLETION_INSERT_CHARS = 512;
+const MAX_HOVER_CONTENTS_CHARS = 4096;
+const MAX_DEFINITIONS_PER_PROVIDER = 50;
+const MAX_LANGUAGE_WORD_CHARS = 256;
+const MAX_LANGUAGE_LINE_CHARS = 1024;
+const MAX_LANGUAGE_REQUESTS_PER_WINDOW = 200;
+const LANGUAGE_REQUEST_WINDOW_MS = 10_000;
+const LANGUAGE_REQUEST_TIMEOUT_MS = 5_000;
+const LANGUAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_+.#-]{0,63}$/;
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
@@ -1199,12 +1295,13 @@ function notifyDiagnosticsChange(entry: RunningExtension): void {
 }
 
 /**
- * 💡 診断対象の相対パスを検証し、正規化して返す。絶対パス・
+ * 💡 ワークスペース内の相対パスを検証し、正規化して返す。絶対パス・
  * 💡 ワークスペース外・実在するシンボリックリンク経由の外向きは拒否する。
  */
-async function asDiagnosticRelativePath(
+async function asWorkspaceRelativePath(
   entry: RunningExtension,
   value: unknown,
+  label: string,
 ): Promise<string> {
   const root = requireWorkspaceRoot(entry);
   if (
@@ -1215,7 +1312,7 @@ async function asDiagnosticRelativePath(
     path.isAbsolute(value) ||
     /^[a-zA-Z]:[\\/]/.test(value)
   ) {
-    throw new Error("診断情報のパスはワークスペース内の相対パスで指定してください。");
+    throw new Error(`${label}のパスはワークスペース内の相対パスで指定してください。`);
   }
   const normalized = value.split("\\").join("/");
   const segments = normalized.split("/");
@@ -1224,13 +1321,13 @@ async function asDiagnosticRelativePath(
       (segment) => segment === "" || segment === "." || segment === "..",
     )
   ) {
-    throw new Error("診断情報のパスはワークスペース内の相対パスで指定してください。");
+    throw new Error(`${label}のパスはワークスペース内の相対パスで指定してください。`);
   }
   let candidate: string;
   try {
     candidate = assertWorkspacePath(root, normalized);
   } catch {
-    throw new Error("診断情報のパスがワークスペースの外を指しています。");
+    throw new Error(`${label}のパスがワークスペースの外を指しています。`);
   }
   // 💡 実在する場合は実パスでも境界内かを確認する（リンク経由の脱出防止）。
   try {
@@ -1242,7 +1339,7 @@ async function asDiagnosticRelativePath(
       realCandidate !== realRoot &&
       !realCandidate.startsWith(realRoot + path.sep)
     ) {
-      throw new Error("診断情報のパスがワークスペースの外を指しています。");
+      throw new Error(`${label}のパスがワークスペースの外を指しています。`);
     }
   } catch (error) {
     if (
@@ -1251,9 +1348,17 @@ async function asDiagnosticRelativePath(
     ) {
       throw error;
     }
-    // 💡 まだ存在しないファイルへの診断は字句検証だけで通す。
+    // 💡 まだ存在しないファイルへの指定は字句検証だけで通す。
   }
   return normalized;
+}
+
+/** 💡 診断対象の相対パスを検証する。 */
+async function asDiagnosticRelativePath(
+  entry: RunningExtension,
+  value: unknown,
+): Promise<string> {
+  return asWorkspaceRelativePath(entry, value, "診断情報");
 }
 
 function asDiagnosticPosition(value: unknown, label: string): number {
@@ -1338,6 +1443,313 @@ function asDiagnostics(
       code,
     };
   });
+}
+
+/** 💡 自分が登録した言語機能プロバイダーだけを操作できるようにする。 */
+function requireOwnedLanguageProvider(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionLanguageProvider {
+  const provider =
+    typeof id === "string" ? entry.languageProviders.get(id) : undefined;
+  if (provider === undefined) {
+    throw new Error("この拡張が登録した言語機能プロバイダーではありません。");
+  }
+  return provider;
+}
+
+/** 💡 言語機能プロバイダーの現在形を所有ウィンドウへ知らせる。 */
+function notifyLanguageProvidersChange(entry: RunningExtension): void {
+  try {
+    entry.onLanguageProvidersChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      providers: [...entry.languageProviders.values()].map((provider) => ({
+        ...provider,
+        languages: [...provider.languages],
+        triggerCharacters: [...provider.triggerCharacters],
+      })),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/** 💡 言語機能の種類だけを受け付ける（fail-closed）。 */
+function asLanguageProviderKind(
+  value: unknown,
+): ExtensionLanguageProviderKind {
+  if (value !== "completion" && value !== "hover" && value !== "definition") {
+    throw new Error("言語機能の種類が不正です。");
+  }
+  return value;
+}
+
+/** 💡 対象言語IDの一覧を検証する。`*` は全言語を表す。 */
+function asLanguageIds(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_LANGUAGE_IDS_PER_PROVIDER
+  ) {
+    throw new Error(
+      `言語機能の対象言語は1〜${MAX_LANGUAGE_IDS_PER_PROVIDER}件で指定してください。`,
+    );
+  }
+  const languages: string[] = [];
+  for (const language of value) {
+    if (
+      typeof language !== "string" ||
+      (language !== "*" && !LANGUAGE_ID_PATTERN.test(language))
+    ) {
+      throw new Error("言語機能の対象言語が不正です。");
+    }
+    if (!languages.includes(language)) languages.push(language);
+  }
+  return languages;
+}
+
+/** 💡 補完のトリガー文字を検証する。制御文字は受け付けない。 */
+function asTriggerCharacters(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_TRIGGER_CHARACTERS) {
+    throw new Error(
+      `補完のトリガー文字は最大 ${MAX_TRIGGER_CHARACTERS} 件までです。`,
+    );
+  }
+  const triggers: string[] = [];
+  for (const trigger of value) {
+    if (
+      typeof trigger !== "string" ||
+      trigger.length === 0 ||
+      trigger.length > 4 ||
+      /[\u0000-\u001f\u007f]/.test(trigger)
+    ) {
+      throw new Error("補完のトリガー文字が不正です。");
+    }
+    if (!triggers.includes(trigger)) triggers.push(trigger);
+  }
+  return triggers;
+}
+
+// 💡 補完候補の種類。名前でも LSP の数値（1〜25）でも受け付け、
+// 💡 所有ウィンドウへは名前で渡す。未知の種類は text に落とす。
+const COMPLETION_KIND_NAMES = [
+  "text",
+  "method",
+  "function",
+  "constructor",
+  "field",
+  "variable",
+  "class",
+  "interface",
+  "module",
+  "property",
+  "unit",
+  "value",
+  "enum",
+  "keyword",
+  "snippet",
+  "color",
+  "file",
+  "reference",
+  "folder",
+  "enumMember",
+  "constant",
+  "struct",
+  "event",
+  "operator",
+  "typeParameter",
+] as const;
+
+function asCompletionKind(value: unknown): string {
+  if (typeof value === "number" && Number.isInteger(value)) {
+    return COMPLETION_KIND_NAMES[value - 1] ?? "text";
+  }
+  if (
+    typeof value === "string" &&
+    (COMPLETION_KIND_NAMES as readonly string[]).includes(value)
+  ) {
+    return value;
+  }
+  return "text";
+}
+
+/** 💡 補完候補の配列を検証する。件数と表示文字列に上限を設ける。 */
+function asCompletionItems(value: unknown): ExtensionCompletionItem[] {
+  const items =
+    Array.isArray(value)
+      ? value
+      : typeof value === "object" &&
+          value !== null &&
+          Array.isArray((value as { items?: unknown }).items)
+        ? ((value as { items: unknown[] }).items as unknown[])
+        : null;
+  if (items === null || items.length > MAX_COMPLETION_ITEMS_PER_PROVIDER) {
+    throw new Error(
+      `補完候補は最大 ${MAX_COMPLETION_ITEMS_PER_PROVIDER} 件までです。`,
+    );
+  }
+  return items.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("補完候補には label が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    if (typeof record.label !== "string") {
+      throw new Error("補完候補には label が必要です。");
+    }
+    const label = sanitizeStatusBarText(
+      record.label,
+      MAX_COMPLETION_LABEL_CHARS,
+    ).trim();
+    if (label === "") {
+      throw new Error("補完候補には label が必要です。");
+    }
+    for (const field of [
+      "detail",
+      "documentation",
+      "insertText",
+      "filterText",
+      "sortText",
+    ]) {
+      if (record[field] !== undefined && typeof record[field] !== "string") {
+        throw new Error(`補完候補の ${field} が不正です。`);
+      }
+    }
+    return {
+      label,
+      kind: asCompletionKind(record.kind),
+      detail: sanitizeStatusBarText(
+        record.detail,
+        MAX_COMPLETION_DETAIL_CHARS,
+      ),
+      documentation: sanitizeOutputText(record.documentation ?? "").slice(
+        0,
+        MAX_COMPLETION_DOCUMENTATION_CHARS,
+      ),
+      insertText:
+        record.insertText === undefined
+          ? label
+          : sanitizeOutputText(record.insertText).slice(
+              0,
+              MAX_COMPLETION_INSERT_CHARS,
+            ),
+      filterText: sanitizeStatusBarText(
+        record.filterText ?? label,
+        MAX_COMPLETION_LABEL_CHARS,
+      ),
+      sortText: sanitizeStatusBarText(
+        record.sortText ?? label,
+        MAX_COMPLETION_LABEL_CHARS,
+      ),
+    };
+  });
+}
+
+/** 💡 ホバーの範囲を検証する。範囲が無ければ null。 */
+function asLanguageRange(
+  value: unknown,
+): ExtensionHover["range"] {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object") {
+    throw new Error("言語機能の範囲が不正です。");
+  }
+  const record = value as Record<string, unknown>;
+  if (
+    (record.startLine ?? record.line) === undefined ||
+    (record.startColumn ?? record.column) === undefined
+  ) {
+    throw new Error("言語機能の範囲には line と column が必要です。");
+  }
+  const startLine = asDiagnosticPosition(record.startLine ?? record.line, "line");
+  const startColumn = asDiagnosticPosition(
+    record.startColumn ?? record.column,
+    "column",
+  );
+  const endLine =
+    record.endLine === undefined
+      ? startLine
+      : asDiagnosticPosition(record.endLine, "endLine");
+  const endColumn =
+    record.endColumn === undefined
+      ? startColumn
+      : asDiagnosticPosition(record.endColumn, "endColumn");
+  if (endLine < startLine || (endLine === startLine && endColumn < startColumn)) {
+    throw new Error("言語機能の範囲が不正です。");
+  }
+  return { startLine, startColumn, endLine, endColumn };
+}
+
+/** 💡 ホバーの戻り値を検証する。文字列・配列・オブジェクトを受け付ける。 */
+function asHover(value: unknown): ExtensionHover | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") {
+    const contents = sanitizeOutputText(value)
+      .slice(0, MAX_HOVER_CONTENTS_CHARS)
+      .trim();
+    return contents === "" ? null : { contents, range: null };
+  }
+  if (typeof value !== "object") {
+    throw new Error("ホバーの戻り値が不正です。");
+  }
+  const record = value as Record<string, unknown>;
+  const raw = record.contents;
+  const parts =
+    typeof raw === "string"
+      ? [raw]
+      : Array.isArray(raw) &&
+          raw.every((part) => typeof part === "string")
+        ? (raw as string[])
+        : null;
+  if (parts === null) {
+    throw new Error("ホバーの contents が不正です。");
+  }
+  const contents = sanitizeOutputText(parts.join("\n\n"))
+    .slice(0, MAX_HOVER_CONTENTS_CHARS)
+    .trim();
+  if (contents === "") return null;
+  return { contents, range: asLanguageRange(record.range) };
+}
+
+/**
+ * 💡 定義位置の配列を検証する。ワークスペース外のパスは
+ * 💡 1件でも含まれていれば全体を拒否する（fail-closed）。
+ */
+async function asDefinitionLocations(
+  entry: RunningExtension,
+  value: unknown,
+): Promise<ExtensionDefinitionLocation[]> {
+  if (value === null || value === undefined) return [];
+  const items = Array.isArray(value) ? value : [value];
+  if (items.length > MAX_DEFINITIONS_PER_PROVIDER) {
+    throw new Error(
+      `定義位置は最大 ${MAX_DEFINITIONS_PER_PROVIDER} 件までです。`,
+    );
+  }
+  const locations: ExtensionDefinitionLocation[] = [];
+  for (const item of items) {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("定義位置には relativePath が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    const relativePath = await asWorkspaceRelativePath(
+      entry,
+      record.relativePath,
+      "定義位置",
+    );
+    const range = asLanguageRange(record);
+    if (range === null) {
+      throw new Error("定義位置には line が必要です。");
+    }
+    locations.push({
+      relativePath,
+      line: range.startLine,
+      column: range.startColumn,
+      endLine: range.endLine,
+      endColumn: range.endColumn,
+    });
+  }
+  return locations;
 }
 
 /** 💡 クイックピック候補を検証する。value は単純な値だけ受け付ける。 */
@@ -1573,6 +1985,11 @@ function cleanupEntryResources(entry: RunningExtension): void {
   }
   entry.eventSubscriptions.clear();
   entry.fileWatchers.clear();
+  if (entry.languageProviders.size > 0) {
+    entry.languageProviders.clear();
+    notifyLanguageProvidersChange(entry);
+  }
+  entry.languageRequestTimes = [];
   entry.searchTimes = [];
   const services = entry.services;
   if (services !== null) {
@@ -2466,6 +2883,34 @@ async function handleApiCall(
       notifyDiagnosticsChange(entry);
       return true;
     }
+    case "languages.registerProvider": {
+      requireCapability(entry, "languages");
+      requireWorkspaceRoot(entry);
+      if (
+        entry.languageProviders.size >= MAX_LANGUAGE_PROVIDERS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `言語機能プロバイダーは拡張ごとに最大 ${MAX_LANGUAGE_PROVIDERS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const provider: ExtensionLanguageProvider = {
+        id: `language-${entry.nextLanguageProviderId}`,
+        kind: asLanguageProviderKind(args.kind),
+        languages: asLanguageIds(args.languages),
+        triggerCharacters: asTriggerCharacters(args.triggerCharacters),
+      };
+      entry.nextLanguageProviderId += 1;
+      entry.languageProviders.set(provider.id, provider);
+      notifyLanguageProvidersChange(entry);
+      return { ...provider };
+    }
+    case "languages.disposeProvider": {
+      requireCapability(entry, "languages");
+      const provider = requireOwnedLanguageProvider(entry, args.id);
+      entry.languageProviders.delete(provider.id);
+      notifyLanguageProvidersChange(entry);
+      return true;
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -2615,6 +3060,9 @@ export async function startExtension(options: {
   onWebviewChange?: (change: ExtensionWebviewChange) => void;
   onWebviewMessage?: (message: ExtensionWebviewMessage) => void;
   onDiagnosticsChange?: (change: ExtensionDiagnosticsChange) => void;
+  onLanguageProvidersChange?: (
+    change: ExtensionLanguageProvidersChange,
+  ) => void;
   services?: ExtensionHostServices;
   storage?: ExtensionStorage;
 }): Promise<ExtensionHostState> {
@@ -2656,6 +3104,9 @@ export async function startExtension(options: {
     nextDiagnosticsId: 1,
     fileWatchers: new Map(),
     nextFileWatcherId: 1,
+    languageProviders: new Map(),
+    nextLanguageProviderId: 1,
+    languageRequestTimes: [],
     searchTimes: [],
     services: options.services ?? null,
     storage: options.storage ?? null,
@@ -2674,6 +3125,8 @@ export async function startExtension(options: {
     onWebviewChange: options.onWebviewChange ?? (() => {}),
     onWebviewMessage: options.onWebviewMessage ?? (() => {}),
     onDiagnosticsChange: options.onDiagnosticsChange ?? (() => {}),
+    onLanguageProvidersChange:
+      options.onLanguageProvidersChange ?? (() => {}),
     pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
@@ -2728,7 +3181,10 @@ export async function startExtension(options: {
       );
       return;
     }
-    if (raw.type === "invokeResult" && typeof raw.requestId === "number") {
+    if (
+      (raw.type === "invokeResult" || raw.type === "languageResult") &&
+      typeof raw.requestId === "number"
+    ) {
       const pending = entry.pendingInvokes.get(raw.requestId);
       if (!pending) return;
       entry.pendingInvokes.delete(raw.requestId);
@@ -2741,7 +3197,7 @@ export async function startExtension(options: {
         }
       } else {
         pending.reject(
-          new Error(raw.error ?? "コマンドの実行に失敗しました。"),
+          new Error(raw.error ?? "拡張の実行に失敗しました。"),
         );
       }
     }
@@ -3088,6 +3544,137 @@ export async function resolveNotification(
   return false;
 }
 
+/**
+ * 💡 所有ウィンドウの拡張が登録した言語機能を呼び、結果を集約する。
+ * 💡 対象は `languages` 権限を宣言し、言語IDに合うプロバイダーだけ。
+ * 💡 要求は相対パス・現在行・単語だけに絞り、頻度と応答時間に
+ * 💡 上限を設ける。失敗したプロバイダーは結果から外して進む。
+ */
+export async function invokeLanguageProviders(
+  ownerId: number,
+  kind: ExtensionLanguageProviderKind,
+  request: ExtensionLanguageRequest,
+): Promise<ExtensionLanguageResult> {
+  const empty: ExtensionLanguageResult = {
+    completions: [],
+    hovers: [],
+    definitions: [],
+  };
+  if (
+    !LANGUAGE_ID_PATTERN.test(request.languageId) ||
+    request.relativePath === "" ||
+    request.relativePath.length > MAX_PATH_CHARS ||
+    path.isAbsolute(request.relativePath) ||
+    /^[a-zA-Z]:[\\/]/.test(request.relativePath) ||
+    request.relativePath.split("/").includes("..") ||
+    !Number.isInteger(request.line) ||
+    request.line < 1 ||
+    request.line > MAX_DIAGNOSTIC_POSITION ||
+    !Number.isInteger(request.column) ||
+    request.column < 1 ||
+    request.column > MAX_DIAGNOSTIC_POSITION
+  ) {
+    return empty;
+  }
+  const bounded: ExtensionLanguageRequest = {
+    languageId: request.languageId,
+    relativePath: request.relativePath,
+    line: request.line,
+    column: request.column,
+    word: sanitizeStatusBarText(request.word, MAX_LANGUAGE_WORD_CHARS),
+    lineText: sanitizeOutputText(request.lineText).slice(
+      0,
+      MAX_LANGUAGE_LINE_CHARS,
+    ),
+  };
+  const targets: {
+    entry: RunningExtension;
+    provider: ExtensionLanguageProvider;
+  }[] = [];
+  const now = Date.now();
+  for (const entry of running.values()) {
+    if (
+      entry.ownerId !== ownerId ||
+      !entry.ready ||
+      !entry.info.capabilities.includes("languages")
+    ) {
+      continue;
+    }
+    const matched = [...entry.languageProviders.values()].filter(
+      (provider) =>
+        provider.kind === kind &&
+        (provider.languages.includes("*") ||
+          provider.languages.includes(bounded.languageId)),
+    );
+    if (matched.length === 0) continue;
+    entry.languageRequestTimes = entry.languageRequestTimes.filter(
+      (time) => now - time < LANGUAGE_REQUEST_WINDOW_MS,
+    );
+    if (
+      entry.languageRequestTimes.length >= MAX_LANGUAGE_REQUESTS_PER_WINDOW
+    ) {
+      continue;
+    }
+    entry.languageRequestTimes.push(now);
+    for (const provider of matched) targets.push({ entry, provider });
+  }
+  const results = await Promise.all(
+    targets.map(async ({ entry, provider }) => {
+      try {
+        const raw = await new Promise<unknown>((resolve, reject) => {
+          const requestId = entry.nextRequestId;
+          entry.nextRequestId += 1;
+          const timer = setTimeout(() => {
+            entry.pendingInvokes.delete(requestId);
+            reject(new Error("言語機能の応答がタイムアウトしました。"));
+          }, LANGUAGE_REQUEST_TIMEOUT_MS);
+          entry.pendingInvokes.set(requestId, { resolve, reject, timer });
+          try {
+            entry.child.send({
+              type: "languageRequest",
+              requestId,
+              providerId: provider.id,
+              kind,
+              requestJson: JSON.stringify(bounded),
+            });
+          } catch (error) {
+            entry.pendingInvokes.delete(requestId);
+            clearTimeout(timer);
+            reject(
+              error instanceof Error ? error : new Error(String(error)),
+            );
+          }
+        });
+        if (kind === "completion") {
+          return { completions: asCompletionItems(raw) };
+        }
+        if (kind === "hover") {
+          const hover = asHover(raw);
+          return { hovers: hover === null ? [] : [hover] };
+        }
+        return {
+          definitions: await asDefinitionLocations(entry, raw),
+        };
+      } catch (error) {
+        pushLog(
+          entry,
+          `言語機能（${kind}）に失敗しました: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return {};
+      }
+    }),
+  );
+  for (const result of results) {
+    if (result.completions) empty.completions.push(...result.completions);
+    if (result.hovers) empty.hovers.push(...result.hovers);
+    if (result.definitions) empty.definitions.push(...result.definitions);
+  }
+  empty.completions = empty.completions.slice(0, MAX_COMPLETION_ITEMS_TOTAL);
+  return empty;
+}
+
 /** 💡 拡張の現在の実行状態を返す。 */
 export function stateOf(key: string, enabled: boolean): ExtensionHostState {
   const entry = running.get(key);
@@ -3124,6 +3711,13 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
       ? [...entry.fileWatchers.values()].map((watcher) => ({
           id: watcher.id,
           pattern: watcher.pattern,
+        }))
+      : [],
+    languageProviders: entry
+      ? [...entry.languageProviders.values()].map((provider) => ({
+          ...provider,
+          languages: [...provider.languages],
+          triggerCharacters: [...provider.triggerCharacters],
         }))
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],

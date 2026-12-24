@@ -34,6 +34,13 @@ type HostMessage =
       kind: string;
       relativePath: string;
     }
+  | {
+      type: "languageRequest";
+      requestId: number;
+      providerId: string;
+      kind: string;
+      requestJson: string;
+    }
   | { type: "deactivate" }
   | {
       type: "apiResponse";
@@ -59,6 +66,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
   const progressTasks = new Map();
   const webviewHandlers = new Map();
   const watcherHandlers = new Map();
+  const languageHandlers = new Map();
   const timers = new Map();
   let nextTimerId = 1;
 
@@ -777,6 +785,84 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     });
   };
 
+  const normalizeLanguageSelector = (selector) => {
+    const entries = Array.isArray(selector) ? selector : [selector];
+    const languages = entries.map((entry) => {
+      const language =
+        typeof entry === "string"
+          ? entry
+          : entry && typeof entry === "object"
+            ? entry.language
+            : undefined;
+      if (typeof language !== "string" || language === "") {
+        throw new Error(
+          "言語機能の対象は言語IDの文字列か { language } で指定してください。",
+        );
+      }
+      return language;
+    });
+    if (languages.length === 0) {
+      throw new Error("言語機能の対象言語を指定してください。");
+    }
+    return languages;
+  };
+
+  const registerLanguageProvider = (kind, selector, provider, options) => {
+    requireCapability("languages");
+    const method =
+      kind === "completion"
+        ? "provideCompletionItems"
+        : kind === "hover"
+          ? "provideHover"
+          : "provideDefinition";
+    const handler =
+      typeof provider === "function"
+        ? provider
+        : provider && typeof provider === "object"
+          ? provider[method]
+          : undefined;
+    if (typeof handler !== "function") {
+      throw new Error(
+        "言語機能プロバイダーには " + method + " 関数が必要です。",
+      );
+    }
+    const languages = normalizeLanguageSelector(selector);
+    const opts =
+      options && typeof options === "object" ? options : {};
+    const triggerCharacters =
+      opts.triggerCharacters ??
+      (provider && typeof provider === "object"
+        ? provider.triggerCharacters
+        : undefined) ??
+      [];
+    if (!Array.isArray(triggerCharacters)) {
+      throw new Error("補完のトリガー文字は配列で指定してください。");
+    }
+    const registration = (async () => {
+      const info = await callApi("languages.registerProvider", {
+        kind,
+        languages,
+        triggerCharacters: triggerCharacters.map(String),
+      });
+      let disposed = false;
+      languageHandlers.set(info.id, handler);
+      return Object.freeze({
+        id: info.id,
+        dispose: async () => {
+          requireCapability("languages");
+          if (disposed) return false;
+          disposed = true;
+          languageHandlers.delete(info.id);
+          return callApi("languages.disposeProvider", { id: info.id });
+        },
+      });
+    })();
+    // 💡 activate 中に await されなくても、登録が Main へ届いてから
+    // 💡 ready にする。
+    pendingRegistrations.push(registration.catch(() => {}));
+    return registration;
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -902,8 +988,41 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         Information: "information",
         Hint: "hint",
       }),
+      CompletionItemKind: Object.freeze({
+        Text: "text",
+        Method: "method",
+        Function: "function",
+        Constructor: "constructor",
+        Field: "field",
+        Variable: "variable",
+        Class: "class",
+        Interface: "interface",
+        Module: "module",
+        Property: "property",
+        Unit: "unit",
+        Value: "value",
+        Enum: "enum",
+        Keyword: "keyword",
+        Snippet: "snippet",
+        Color: "color",
+        File: "file",
+        Reference: "reference",
+        Folder: "folder",
+        EnumMember: "enumMember",
+        Constant: "constant",
+        Struct: "struct",
+        Event: "event",
+        Operator: "operator",
+        TypeParameter: "typeParameter",
+      }),
       createDiagnosticCollection: (name) =>
         createDiagnosticCollection(name),
+      registerCompletionItemProvider: (selector, provider, options) =>
+        registerLanguageProvider("completion", selector, provider, options),
+      registerHoverProvider: (selector, provider) =>
+        registerLanguageProvider("hover", selector, provider),
+      registerDefinitionProvider: (selector, provider) =>
+        registerLanguageProvider("definition", selector, provider),
     }),
     debug: Object.freeze({
       startDebugging: (relativePath, breakpoints) => {
@@ -1182,6 +1301,26 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       progressTasks.clear();
       webviewHandlers.clear();
       watcherHandlers.clear();
+      languageHandlers.clear();
+    },
+    dispatchLanguageRequest: async (providerId, requestJson) => {
+      const handler = languageHandlers.get(providerId);
+      if (!handler) {
+        throw new Error("言語機能プロバイダーが登録されていません。");
+      }
+      const request = JSON.parse(requestJson);
+      const document = Object.freeze({
+        relativePath: request.relativePath,
+        languageId: request.languageId,
+        lineText: request.lineText,
+        word: request.word,
+      });
+      const position = Object.freeze({
+        line: request.line,
+        column: request.column,
+      });
+      const result = await handler(document, position);
+      return JSON.stringify(result ?? null);
     },
     invoke: async (command, argsJson) => {
       const handler = handlers.get(command);
@@ -1209,6 +1348,10 @@ type BootstrapResult = {
     relativePath: string,
   ) => void;
   invoke: (command: string, argsJson: string) => Promise<string>;
+  dispatchLanguageRequest: (
+    providerId: string,
+    requestJson: string,
+  ) => Promise<string>;
 };
 
 let bootstrap: BootstrapResult | null = null;
@@ -1320,6 +1463,40 @@ process.on("message", (message: HostMessage) => {
   }
   if (message.type === "webviewMessage") {
     bootstrap?.dispatchWebviewMessage(message.panelId, message.messageJson);
+    return;
+  }
+  if (message.type === "languageRequest") {
+    const current = bootstrap;
+    if (current === null) {
+      send({
+        type: "languageResult",
+        requestId: message.requestId,
+        ok: false,
+        resultJson: "null",
+        error: "拡張が起動していません。",
+      });
+      return;
+    }
+    current
+      .dispatchLanguageRequest(message.providerId, message.requestJson)
+      .then(
+        (resultJson) =>
+          send({
+            type: "languageResult",
+            requestId: message.requestId,
+            ok: true,
+            resultJson,
+            error: null,
+          }),
+        (error: unknown) =>
+          send({
+            type: "languageResult",
+            requestId: message.requestId,
+            ok: false,
+            resultJson: "null",
+            error: errorText(error),
+          }),
+      );
     return;
   }
   if (message.type === "invoke") {

@@ -28,6 +28,7 @@ import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { TasksPanel } from "./components/TasksPanel.tsx";
 import { TerminalPanel } from "./components/TerminalPanel.tsx";
 import {
+  extensionCompletionKind,
   isDebuggablePath,
   isLspLanguagePath,
   languageForPath,
@@ -212,6 +213,20 @@ export default function App() {
   const debugActiveRef = useRef(false);
   const lspTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const lspProvidersRegisteredRef = useRef(false);
+  // 🧩 拡張が登録した言語機能（拡張キーごと）と、Monaco への登録。
+  const extensionLanguageProvidersRef = useRef(
+    new Map<
+      string,
+      Parameters<
+        Parameters<
+          typeof window.touwa.extensions.onLanguageProvidersChange
+        >[0]
+      >[0]["providers"]
+    >(),
+  );
+  const extensionLanguageDisposablesRef = useRef<{ dispose: () => void }[]>(
+    [],
+  );
 
   const currentTab = activeTab(groups);
   const unsavedCount = groups.groups
@@ -538,6 +553,37 @@ export default function App() {
       if (lspProvidersRegisteredRef.current) return;
       lspProvidersRegisteredRef.current = true;
 
+      // 🧩 定義へ移動で別ファイルを開くときは、タブとして開く。
+      // 💡 モデルURIは相対パスそのものなので、そのまま開ける。
+      monaco.editor.registerEditorOpener({
+        openCodeEditor: (_source, resource, selectionOrPosition) => {
+          const relativePath = decodeURIComponent(
+            resource.path.replace(/^\//, ""),
+          );
+          if (
+            relativePath === "" ||
+            relativePath.startsWith("../") ||
+            relativePath.includes("/../")
+          ) {
+            return false;
+          }
+          const position =
+            selectionOrPosition && "startLineNumber" in selectionOrPosition
+              ? {
+                  line: selectionOrPosition.startLineNumber,
+                  column: selectionOrPosition.startColumn,
+                }
+              : selectionOrPosition && "lineNumber" in selectionOrPosition
+                ? {
+                    line: selectionOrPosition.lineNumber,
+                    column: selectionOrPosition.column,
+                  }
+                : { line: 1, column: 1 };
+          void openFile(relativePath, position.line, position.column);
+          return true;
+        },
+      });
+
       // 🎨 Monaco's built-in TypeScript/JavaScript intelligence is
       // turned off so the workspace language server is the single
       // source of completions, hovers and signature help.
@@ -678,8 +724,174 @@ export default function App() {
         });
       }
     },
-    [lspSyncNow, pathForModel],
+    [lspSyncNow, openFile, pathForModel],
   );
+
+  // 🧩 拡張の言語機能を Monaco へ登録し直す。プロバイダーの増減で
+  // 💡 トリガー文字も変わるため、毎回作り直す。要求は相対パス・
+  // 💡 現在行・単語だけを Main へ渡し、結果の検証は Main が行う。
+  const syncExtensionLanguageProviders = useCallback((): void => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    for (const disposable of extensionLanguageDisposablesRef.current) {
+      disposable.dispose();
+    }
+    extensionLanguageDisposablesRef.current = [];
+    const providers = [
+      ...extensionLanguageProvidersRef.current.values(),
+    ].flat();
+    if (providers.length === 0) return;
+    const knownLanguages = [
+      "typescript",
+      "javascript",
+      "json",
+      "css",
+      "html",
+      "markdown",
+      "python",
+      "rust",
+      "go",
+      "yaml",
+      "xml",
+      "shell",
+      "sql",
+      "plaintext",
+    ];
+    const languages = new Set<string>();
+    for (const provider of providers) {
+      for (const language of provider.languages) {
+        if (language === "*") {
+          for (const known of knownLanguages) languages.add(known);
+        } else {
+          languages.add(language);
+        }
+      }
+    }
+    const requestFor = (
+      model: Monaco.editor.ITextModel,
+      position: Monaco.Position,
+      languageId: string,
+    ) => {
+      const relativePath = pathForModel(model);
+      if (relativePath === null) return null;
+      return {
+        languageId,
+        relativePath,
+        line: position.lineNumber,
+        column: position.column,
+        word: model.getWordAtPosition(position)?.word ?? "",
+        lineText: model.getLineContent(position.lineNumber).slice(0, 1024),
+      };
+    };
+    for (const language of languages) {
+      const forLanguage = providers.filter(
+        (provider) =>
+          provider.languages.includes("*") ||
+          provider.languages.includes(language),
+      );
+      if (forLanguage.some((provider) => provider.kind === "completion")) {
+        const triggerCharacters = [
+          ...new Set(
+            forLanguage
+              .filter((provider) => provider.kind === "completion")
+              .flatMap((provider) => provider.triggerCharacters),
+          ),
+        ];
+        extensionLanguageDisposablesRef.current.push(
+          monaco.languages.registerCompletionItemProvider(language, {
+            triggerCharacters,
+            provideCompletionItems: async (model, position) => {
+              const request = requestFor(model, position, language);
+              if (request === null) return { suggestions: [] };
+              const result = await window.touwa.extensions
+                .languageRequest("completion", request)
+                .catch(() => null);
+              if (result === null) return { suggestions: [] };
+              const word = model.getWordUntilPosition(position);
+              const range = {
+                startLineNumber: position.lineNumber,
+                startColumn: word.startColumn,
+                endLineNumber: position.lineNumber,
+                endColumn: word.endColumn,
+              };
+              return {
+                suggestions: result.completions.map((item) => ({
+                  label: item.label,
+                  kind: extensionCompletionKind(
+                    item.kind,
+                  ) as Monaco.languages.CompletionItemKind,
+                  detail: item.detail,
+                  documentation: item.documentation,
+                  insertText: item.insertText,
+                  filterText: item.filterText,
+                  sortText: item.sortText,
+                  range,
+                })),
+                incomplete: true,
+              };
+            },
+          }),
+        );
+      }
+      if (forLanguage.some((provider) => provider.kind === "hover")) {
+        extensionLanguageDisposablesRef.current.push(
+          monaco.languages.registerHoverProvider(language, {
+            provideHover: async (model, position) => {
+              const request = requestFor(model, position, language);
+              if (request === null) return null;
+              const result = await window.touwa.extensions
+                .languageRequest("hover", request)
+                .catch(() => null);
+              if (result === null || result.hovers.length === 0) {
+                return null;
+              }
+              const range = result.hovers.find(
+                (hover) => hover.range !== null,
+              )?.range;
+              return {
+                contents: result.hovers.map((hover) => ({
+                  value: hover.contents,
+                })),
+                range: range
+                  ? new monaco.Range(
+                      range.startLine,
+                      range.startColumn,
+                      range.endLine,
+                      range.endColumn,
+                    )
+                  : undefined,
+              };
+            },
+          }),
+        );
+      }
+      if (forLanguage.some((provider) => provider.kind === "definition")) {
+        extensionLanguageDisposablesRef.current.push(
+          monaco.languages.registerDefinitionProvider(language, {
+            provideDefinition: async (model, position) => {
+              const request = requestFor(model, position, language);
+              if (request === null) return null;
+              const result = await window.touwa.extensions
+                .languageRequest("definition", request)
+                .catch(() => null);
+              if (result === null || result.definitions.length === 0) {
+                return null;
+              }
+              return result.definitions.map((location) => ({
+                uri: monaco.Uri.parse(location.relativePath),
+                range: new monaco.Range(
+                  location.line,
+                  location.column,
+                  location.endLine,
+                  location.endColumn,
+                ),
+              }));
+            },
+          }),
+        );
+      }
+    }
+  }, [pathForModel]);
 
   // 🐛 Breakpoints and decorations
 
@@ -798,6 +1010,38 @@ export default function App() {
     [],
   );
 
+  useEffect(
+    () =>
+      window.touwa.extensions.onLanguageProvidersChange((change) => {
+        const key = `${change.scope}:${change.extensionId}`;
+        if (change.providers.length === 0) {
+          extensionLanguageProvidersRef.current.delete(key);
+        } else {
+          extensionLanguageProvidersRef.current.set(key, change.providers);
+        }
+        syncExtensionLanguageProviders();
+      }),
+    [syncExtensionLanguageProviders],
+  );
+
+  // 🧩 有効化済み拡張を起動し、登録済みの言語機能を取り込む。
+  useEffect(() => {
+    void window.touwa.extensions
+      .list()
+      .then((result) => {
+        for (const extension of result.extensions) {
+          if (extension.host.languageProviders.length > 0) {
+            extensionLanguageProvidersRef.current.set(
+              `${extension.scope}:${extension.id}`,
+              extension.host.languageProviders,
+            );
+          }
+        }
+        syncExtensionLanguageProviders();
+      })
+      .catch(() => undefined);
+  }, [syncExtensionLanguageProviders]);
+
   // 🖱️ Editor wiring
 
   const applyPendingJump = useCallback((groupId: string): void => {
@@ -828,6 +1072,7 @@ export default function App() {
         editorsRef.current.set(groupId, editor);
         monacoRef.current = monaco;
         registerLspProviders(monaco);
+        syncExtensionLanguageProviders();
         editor.onDidChangeCursorPosition((event) => {
           setCursor(
             `Ln ${event.position.lineNumber}, Col ${event.position.column}`,
@@ -860,6 +1105,7 @@ export default function App() {
       },
     [
       registerLspProviders,
+      syncExtensionLanguageProviders,
       toggleBreakpoint,
       refreshDecorations,
       applyPendingJump,

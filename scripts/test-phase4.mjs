@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.9.0");
+  assert.equal(EXTENSION_API_VERSION, "1.10.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -186,6 +186,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "diagnostics",
       "workspace.watch",
       "workspace.search",
+      "languages",
     ],
   );
   assert.deepEqual(
@@ -242,6 +243,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workspace.watch", "workspace.search"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.10.0",
+    ).map((capability) => capability.id),
+    ["languages"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -276,7 +283,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.9\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.10\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -478,6 +485,7 @@ import {
   emitExtensionEvent,
   extensionStartBlocker,
   invokeExtensionCommand,
+  invokeLanguageProviders,
   invokeStatusBarItem,
   invokeTreeItem,
   loadEnabledExtensions,
@@ -2517,5 +2525,215 @@ test("file watcher and search are capability gated", async () => {
     );
   } finally {
     stopExtension("user", "nowatch-ext");
+  }
+});
+
+// 🧩 言語機能は対象言語に合うプロバイダーだけを呼び、結果を検証する。
+test("language providers serve completion, hover and definition", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.writeFileSync(path.join(base, "src", "main.ts"), "const needle = 1;\n");
+  fs.writeFileSync(path.join(base, "src", "defs.ts"), "export const needle = 2;\n");
+  const manifest = {
+    name: "lang-ext",
+    version: "1.0.0",
+    apiVersion: "^1.10.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "lang.dispose", title: "Dispose" }],
+    },
+    capabilities: ["commands", "languages"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let completion = null;
+     exports.activate = async () => {
+       completion = await touwa.languages.registerCompletionItemProvider(
+         "typescript",
+         {
+           provideCompletionItems: (document, position) => [
+             {
+               label: "needleValue",
+               kind: touwa.languages.CompletionItemKind.Variable,
+               detail: document.relativePath + ":" + position.line,
+               insertText: "needleValue",
+             },
+             { label: document.word + "Helper", kind: 3 },
+           ],
+         },
+         { triggerCharacters: ["."] },
+       );
+       await touwa.languages.registerHoverProvider(
+         { language: "typescript" },
+         {
+           provideHover: (document) => ({
+             contents: ["**" + document.word + "**", document.lineText],
+             range: { line: 1, column: 7, endLine: 1, endColumn: 13 },
+           }),
+         },
+       );
+       await touwa.languages.registerDefinitionProvider("typescript", {
+         provideDefinition: () => [
+           { relativePath: "src/defs.ts", line: 1, column: 14 },
+         ],
+       });
+       await touwa.languages.registerDefinitionProvider("python", {
+         provideDefinition: () => [
+           { relativePath: "../outside.py", line: 1, column: 1 },
+         ],
+       });
+       touwa.commands.registerCommand("lang.dispose", async () => {
+         await completion.dispose();
+         return "disposed";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "lang-ext",
+    "1.17.0",
+  );
+  const snapshots = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 65,
+    onNotification: () => {},
+    onLanguageProvidersChange: (change) => snapshots.push(change),
+  });
+  const request = {
+    languageId: "typescript",
+    relativePath: "src/main.ts",
+    line: 1,
+    column: 13,
+    word: "needle",
+    lineText: "const needle = 1;",
+  };
+  try {
+    assert.equal(state.languageProviders.length, 4);
+    assert.deepEqual(state.languageProviders[0].triggerCharacters, ["."]);
+    const completion = await invokeLanguageProviders(
+      65,
+      "completion",
+      request,
+    );
+    assert.deepEqual(
+      completion.completions.map((item) => item.label),
+      ["needleValue", "needleHelper"],
+    );
+    assert.equal(completion.completions[0].kind, "variable");
+    assert.equal(completion.completions[0].detail, "src/main.ts:1");
+    assert.equal(completion.completions[1].kind, "function");
+    const hover = await invokeLanguageProviders(65, "hover", request);
+    assert.equal(hover.hovers.length, 1);
+    assert.match(hover.hovers[0].contents, /\*\*needle\*\*/);
+    assert.equal(hover.hovers[0].range.endColumn, 13);
+    const definition = await invokeLanguageProviders(
+      65,
+      "definition",
+      request,
+    );
+    assert.deepEqual(definition.definitions, [
+      {
+        relativePath: "src/defs.ts",
+        line: 1,
+        column: 14,
+        endLine: 1,
+        endColumn: 14,
+      },
+    ]);
+    // 💡 対象外の言語と別ウィンドウでは呼ばれない。
+    assert.deepEqual(
+      (
+        await invokeLanguageProviders(65, "completion", {
+          ...request,
+          languageId: "rust",
+        })
+      ).completions,
+      [],
+    );
+    assert.deepEqual(
+      (await invokeLanguageProviders(99, "completion", request))
+        .completions,
+      [],
+    );
+    // 💡 ワークスペース外を指す定義は拒否され、結果に入らない。
+    assert.deepEqual(
+      (
+        await invokeLanguageProviders(65, "definition", {
+          ...request,
+          languageId: "python",
+          relativePath: "src/main.py",
+        })
+      ).definitions,
+      [],
+    );
+    // 💡 破棄したプロバイダーは呼ばれない。
+    assert.equal(
+      await invokeExtensionCommand("user", "lang-ext", "lang.dispose"),
+      "disposed",
+    );
+    assert.deepEqual(
+      (await invokeLanguageProviders(65, "completion", request))
+        .completions,
+      [],
+    );
+    assert.equal(snapshots.at(-1).providers.length, 3);
+  } finally {
+    stopExtension("user", "lang-ext");
+  }
+  // 💡 無効化でプロバイダーは消える。
+  assert.deepEqual(snapshots.at(-1).providers, []);
+});
+
+test("language providers are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nolang-ext",
+    version: "1.0.0",
+    apiVersion: "^1.10.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "nolang.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nolang.build", async () => {
+         await touwa.languages.registerHoverProvider("typescript", {
+           provideHover: () => "hover",
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nolang-ext",
+    "1.17.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 66,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nolang-ext", "nolang.build"),
+      /languages/,
+    );
+  } finally {
+    stopExtension("user", "nolang-ext");
   }
 });

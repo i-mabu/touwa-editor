@@ -162,6 +162,7 @@ export type ExtensionHostState = {
   webviewPanels: ExtensionWebviewPanel[];
   diagnosticCollections: ExtensionDiagnosticCollection[];
   fileWatchers: { id: string; pattern: string }[];
+  languageProviders: ExtensionLanguageProvider[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -289,6 +290,56 @@ export type ExtensionDiagnosticsChange = {
   extensionId: string;
   scope: "user" | "workspace";
   collections: ExtensionDiagnosticCollection[];
+};
+
+export type ExtensionLanguageProvider = {
+  id: string;
+  kind: "completion" | "hover" | "definition";
+  languages: string[];
+  triggerCharacters: string[];
+};
+
+export type ExtensionLanguageProvidersChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  providers: ExtensionLanguageProvider[];
+};
+
+export type ExtensionLanguageRequest = {
+  languageId: string;
+  relativePath: string;
+  line: number;
+  column: number;
+  word: string;
+  lineText: string;
+};
+
+export type ExtensionLanguageResult = {
+  completions: {
+    label: string;
+    kind: string;
+    detail: string;
+    documentation: string;
+    insertText: string;
+    filterText: string;
+    sortText: string;
+  }[];
+  hovers: {
+    contents: string;
+    range: {
+      startLine: number;
+      startColumn: number;
+      endLine: number;
+      endColumn: number;
+    } | null;
+  }[];
+  definitions: {
+    relativePath: string;
+    line: number;
+    column: number;
+    endLine: number;
+    endColumn: number;
+  }[];
 };
 
 export type ExtensionNotification = {
@@ -583,6 +634,15 @@ const api = {
     onDiagnosticsChange: (
       callback: (event: ExtensionDiagnosticsChange) => void,
     ): (() => void) => subscribe("extensions:diagnostics", callback),
+    onLanguageProvidersChange: (
+      callback: (event: ExtensionLanguageProvidersChange) => void,
+    ): (() => void) =>
+      subscribe("extensions:languageProviders", callback),
+    languageRequest: (
+      kind: "completion" | "hover" | "definition",
+      request: ExtensionLanguageRequest,
+    ): Promise<ExtensionLanguageResult> =>
+      ipcRenderer.invoke("extensions:languageRequest", kind, request),
     notificationResult: (
       notificationId: number,
       actionIndex: number | null,

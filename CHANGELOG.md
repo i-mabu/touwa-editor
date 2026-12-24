@@ -2,6 +2,20 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.17.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.10.0`）: `languages` 権限に対応する `touwa.languages.registerCompletionItemProvider(selector, provider, options)` / `registerHoverProvider(selector, provider)` / `registerDefinitionProvider(selector, provider)` を追加。`selector` は言語IDの文字列・`{ language }`・その配列（`"*"` は全言語）で、`provider` は関数か `provideCompletionItems` / `provideHover` / `provideDefinition` を持つオブジェクト。引数は `(document, position)` で、`document` は `{ relativePath, languageId, lineText, word }`、`position` は `{ line, column }`。登録は Promise で返り、解決値の `dispose()` で解除できる。拡張パネルには登録状況を表示
+- 補完候補は `{ label, kind, detail, documentation, insertText, filterText, sortText }`（`kind` は名前か LSP の数値、`touwa.languages.CompletionItemKind` でも指定可）、ホバーは文字列・文字列配列・`{ contents, range }`、定義は `{ relativePath, line, column, endLine, endColumn }` の単体か配列を返す。補完のトリガー文字は `options.triggerCharacters` で指定できる
+- 定義へ移動で別ファイルを開くときは、タブとして開いて該当箇所へ移動するようにした（拡張・LSP・組み込み TypeScript のいずれの定義でも同じ）
+
+### Changed
+
+- 言語機能プロバイダーは拡張ごとに合計最大12個、対象言語は最大8件、トリガー文字は最大16件。要求として拡張へ渡すのは相対パス・言語ID・現在行・単語・位置だけで、本文全体や絶対パスは渡さない
+- 結果は Main 側で検証する: 補完はプロバイダーごとに最大200件（集約500件）、ホバーは4096文字まで、定義は最大50件でワークスペース内の相対パスだけを受け付ける。要求は所有ウィンドウの対象言語に合うプロバイダーだけへ届き、頻度は拡張ごとに10秒200回、応答は5秒で頭打ちになる。無効化・ホスト終了でプロバイダーは消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.16.0] - 2026-12-24
 
 ### Added

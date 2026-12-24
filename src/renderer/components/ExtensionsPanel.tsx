@@ -646,6 +646,23 @@ export function ExtensionsPanel({
                 .join(" / ")}
             </p>
           )}
+          {extension.host.languageProviders.length > 0 && (
+            <p className="muted">
+              言語機能:{" "}
+              {extension.host.languageProviders
+                .map(
+                  (provider) =>
+                    `${
+                      provider.kind === "completion"
+                        ? "補完"
+                        : provider.kind === "hover"
+                          ? "ホバー"
+                          : "定義"
+                    }（${provider.languages.join(", ")}）`,
+                )
+                .join(" / ")}
+            </p>
+          )}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}

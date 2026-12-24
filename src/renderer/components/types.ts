@@ -129,6 +129,40 @@ export function monacoCompletionKind(kind: number | null): number {
   return COMPLETION_KIND_MAP[kind] ?? 18;
 }
 
+// 💡 拡張APIの補完候補の種類名から Monaco の種類へ変換する。
+// 💡 未知の種類は Text（18）に落とす。
+const EXTENSION_COMPLETION_KIND_MAP: Record<string, number> = {
+  text: 18,
+  method: 0,
+  function: 1,
+  constructor: 2,
+  field: 3,
+  variable: 4,
+  class: 5,
+  interface: 7,
+  module: 8,
+  property: 9,
+  unit: 12,
+  value: 13,
+  enum: 15,
+  keyword: 17,
+  snippet: 26,
+  color: 19,
+  file: 20,
+  reference: 21,
+  folder: 22,
+  enumMember: 16,
+  constant: 14,
+  struct: 6,
+  event: 10,
+  operator: 11,
+  typeParameter: 23,
+};
+
+export function extensionCompletionKind(kind: string): number {
+  return EXTENSION_COMPLETION_KIND_MAP[kind] ?? 18;
+}
+
 const LANGUAGE_BY_EXTENSION: Record<string, string> = {
   ".ts": "typescript",
   ".mts": "typescript",

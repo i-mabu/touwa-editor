@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.9.0";
+export const EXTENSION_API_VERSION = "1.10.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -109,6 +109,11 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       id: "workspace.search",
       since: "1.9.0",
       description: "ワークスペース内のファイルを検索する",
+    },
+    {
+      id: "languages",
+      since: "1.10.0",
+      description: "補完・ホバー・定義へ移動の言語機能を提供する",
     },
   ];
 

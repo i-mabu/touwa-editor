@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.9.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.10.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の19個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0 で導入されました。
+既知の権限は以下の20個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -95,6 +95,7 @@
 - `diagnostics`
 - `workspace.watch`
 - `workspace.search`
+- `languages`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -139,6 +140,7 @@ exports.deactivate = () => {};
 | `touwa.workspace.createFileSystemWatcher(patternOrOptions)` | `workspace.watch` | ファイル監視を作成（拡張ごとに最大4個）。`patternOrOptions` は glob 文字列（既定 `**/*`）または `{ pattern, ignoreCreate, ignoreChange, ignoreDelete }`。glob は `*` / `**` / `?` のみ128文字までで、絶対パス・`..`・波括弧展開は拒否する。戻り値の `onDidCreate(handler)` / `onDidChange(handler)` / `onDidDelete(handler)`（引数は `{ kind, relativePath }`、相対パスのみ）と `dispose()` は自分が作成した監視にだけ使える。改名は delete＋create、外部変更は change として届く。イベントは監視ごとに10秒100件までで、無効化で消える |
 | `touwa.workspace.findFiles(pattern, maxResults)` | `workspace.search` | glob に合うワークスペース内の相対パス一覧を返す（既定200件・最大500件）。隠しフォルダーや `node_modules` 等は本体と同じく除外する |
 | `touwa.workspace.searchText(query, options)` | `workspace.search` | ワークスペース内を本文検索し `{ matches, truncated, filesSearched }` を返す。各一致は `{ relativePath, line, column, lineText }`（行は512文字で切る）。`options` は `{ caseSensitive, regex, maxResults, includePattern }` で、検索文字列200文字まで、結果は既定200件・最大500件、検索は10秒に10回まで |
+| `touwa.languages.registerCompletionItemProvider(selector, provider, options)` / `registerHoverProvider(selector, provider)` / `registerDefinitionProvider(selector, provider)` | `languages` | 補完・ホバー・定義へ移動の言語機能を提供する（拡張ごとに合計最大12個）。`selector` は言語IDの文字列・`{ language }`・その配列で、`"*"` は全言語。`provider` は関数か、`provideCompletionItems` / `provideHover` / `provideDefinition` を持つオブジェクトで、引数は `(document, position)`（`document` は `{ relativePath, languageId, lineText, word }`、`position` は `{ line, column }`、いずれも1始まり。本文全体や絶対パスは渡らない）。補完は候補配列（最大200件、`{ label, kind, detail, documentation, insertText, filterText, sortText }`、`kind` は名前か LSP の数値、`touwa.languages.CompletionItemKind` でも指定可）か `{ items }`、ホバーは文字列・文字列配列・`{ contents, range }`、定義は `{ relativePath, line, column, endLine, endColumn }` の単体か配列（最大50件）を返す。`options.triggerCharacters`（最大16件）で補完のトリガー文字を指定できる。登録は Promise で返り、解決値の `dispose()` で解除する。結果は Main 側で件数・文字数を検証し、定義位置はワークスペース内の相対パスだけを受け付ける。要求は所有ウィンドウの対象言語に合うプロバイダーだけへ届き、頻度は拡張ごとに10秒200回、応答は5秒で頭打ちになる。無効化で消える |
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |

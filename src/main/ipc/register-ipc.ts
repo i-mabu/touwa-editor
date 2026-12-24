@@ -33,6 +33,7 @@ import {
   emitExtensionEvent,
   extensionKey,
   invokeExtensionCommand,
+  invokeLanguageProviders,
   invokeStatusBarItem,
   invokeTreeItem,
   deliverWebviewMessage,
@@ -58,6 +59,8 @@ import {
   type ExtensionWebviewChange,
   type ExtensionWebviewMessage,
   type ExtensionDiagnosticsChange,
+  type ExtensionLanguageProviderKind,
+  type ExtensionLanguageProvidersChange,
 } from "../extensions/extension-host-manager.ts";
 import { createExtensionStorage } from "../extensions/extension-storage.ts";
 import {
@@ -633,6 +636,13 @@ export function registerIpc(options: { userDataPath: string }): void {
           sender.send("extensions:diagnostics", change);
         }
       },
+      onLanguageProvidersChange: (
+        change: ExtensionLanguageProvidersChange,
+      ) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:languageProviders", change);
+        }
+      },
       services: extensionServices(sender),
       storage: extensionStorage,
     };
@@ -896,6 +906,50 @@ export function registerIpc(options: { userDataPath: string }): void {
         throw new Error("Invalid progress id.");
       }
       return cancelProgress(event.sender.id, progressId);
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:languageRequest",
+    async (event, kind: unknown, request: unknown) => {
+      if (
+        kind !== "completion" &&
+        kind !== "hover" &&
+        kind !== "definition"
+      ) {
+        throw new Error("Invalid language request kind.");
+      }
+      if (typeof request !== "object" || request === null) {
+        throw new Error("Invalid language request.");
+      }
+      const record = request as Record<string, unknown>;
+      if (
+        typeof record.languageId !== "string" ||
+        record.languageId.length > 64 ||
+        typeof record.relativePath !== "string" ||
+        record.relativePath.length > 1024 ||
+        typeof record.line !== "number" ||
+        typeof record.column !== "number" ||
+        typeof record.word !== "string" ||
+        record.word.length > 1024 ||
+        typeof record.lineText !== "string" ||
+        record.lineText.length > 8192
+      ) {
+        throw new Error("Invalid language request.");
+      }
+      // 💡 対象の絞り込み・頻度・結果の検証は Main 側で行う。
+      return invokeLanguageProviders(
+        event.sender.id,
+        kind as ExtensionLanguageProviderKind,
+        {
+          languageId: record.languageId,
+          relativePath: record.relativePath,
+          line: record.line,
+          column: record.column,
+          word: record.word,
+          lineText: record.lineText,
+        },
+      );
     },
   );
 
