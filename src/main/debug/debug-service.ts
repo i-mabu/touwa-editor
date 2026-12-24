@@ -140,8 +140,27 @@ export function urlToRelativePath(root: string, url: string): string {
     return "";
   }
   const relative = path.relative(path.resolve(root), absolute);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return "";
-  return relative.split(path.sep).join("/");
+  if (!relative.startsWith("..") && !path.isAbsolute(relative)) {
+    return relative.split(path.sep).join("/");
+  }
+  // 💡 The loaded script can be reported under a different spelling
+  // of the same root (Windows 8.3 short names vs long names), which
+  // makes the lexical relative path escape the root. Fall back to
+  // locating the root's last two segments inside the script path.
+  const rootSegments = path
+    .resolve(root)
+    .split(path.sep)
+    .filter(Boolean)
+    .map((segment) => segment.toLowerCase());
+  const tail = rootSegments.slice(-2);
+  const absoluteSegments = absolute.split(path.sep).filter(Boolean);
+  const lowered = absoluteSegments.map((segment) => segment.toLowerCase());
+  for (let index = lowered.length - tail.length - 1; index >= 0; index--) {
+    if (tail.every((segment, offset) => lowered[index + offset] === segment)) {
+      return absoluteSegments.slice(index + tail.length).join("/");
+    }
+  }
+  return "";
 }
 
 /** 💡 Normalizes a script URL/path for suffix comparison. */

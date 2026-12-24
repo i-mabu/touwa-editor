@@ -889,6 +889,18 @@ test("debug mappers convert CDP shapes", () => {
     scriptUrlMatchesBreakpoint("file:///home/user/work/app.ts", ""),
     false,
   );
+  // 💡 A differently-spelled root still maps frames into the workspace.
+  assert.equal(
+    urlToRelativePath(
+      "/home/user/work/proj",
+      "file:///mnt/other/work/proj/src/app.ts",
+    ),
+    "src/app.ts",
+  );
+  assert.equal(
+    urlToRelativePath("/home/user/work/proj", "file:///etc/passwd"),
+    "",
+  );
 });
 
 test(
