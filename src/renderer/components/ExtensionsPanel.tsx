@@ -237,6 +237,19 @@ export function ExtensionsPanel({
                 .join(", ")}
             </p>
           )}
+          {extension.host.statusBarItems.length > 0 && (
+            <p className="muted">
+              ステータスバー:{" "}
+              {extension.host.statusBarItems
+                .map((item) => item.text || "（空）")
+                .join(" / ")}
+            </p>
+          )}
+          {extension.host.eventSubscriptions.length > 0 && (
+            <p className="muted">
+              購読中イベント: {extension.host.eventSubscriptions.join(", ")}
+            </p>
+          )}
           {extension.host.debugging && (
             <p className="info-text">デバッグセッション実行中（拡張から開始）</p>
           )}

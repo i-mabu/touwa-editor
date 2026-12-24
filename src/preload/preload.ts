@@ -155,8 +155,23 @@ export type ExtensionHostState = {
   registeredCommands: string[];
   terminals: { id: string; name: string; shell: string; mode: "pty" | "pipe" }[];
   debugging: boolean;
+  statusBarItems: ExtensionStatusBarItem[];
+  eventSubscriptions: string[];
   error: string | null;
   logs: string[];
+};
+
+export type ExtensionStatusBarItem = {
+  id: string;
+  text: string;
+  tooltip: string;
+  visible: boolean;
+};
+
+export type ExtensionStatusBarChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  items: ExtensionStatusBarItem[];
 };
 
 export type ExtensionNotification = {
@@ -377,6 +392,9 @@ const api = {
     onNotification: (
       callback: (event: ExtensionNotification) => void,
     ): (() => void) => subscribe("extensions:notification", callback),
+    onStatusBarChange: (
+      callback: (event: ExtensionStatusBarChange) => void,
+    ): (() => void) => subscribe("extensions:statusBar", callback),
   },
   settings: {
     get: (): Promise<SettingsLoadResult> => ipcRenderer.invoke("settings:get"),

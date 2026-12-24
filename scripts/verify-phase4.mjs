@@ -47,6 +47,9 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "registerCommand",
   "createTerminal",
   "startDebugging",
+  "createStatusBarItem",
+  "onDidSaveTextDocument",
+  "onDidChangeWorkspace",
 ]);
 
 requireTokens("src/main/extensions/extension-host-manager.ts", [
@@ -57,6 +60,9 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "loadEnabledExtensions",
   "terminal.create",
   "debug.start",
+  "workspace.events",
+  "statusbar",
+  "emitExtensionEvent",
   "ExtensionHostServices",
 ]);
 
@@ -65,6 +71,7 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:setEnabled",
   "extensions:runCommand",
   "extensions:notification",
+  "extensions:statusBar",
   "settings:get",
   "settings:set",
 ]);

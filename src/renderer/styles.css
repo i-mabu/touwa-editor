@@ -920,6 +920,13 @@ button.problem-row:hover:not(:disabled) {
   white-space: nowrap;
 }
 
+.statusbar .extension-status-item {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .statusbar button {
   background: transparent;
   border: none;

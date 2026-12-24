@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.0.0");
+  assert.equal(EXTENSION_API_VERSION, "1.1.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -173,12 +173,15 @@ test("extension API version is independent and capabilities are catalogued", () 
       "notifications",
       "terminal.create",
       "debug.start",
+      "workspace.events",
+      "statusbar",
     ],
   );
-  assert.ok(
-    EXTENSION_CAPABILITIES.every(
-      (capability) => capability.since === "1.0.0",
-    ),
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.1.0",
+    ).map((capability) => capability.id),
+    ["workspace.events", "statusbar"],
   );
 });
 
@@ -214,7 +217,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.0\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.1\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -411,6 +414,7 @@ test("colorTheme setting validates ids and migrates legacy names", async () => {
 
 // 🧩 Extension Host: 明示的に有効化された拡張だけを子プロセスで実行する。
 import {
+  emitExtensionEvent,
   extensionStartBlocker,
   invokeExtensionCommand,
   loadEnabledExtensions,
@@ -772,5 +776,178 @@ test("extension host denies terminal and debug without capabilities", async () =
     );
   } finally {
     stopExtension("user", "plain-ext");
+  }
+});
+
+// 🧩 イベント購読とステータスバー表示（拡張API 1.1.0）。
+test("extension events and status bar are capability gated and cleaned up", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "event-ext",
+    version: "1.0.0",
+    apiVersion: "^1.1.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "event.seen", title: "Seen" }],
+    },
+    capabilities: ["commands", "workspace.events", "statusbar"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     const seen = [];
+     let item = null;
+     exports.activate = async () => {
+       item = await touwa.window.createStatusBarItem({
+         text: "ready",
+         tooltip: "event-ext",
+       });
+       touwa.workspace.onDidSaveTextDocument(async (event) => {
+         seen.push("save:" + event.relativePath);
+         item.text = "saved " + event.relativePath;
+       });
+       const sub = touwa.workspace.onDidDeleteFiles((event) => {
+         seen.push("delete:" + event.relativePath);
+       });
+       sub.dispose();
+       touwa.commands.registerCommand("event.seen", async () =>
+         seen.join(","),
+       );
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "event-ext",
+    "1.8.0",
+  );
+  const statusChanges = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 5,
+    onNotification: () => {},
+    onStatusBarChange: (change) => statusChanges.push(change),
+  });
+  try {
+    assert.deepEqual(state.eventSubscriptions, ["didSaveTextDocument"]);
+    assert.equal(state.statusBarItems.length, 1);
+    assert.equal(state.statusBarItems[0].text, "ready");
+    // 💡 購読していない種類・別ウィンドウ宛ては届かない。
+    assert.equal(
+      emitExtensionEvent(5, {
+        type: "didDeleteFiles",
+        relativePath: "gone.txt",
+      }),
+      0,
+    );
+    assert.equal(
+      emitExtensionEvent(99, {
+        type: "didSaveTextDocument",
+        relativePath: "note.txt",
+      }),
+      0,
+    );
+    assert.equal(
+      emitExtensionEvent(5, {
+        type: "didSaveTextDocument",
+        relativePath: "note.txt",
+      }),
+      1,
+    );
+    let seen = "";
+    for (let attempt = 0; attempt < 50 && seen === ""; attempt += 1) {
+      seen = await invokeExtensionCommand("user", "event-ext", "event.seen");
+      if (seen === "") {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    assert.equal(seen, "save:note.txt");
+    // 💡 ハンドラーからのステータスバー更新が所有ウィンドウへ届く。
+    for (
+      let attempt = 0;
+      attempt < 50 &&
+      !statusChanges.some((change) =>
+        change.items.some((item) => item.text === "saved note.txt"),
+      );
+      attempt += 1
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(
+      statusChanges.some((change) =>
+        change.items.some((item) => item.text === "saved note.txt"),
+      ),
+    );
+  } finally {
+    stopExtension("user", "event-ext");
+  }
+  // 💡 無効化でステータスバー項目が消える。
+  assert.deepEqual(statusChanges.at(-1).items, []);
+});
+
+test("extension host denies events and status bar without capabilities", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "quiet-ext",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "quiet.event", title: "Event" },
+        { command: "quiet.status", title: "Status" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("quiet.event", async () => {
+         touwa.workspace.onDidSaveTextDocument(() => {});
+         return "subscribed";
+       });
+       touwa.commands.registerCommand("quiet.status", async () => {
+         await touwa.window.createStatusBarItem({ text: "hi" });
+         return "created";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "quiet-ext",
+    "1.8.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 6,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "quiet-ext", "quiet.event"),
+      /workspace\.events/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "quiet-ext", "quiet.status"),
+      /statusbar/,
+    );
+    assert.equal(
+      emitExtensionEvent(6, {
+        type: "didSaveTextDocument",
+        relativePath: "note.txt",
+      }),
+      0,
+    );
+  } finally {
+    stopExtension("user", "quiet-ext");
   }
 });

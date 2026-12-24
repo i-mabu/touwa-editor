@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.0.0";
+export const EXTENSION_API_VERSION = "1.1.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -45,7 +45,40 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       since: "1.0.0",
       description: "デバッグセッションを開始する",
     },
+    {
+      id: "workspace.events",
+      since: "1.1.0",
+      description: "ファイル保存・ワークスペース変更などのイベントを受け取る",
+    },
+    {
+      id: "statusbar",
+      since: "1.1.0",
+      description: "ステータスバーへ項目を表示する",
+    },
   ];
+
+/**
+ * 💡 拡張が購読できるイベントの種類。ペイロードはワークスペース内の
+ * 💡 相対パスなど最小限の情報だけで、本文や絶対パスは含めない。
+ */
+export const EXTENSION_EVENT_TYPES = [
+  "didSaveTextDocument",
+  "didChangeFiles",
+  "didCreateFiles",
+  "didDeleteFiles",
+  "didRenameFiles",
+  "didChangeWorkspace",
+] as const;
+
+/** 💡 拡張が購読できるイベントの種類。 */
+export type ExtensionEventType = (typeof EXTENSION_EVENT_TYPES)[number];
+
+/** 💡 イベント種別が現在の拡張APIで購読できるかを返す。 */
+export function isKnownExtensionEventType(
+  type: string,
+): type is ExtensionEventType {
+  return (EXTENSION_EVENT_TYPES as readonly string[]).includes(type);
+}
 
 /** 💡 権限IDが現在の拡張APIカタログにあるかを返す。 */
 export function isKnownExtensionCapability(id: string): boolean {

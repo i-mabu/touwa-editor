@@ -30,7 +30,8 @@
 - ✅ カラーテーマの実効化（組み込み3テーマ、エディタとUIへ即時反映）
 - ✅ Extension Host（明示的に有効化した拡張だけを子プロセス＋vm隔離で実行、権限範囲内のAPIのみ）
 - ✅ 拡張APIの拡大（`terminal.create` / `debug.start` 権限に対応するターミナル作成・デバッグ開始API、所有権つき）
-- ✅ 拡張 API のバージョニング（拡張API `1.0.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workspace.events` 権限のイベント購読と `statusbar` 権限のステータスバー表示、拡張API `1.1.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.1.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

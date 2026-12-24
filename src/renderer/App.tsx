@@ -147,6 +147,10 @@ export default function App() {
     line: number;
   } | null>(null);
   const [pendingJump, setPendingJump] = useState<PendingJump | null>(null);
+  // 🧩 拡張がステータスバーへ表示する項目（拡張キーごと）。
+  const [extensionStatusItems, setExtensionStatusItems] = useState<
+    Map<string, { text: string; tooltip: string }[]>
+  >(new Map());
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -709,6 +713,23 @@ export default function App() {
   useEffect(() => {
     refreshDecorations();
   }, [breakpoints, pausedLocation, groups, refreshDecorations]);
+
+  useEffect(
+    () =>
+      window.touwa.extensions.onStatusBarChange((change) => {
+        setExtensionStatusItems((current) => {
+          const next = new Map(current);
+          const key = `${change.scope}:${change.extensionId}`;
+          const visible = change.items
+            .filter((item) => item.visible && item.text !== "")
+            .map((item) => ({ text: item.text, tooltip: item.tooltip }));
+          if (visible.length === 0) next.delete(key);
+          else next.set(key, visible);
+          return next;
+        });
+      }),
+    [],
+  );
 
   // 🖱️ Editor wiring
 
@@ -1416,6 +1437,17 @@ export default function App() {
       </div>
       <footer className="statusbar">
         <span className="status-message">{status}</span>
+        {[...extensionStatusItems.entries()].flatMap(([key, items]) =>
+          items.map((item, index) => (
+            <span
+              key={`${key}:${index}`}
+              className="extension-status-item"
+              title={item.tooltip || undefined}
+            >
+              {item.text}
+            </span>
+          )),
+        )}
         <span>{unsavedCount > 0 ? `${unsavedCount} unsaved` : "Saved"}</span>
         <span>UTF-8</span>
         <span>

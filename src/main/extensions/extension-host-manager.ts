@@ -11,6 +11,11 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  EXTENSION_API_VERSION,
+  isKnownExtensionEventType,
+  type ExtensionEventType,
+} from "../../shared/extension-api.ts";
+import {
   listWorkspaceFiles,
   readWorkspaceFile,
   writeWorkspaceFile,
@@ -53,6 +58,32 @@ export type ExtensionHostServices = {
   stopDebugging: () => Promise<boolean>;
 };
 
+/** 💡 拡張がステータスバーへ表示する項目。 */
+export type ExtensionStatusBarItem = {
+  id: string;
+  text: string;
+  tooltip: string;
+  visible: boolean;
+};
+
+/** 💡 ステータスバー項目の変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionStatusBarChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  items: ExtensionStatusBarItem[];
+};
+
+/**
+ * 💡 拡張へ届けるイベント。相対パスなど最小限の情報だけで、
+ * 💡 本文・絶対パス・秘密情報は含めない。
+ */
+export type ExtensionEvent = {
+  type: ExtensionEventType;
+  relativePath?: string;
+  newRelativePath?: string;
+  hasWorkspace?: boolean;
+};
+
 /** 💡 拡張の実行状態。パネル表示とコマンド実行可否に使う。 */
 export type ExtensionHostState = {
   enabled: boolean;
@@ -60,6 +91,8 @@ export type ExtensionHostState = {
   registeredCommands: string[];
   terminals: ExtensionTerminalInfo[];
   debugging: boolean;
+  statusBarItems: ExtensionStatusBarItem[];
+  eventSubscriptions: string[];
   error: string | null;
   logs: string[];
 };
@@ -80,6 +113,9 @@ type RunningExtension = {
   registeredCommands: Set<string>;
   terminals: Map<string, ExtensionTerminalInfo>;
   debugging: boolean;
+  statusBarItems: Map<string, ExtensionStatusBarItem>;
+  eventSubscriptions: Map<ExtensionEventType, number>;
+  nextStatusBarId: number;
   services: ExtensionHostServices | null;
   logs: string[];
   error: string | null;
@@ -94,6 +130,7 @@ type RunningExtension = {
     }
   >;
   onNotification: (notification: ExtensionNotification) => void;
+  onStatusBarChange: (change: ExtensionStatusBarChange) => void;
 };
 
 const ACTIVATION_TIMEOUT_MS = 10_000;
@@ -109,6 +146,10 @@ const MAX_TERMINAL_TEXT_CHARS = 10_000;
 const MAX_BREAKPOINTS = 500;
 const MAX_BREAKPOINT_LINE = 1_000_000;
 const MAX_PATH_CHARS = 1024;
+const MAX_STATUS_BAR_ITEMS_PER_EXTENSION = 4;
+const MAX_STATUS_BAR_TEXT_CHARS = 128;
+const MAX_STATUS_BAR_TOOLTIP_CHARS = 256;
+const MAX_EVENT_SUBSCRIPTIONS_PER_TYPE = 32;
 
 const running = new Map<string, RunningExtension>();
 const lastErrors = new Map<string, string>();
@@ -243,6 +284,49 @@ function requireOwnedTerminal(
   return terminal;
 }
 
+/** 💡 自分が作成したステータスバー項目だけを操作できるようにする。 */
+function requireOwnedStatusBarItem(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionStatusBarItem {
+  const item =
+    typeof id === "string" ? entry.statusBarItems.get(id) : undefined;
+  if (item === undefined) {
+    throw new Error("この拡張が作成したステータスバー項目ではありません。");
+  }
+  return item;
+}
+
+/** 💡 ステータスバー表示文字列から制御文字を除き、上限で切る。 */
+function sanitizeStatusBarText(value: unknown, maxChars: number): string {
+  return String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .slice(0, maxChars);
+}
+
+/** 💡 ステータスバー項目の現在形を所有ウィンドウへ知らせる。 */
+function notifyStatusBarChange(entry: RunningExtension): void {
+  try {
+    entry.onStatusBarChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      items: [...entry.statusBarItems.values()].map((item) => ({
+        ...item,
+      })),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/** 💡 購読できるイベント種別だけを受け付ける（fail-closed）。 */
+function asExtensionEventType(value: unknown): ExtensionEventType {
+  if (typeof value !== "string" || !isKnownExtensionEventType(value)) {
+    throw new Error(`購読できないイベントです: ${String(value)}`);
+  }
+  return value;
+}
+
 /** 💡 ブレークポイント配列を本体と同じ上限で検証する。 */
 function asBreakpoints(value: unknown): ExtensionBreakpoint[] {
   if (value === undefined || value === null) return [];
@@ -271,9 +355,14 @@ function asBreakpoints(value: unknown): ExtensionBreakpoint[] {
 
 /**
  * 💡 拡張が作ったターミナルと、自分が開始したデバッグセッションを片付ける。
- * 💡 無効化・ホスト終了のどちらでも残さない。
+ * 💡 ステータスバー項目も消し、無効化・ホスト終了のどちらでも残さない。
  */
 function cleanupEntryResources(entry: RunningExtension): void {
+  if (entry.statusBarItems.size > 0) {
+    entry.statusBarItems.clear();
+    notifyStatusBarChange(entry);
+  }
+  entry.eventSubscriptions.clear();
   const services = entry.services;
   if (services !== null) {
     for (const terminal of entry.terminals.values()) {
@@ -358,6 +447,10 @@ async function handleApiCall(
         relativePath,
         content,
       );
+      emitExtensionEvent(entry.ownerId, {
+        type: "didSaveTextDocument",
+        relativePath,
+      });
       return { relativePath };
     }
     case "workspace.listFiles": {
@@ -441,6 +534,79 @@ async function handleApiCall(
       entry.debugging = false;
       return services.stopDebugging();
     }
+    case "events.subscribe": {
+      requireCapability(entry, "workspace.events");
+      const eventType = asExtensionEventType(args.eventType);
+      const count = entry.eventSubscriptions.get(eventType) ?? 0;
+      if (count >= MAX_EVENT_SUBSCRIPTIONS_PER_TYPE) {
+        throw new Error("イベント購読が多すぎます。");
+      }
+      entry.eventSubscriptions.set(eventType, count + 1);
+      return null;
+    }
+    case "events.unsubscribe": {
+      requireCapability(entry, "workspace.events");
+      const eventType = asExtensionEventType(args.eventType);
+      const count = entry.eventSubscriptions.get(eventType) ?? 0;
+      if (count <= 1) entry.eventSubscriptions.delete(eventType);
+      else entry.eventSubscriptions.set(eventType, count - 1);
+      return null;
+    }
+    case "statusbar.create": {
+      requireCapability(entry, "statusbar");
+      if (
+        entry.statusBarItems.size >= MAX_STATUS_BAR_ITEMS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `ステータスバー項目は拡張ごとに最大 ${MAX_STATUS_BAR_ITEMS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const id = `status-${entry.nextStatusBarId}`;
+      entry.nextStatusBarId += 1;
+      const item: ExtensionStatusBarItem = {
+        id,
+        text: sanitizeStatusBarText(args.text, MAX_STATUS_BAR_TEXT_CHARS),
+        tooltip: sanitizeStatusBarText(
+          args.tooltip,
+          MAX_STATUS_BAR_TOOLTIP_CHARS,
+        ),
+        visible: true,
+      };
+      entry.statusBarItems.set(id, item);
+      notifyStatusBarChange(entry);
+      return { ...item };
+    }
+    case "statusbar.update": {
+      requireCapability(entry, "statusbar");
+      const item = requireOwnedStatusBarItem(entry, args.id);
+      if (args.text !== undefined) {
+        item.text = sanitizeStatusBarText(
+          args.text,
+          MAX_STATUS_BAR_TEXT_CHARS,
+        );
+      }
+      if (args.tooltip !== undefined) {
+        item.tooltip = sanitizeStatusBarText(
+          args.tooltip,
+          MAX_STATUS_BAR_TOOLTIP_CHARS,
+        );
+      }
+      if (args.visible !== undefined) {
+        if (typeof args.visible !== "boolean") {
+          throw new Error("ステータスバー項目の表示指定が不正です。");
+        }
+        item.visible = args.visible;
+      }
+      notifyStatusBarChange(entry);
+      return { ...item };
+    }
+    case "statusbar.dispose": {
+      requireCapability(entry, "statusbar");
+      const item = requireOwnedStatusBarItem(entry, args.id);
+      entry.statusBarItems.delete(item.id);
+      notifyStatusBarChange(entry);
+      return true;
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -456,6 +622,62 @@ type ChildMessage = {
   error?: string | null;
 };
 
+/** 💡 イベントへ載せてよい相対パスだけを通す。絶対パスは落とす。 */
+function asEventRelativePath(value: string | undefined): string | undefined {
+  if (
+    value === undefined ||
+    value === "" ||
+    value.length > MAX_PATH_CHARS ||
+    path.isAbsolute(value) ||
+    /^[a-zA-Z]:[\\/]/.test(value)
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
+/**
+ * 💡 所有ウィンドウの拡張のうち、`workspace.events` を宣言して
+ * 💡 その種類を購読しているものだけへイベントを届ける。
+ */
+export function emitExtensionEvent(
+  ownerId: number,
+  event: ExtensionEvent,
+): number {
+  const payload: Record<string, unknown> = {};
+  const relativePath = asEventRelativePath(event.relativePath);
+  if (relativePath !== undefined) payload.relativePath = relativePath;
+  const newRelativePath = asEventRelativePath(event.newRelativePath);
+  if (newRelativePath !== undefined) {
+    payload.newRelativePath = newRelativePath;
+  }
+  if (event.hasWorkspace !== undefined) {
+    payload.hasWorkspace = event.hasWorkspace === true;
+  }
+  let delivered = 0;
+  for (const entry of running.values()) {
+    if (
+      entry.ownerId !== ownerId ||
+      !entry.ready ||
+      !entry.info.capabilities.includes("workspace.events") ||
+      (entry.eventSubscriptions.get(event.type) ?? 0) === 0
+    ) {
+      continue;
+    }
+    try {
+      entry.child.send({
+        type: "event",
+        eventType: event.type,
+        payloadJson: JSON.stringify(payload),
+      });
+      delivered += 1;
+    } catch {
+      // 💡 既に切れているホストへは届けられないまま進む。
+    }
+  }
+  return delivered;
+}
+
 /** 💡 有効化された拡張を子プロセスで起動し、activate 完了まで待つ。 */
 export async function startExtension(options: {
   info: ExtensionInfo;
@@ -463,6 +685,7 @@ export async function startExtension(options: {
   workspaceRoot: string | null;
   ownerId: number;
   onNotification: (notification: ExtensionNotification) => void;
+  onStatusBarChange?: (change: ExtensionStatusBarChange) => void;
   services?: ExtensionHostServices;
 }): Promise<ExtensionHostState> {
   const { info } = options;
@@ -489,6 +712,9 @@ export async function startExtension(options: {
     registeredCommands: new Set(),
     terminals: new Map(),
     debugging: false,
+    statusBarItems: new Map(),
+    eventSubscriptions: new Map(),
+    nextStatusBarId: 1,
     services: options.services ?? null,
     logs: [],
     error: null,
@@ -496,6 +722,7 @@ export async function startExtension(options: {
     nextRequestId: 1,
     pendingInvokes: new Map(),
     onNotification: options.onNotification,
+    onStatusBarChange: options.onStatusBarChange ?? (() => {}),
   };
   running.set(key, entry);
   lastErrors.delete(key);
@@ -607,7 +834,7 @@ export async function startExtension(options: {
         type: "init",
         extensionId: info.id,
         entryPath,
-        apiVersion: "1.0.0",
+        apiVersion: EXTENSION_API_VERSION,
         capabilities: info.capabilities,
         declaredCommands: info.commands.map((command) => command.command),
       });
@@ -693,6 +920,10 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
     registeredCommands: entry ? [...entry.registeredCommands] : [],
     terminals: entry ? [...entry.terminals.values()] : [],
     debugging: entry?.debugging === true,
+    statusBarItems: entry
+      ? [...entry.statusBarItems.values()].map((item) => ({ ...item }))
+      : [],
+    eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],
     error: entry?.error ?? lastErrors.get(key) ?? null,
     logs: entry ? [...entry.logs] : [],
   };

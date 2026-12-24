@@ -61,6 +61,7 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | `extensions:setEnabled` | `scope, id, enabled` | `ExtensionsListResult` | 明示的な有効化／無効化。有効化時は互換・権限・入口を検証して Extension Host を起動し、状態を保存 |
 | `extensions:runCommand` | `scope, id, command` | コマンドの戻り値 | 起動済み拡張の登録済みコマンドを実行 |
 | `extensions:notification`（イベント） | `ExtensionNotification` | — | 拡張の `window.showInformationMessage` を所有ウィンドウへ配信 |
+| `extensions:statusBar`（イベント） | `ExtensionStatusBarChange` | — | 拡張のステータスバー項目の現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `settings:get`    | なし                                              | `SettingsLoadResult`   | `{ effective, errors: { user, workspace } }`    |
 | `settings:set`    | `key: string, value: boolean \| number \| string` | `SettingsLoadResult`   | ユーザー層にのみ書き込む                        |
 

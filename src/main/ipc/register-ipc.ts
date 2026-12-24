@@ -29,6 +29,7 @@ import {
 } from "../debug/debug-service.ts";
 import { runDiagnostics } from "../diagnostics/diagnostics-service.ts";
 import {
+  emitExtensionEvent,
   extensionKey,
   invokeExtensionCommand,
   loadEnabledExtensions,
@@ -39,6 +40,7 @@ import {
   stopExtensionsForOwner,
   type ExtensionBreakpoint,
   type ExtensionHostServices,
+  type ExtensionStatusBarChange,
 } from "../extensions/extension-host-manager.ts";
 import {
   scanExtensions,
@@ -282,6 +284,14 @@ export function registerIpc(options: { userDataPath: string }): void {
     const sender = event.sender;
     state.watcher = createWorkspaceWatcher(root, (change: WorkspaceChange) => {
       if (!sender.isDestroyed()) sender.send("workspace:changed", change);
+      emitExtensionEvent(sender.id, {
+        type: "didChangeFiles",
+        relativePath: change.relativePath,
+      });
+    });
+    emitExtensionEvent(sender.id, {
+      type: "didChangeWorkspace",
+      hasWorkspace: true,
     });
     return { root, entries };
   });
@@ -312,12 +322,16 @@ export function registerIpc(options: { userDataPath: string }): void {
       if (typeof query !== "string" || typeof replacement !== "string") {
         throw new Error("Invalid query.");
       }
-      return replaceInWorkspace(
+      const result = await replaceInWorkspace(
         requireRoot(event.sender),
         query,
         replacement,
         asSearchOptions(options),
       );
+      if (result.filesChanged > 0) {
+        emitExtensionEvent(event.sender.id, { type: "didChangeFiles" });
+      }
+      return result;
     },
   );
 
@@ -331,26 +345,42 @@ export function registerIpc(options: { userDataPath: string }): void {
       if (kind !== "file" && kind !== "directory") {
         throw new Error("Invalid entry kind.");
       }
-      return createWorkspaceEntry(
+      const entry = await createWorkspaceEntry(
         requireRoot(event.sender),
         asPath(relativePath),
         kind,
       );
+      emitExtensionEvent(event.sender.id, {
+        type: "didCreateFiles",
+        relativePath: asPath(relativePath),
+      });
+      return entry;
     },
   );
 
   ipcMain.handle(
     "workspace:rename",
-    async (event, relativePath: unknown, newRelativePath: unknown) =>
-      renameWorkspaceEntry(
+    async (event, relativePath: unknown, newRelativePath: unknown) => {
+      const entry = await renameWorkspaceEntry(
         requireRoot(event.sender),
         asPath(relativePath),
         asPath(newRelativePath),
-      ),
+      );
+      emitExtensionEvent(event.sender.id, {
+        type: "didRenameFiles",
+        relativePath: asPath(relativePath),
+        newRelativePath: asPath(newRelativePath),
+      });
+      return entry;
+    },
   );
 
   ipcMain.handle("workspace:delete", async (event, relativePath: unknown) => {
     await deleteWorkspaceEntry(requireRoot(event.sender), asPath(relativePath));
+    emitExtensionEvent(event.sender.id, {
+      type: "didDeleteFiles",
+      relativePath: asPath(relativePath),
+    });
   });
 
   ipcMain.handle("file:read", async (event, relativePath: unknown) =>
@@ -377,12 +407,17 @@ export function registerIpc(options: { userDataPath: string }): void {
       else if (expected !== null && expected !== undefined) {
         throw new Error("Invalid expected mtime.");
       }
-      return writeWorkspaceFile(
+      const snapshot = await writeWorkspaceFile(
         requireRoot(event.sender),
         asPath(relativePath),
         content,
         expectedMtimeMs,
       );
+      emitExtensionEvent(event.sender.id, {
+        type: "didSaveTextDocument",
+        relativePath: asPath(relativePath),
+      });
+      return snapshot;
     },
   );
 
@@ -519,6 +554,11 @@ export function registerIpc(options: { userDataPath: string }): void {
       }) => {
         if (!sender.isDestroyed()) {
           sender.send("extensions:notification", notification);
+        }
+      },
+      onStatusBarChange: (change: ExtensionStatusBarChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:statusBar", change);
         }
       },
       services: extensionServices(sender),

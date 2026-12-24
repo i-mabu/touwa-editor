@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.8.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.1.0`）: `workspace.events` 権限に対応するイベント購読（`touwa.workspace.onDidSaveTextDocument` / `onDidChangeFiles` / `onDidCreateFiles` / `onDidDeleteFiles` / `onDidRenameFiles` / `onDidChangeWorkspace`、戻り値の `dispose()` で解除）と、`statusbar` 権限に対応する `touwa.window.createStatusBarItem({ text, tooltip })`（`text` / `tooltip` 代入、`show()` / `hide()` / `dispose()` つき、拡張ごとに最大4個）を追加
+- 拡張が表示するステータスバー項目を画面下部のステータスバーへ表示し（`extensions:statusBar` IPC）、拡張パネルへステータスバー項目と購読中イベントの状態表示を追加
+
+### Changed
+
+- イベントのペイロードはワークスペース内の相対パスや `hasWorkspace` など最小限の情報のみで、本文・絶対パス・秘密情報は含めない。配信は所有ウィンドウの拡張のうち、権限を宣言してその種類を購読したものだけに限る
+- ステータスバー表示文字列は制御文字を除いて上限（テキスト128文字・ツールチップ256文字）で切り、項目は自分が作成したものだけ操作でき、無効化・ホスト終了で消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.7.0] - 2026-12-24
 
 ### Added

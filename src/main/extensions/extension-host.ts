@@ -25,6 +25,7 @@ type HostInit = {
 type HostMessage =
   | HostInit
   | { type: "invoke"; requestId: number; command: string; argsJson: string }
+  | { type: "event"; eventType: string; payloadJson: string }
   | { type: "deactivate" }
   | {
       type: "apiResponse";
@@ -45,6 +46,8 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
   const capabilities = new Set(meta.capabilities);
   const declaredCommands = new Set(meta.declaredCommands);
   const handlers = new Map();
+  const eventHandlers = new Map();
+  const pendingRegistrations = [];
   const timers = new Map();
   let nextTimerId = 1;
 
@@ -70,6 +73,82 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     }
   };
 
+  const subscribeEvent = (eventType, handler) => {
+    requireCapability("workspace.events");
+    if (typeof handler !== "function") {
+      throw new Error("イベントハンドラーは関数で指定してください。");
+    }
+    let set = eventHandlers.get(eventType);
+    if (!set) {
+      set = new Set();
+      eventHandlers.set(eventType, set);
+    }
+    set.add(handler);
+    pendingRegistrations.push(
+      bridge("events.subscribe", JSON.stringify({ eventType })).catch(
+        () => {},
+      ),
+    );
+    return Object.freeze({
+      dispose: () => {
+        set.delete(handler);
+        bridge("events.unsubscribe", JSON.stringify({ eventType })).catch(
+          () => {},
+        );
+      },
+    });
+  };
+
+  const createStatusBarItem = async (options) => {
+    requireCapability("statusbar");
+    const opts =
+      options && typeof options === "object" ? options : {};
+    const info = await callApi("statusbar.create", {
+      text: opts.text === undefined ? "" : String(opts.text),
+      tooltip: opts.tooltip === undefined ? "" : String(opts.tooltip),
+    });
+    let text = info.text;
+    let tooltip = info.tooltip;
+    let disposed = false;
+    const update = (patch) => {
+      requireCapability("statusbar");
+      if (disposed) {
+        throw new Error("破棄済みのステータスバー項目は変更できません。");
+      }
+      return callApi("statusbar.update", { id: info.id, ...patch });
+    };
+    const item = {
+      id: info.id,
+      show: () => update({ visible: true }),
+      hide: () => update({ visible: false }),
+      dispose: async () => {
+        requireCapability("statusbar");
+        if (disposed) return false;
+        disposed = true;
+        return callApi("statusbar.dispose", { id: info.id });
+      },
+    };
+    Object.defineProperties(item, {
+      text: {
+        enumerable: true,
+        get: () => text,
+        set: (value) => {
+          text = String(value);
+          update({ text }).catch(() => {});
+        },
+      },
+      tooltip: {
+        enumerable: true,
+        get: () => tooltip,
+        set: (value) => {
+          tooltip = String(value);
+          update({ tooltip }).catch(() => {});
+        },
+      },
+    });
+    return Object.freeze(item);
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -89,8 +168,10 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           throw new Error("コマンドが二重に登録されています: " + command);
         }
         handlers.set(command, handler);
-        bridge("commands.registered", JSON.stringify({ command })).catch(
-          () => {},
+        pendingRegistrations.push(
+          bridge("commands.registered", JSON.stringify({ command })).catch(
+            () => {},
+          ),
         );
         return Object.freeze({
           dispose: () => {
@@ -104,6 +185,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         requireCapability("notifications");
         return callApi("notify", { message: String(message) });
       },
+      createStatusBarItem: (options) => createStatusBarItem(options),
       createTerminal: async (options) => {
         requireCapability("terminal.create");
         const name =
@@ -162,6 +244,18 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         requireCapability("workspace.read");
         return callApi("workspace.listFiles", {});
       },
+      onDidSaveTextDocument: (handler) =>
+        subscribeEvent("didSaveTextDocument", handler),
+      onDidChangeFiles: (handler) =>
+        subscribeEvent("didChangeFiles", handler),
+      onDidCreateFiles: (handler) =>
+        subscribeEvent("didCreateFiles", handler),
+      onDidDeleteFiles: (handler) =>
+        subscribeEvent("didDeleteFiles", handler),
+      onDidRenameFiles: (handler) =>
+        subscribeEvent("didRenameFiles", handler),
+      onDidChangeWorkspace: (handler) =>
+        subscribeEvent("didChangeWorkspace", handler),
     }),
   });
 
@@ -254,6 +348,37 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           subscriptions: [],
         }),
       );
+      // 💡 activate 中の登録（コマンド・イベント購読）が Main 側へ
+      // 💡 届いてから ready にし、直後のイベントを取りこぼさない。
+      await Promise.all(pendingRegistrations.splice(0));
+    },
+    dispatchEvent: (eventType, payloadJson) => {
+      const set = eventHandlers.get(eventType);
+      if (!set || set.size === 0) return;
+      let payload = null;
+      try {
+        payload = JSON.parse(payloadJson);
+      } catch {
+        payload = null;
+      }
+      for (const handler of [...set]) {
+        try {
+          const result = handler(Object.freeze(payload ?? {}));
+          if (result && typeof result.catch === "function") {
+            result.catch((error) => {
+              bridge(
+                "log",
+                JSON.stringify({ level: "error", text: String(error) }),
+              ).catch(() => {});
+            });
+          }
+        } catch (error) {
+          bridge(
+            "log",
+            JSON.stringify({ level: "error", text: String(error) }),
+          ).catch(() => {});
+        }
+      }
     },
     deactivate: async () => {
       const exported = moduleObject.exports;
@@ -265,6 +390,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       for (const state of timers.values()) state.cancelled = true;
       timers.clear();
       handlers.clear();
+      eventHandlers.clear();
     },
     invoke: async (command, argsJson) => {
       const handler = handlers.get(command);
@@ -283,6 +409,7 @@ type BootstrapResult = {
   globals: Record<string, unknown>;
   activate: () => Promise<void>;
   deactivate: () => Promise<void>;
+  dispatchEvent: (eventType: string, payloadJson: string) => void;
   invoke: (command: string, argsJson: string) => Promise<string>;
 };
 
@@ -375,6 +502,10 @@ process.on("message", (message: HostMessage) => {
       process.exitCode = 1;
       setTimeout(() => process.exit(1), 50).unref();
     });
+    return;
+  }
+  if (message.type === "event") {
+    bootstrap?.dispatchEvent(message.eventType, message.payloadJson);
     return;
   }
   if (message.type === "invoke") {

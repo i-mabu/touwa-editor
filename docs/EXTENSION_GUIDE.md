@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.0.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.1.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -48,6 +48,8 @@ extensions/
 - 入口は `main` で宣言した拡張フォルダー内の `.js` / `.cjs` 単一ファイルで、`exports.activate(context)` を公開してください。`require` は `'touwa'` だけが使えます
 - `terminal.create` 権限では `touwa.window.createTerminal({ name })` でターミナルを作成でき、`sendText` / `dispose` は自分が作成したものにだけ使えます。シェルは本体が選び、コマンド名は指定できません
 - `debug.start` 権限では `touwa.debug.startDebugging(relativePath, breakpoints)` で本体と同じ経路のデバッグを開始でき、`stopDebugging()` は自分が開始したセッションだけを止めます
+- `workspace.events` 権限（拡張API 1.1.0）では `touwa.workspace.onDidSaveTextDocument(handler)` などで保存・外部変更・作成・削除・名前変更・ワークスペース切替を購読できます。ペイロードは相対パスなど最小限の情報のみです
+- `statusbar` 権限（拡張API 1.1.0）では `touwa.window.createStatusBarItem({ text, tooltip })` でステータスバーへ項目を表示でき、`text` 代入や `show()` / `hide()` / `dispose()` で更新します
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。
 
