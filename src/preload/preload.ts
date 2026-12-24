@@ -135,12 +135,18 @@ export type ExtensionInfo = {
   commands: { command: string; title: string }[];
   capabilities: string[];
   unknownCapabilities: string[];
+  engineRequirement: string | null;
+  apiVersionRequirement: string | null;
+  compatibilityStatus: "compatible" | "legacy" | "incompatible";
+  compatibilityIssues: string[];
   compatible: boolean;
 };
 
 export type ExtensionsListResult = {
   extensions: ExtensionInfo[];
   errors: string[];
+  appVersion: string;
+  extensionApiVersion: string;
 };
 
 export type SettingValue = boolean | number | string;

@@ -28,6 +28,16 @@ requireTokens("src/main/extensions/extensions-service.ts", [
   "scanExtensions",
   "parseExtensionManifest",
   "KNOWN_CAPABILITIES",
+  "EXTENSION_API_VERSION",
+  "compatibilityStatus",
+  "compatibilityIssues",
+]);
+
+requireTokens("src/shared/extension-api.ts", [
+  "EXTENSION_API_VERSION",
+  "EXTENSION_CAPABILITIES",
+  "evaluateVersionRange",
+  "evaluateExtensionCompatibility",
 ]);
 
 requireTokens("src/main/ipc/register-ipc.ts", [
@@ -40,6 +50,9 @@ requireTokens("src/preload/preload.ts", ["extensions", "settings"]);
 
 requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
   "ExtensionsPanel",
+  "extensionApiVersion",
+  "apiVersionRequirement",
+  "compatibilityIssues",
 ]);
 
 requireTokens("src/renderer/components/SettingsPanel.tsx", ["SettingsPanel"]);

@@ -746,6 +746,30 @@ button.problem-row:hover:not(:disabled) {
   padding-left: 18px;
 }
 
+.extension-api-summary {
+  margin: 0 0 8px;
+}
+
+.extension-compatibility {
+  border: 1px solid var(--touwa-border);
+  border-radius: 8px;
+  padding: 1px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.extension-compatibility-compatible {
+  color: var(--touwa-success);
+}
+
+.extension-compatibility-legacy {
+  color: var(--touwa-warning);
+}
+
+.extension-compatibility-incompatible {
+  color: var(--touwa-error);
+}
+
 /*
  * 📌 Editor area
  */

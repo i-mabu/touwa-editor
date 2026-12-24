@@ -16,6 +16,20 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// 💡 互換状態を利用者向けの短い表示へ変換する。
+function compatibilityLabel(
+  status: ExtensionsListResult["extensions"][number]["compatibilityStatus"],
+): string {
+  switch (status) {
+    case "compatible":
+      return "互換";
+    case "legacy":
+      return "従来形式";
+    case "incompatible":
+      return "互換なし";
+  }
+}
+
 export function ExtensionsPanel({ onList }: ExtensionsPanelProps) {
   const [result, setResult] = useState<ExtensionsListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +60,12 @@ export function ExtensionsPanel({ onList }: ExtensionsPanelProps) {
         </span>
       </div>
       {error && <p className="error-text">{error}</p>}
+      {result !== null && (
+        <p className="info-text extension-api-summary">
+          拡張API v{result.extensionApiVersion} / Touwa Editor v
+          {result.appVersion}
+        </p>
+      )}
       {result !== null && result.extensions.length === 0 && (
         <p className="empty-note">拡張機能は見つかりませんでした</p>
       )}
@@ -57,17 +77,32 @@ export function ExtensionsPanel({ onList }: ExtensionsPanelProps) {
           <div className="extension-head">
             <span className="extension-name">{extension.displayName}</span>
             <span className="extension-version">v{extension.version}</span>
+            <span
+              className={`extension-compatibility extension-compatibility-${extension.compatibilityStatus}`}
+            >
+              {compatibilityLabel(extension.compatibilityStatus)}
+            </span>
             <span className="extension-scope">
               {extension.scope === "user" ? "ユーザー" : "ワークスペース"}
             </span>
           </div>
           <p className="muted">{extension.id}</p>
           {extension.description && <p>{extension.description}</p>}
-          {!extension.compatible && (
-            <p className="error-text">
-              このバージョンの Touwa Editor と互換性がありません
+          <p className="info-text">
+            拡張API要件: {extension.apiVersionRequirement ?? "未指定（従来形式）"}
+            {" / "}本体要件: {extension.engineRequirement ?? "未指定"}
+          </p>
+          {extension.compatibilityStatus === "legacy" && (
+            <p className="hint-text">
+              apiVersion が未指定のため従来形式として扱います。新しい拡張では
+              apiVersion の明示を推奨します。
             </p>
           )}
+          {extension.compatibilityIssues.map((issue) => (
+            <p key={issue} className="error-text">
+              {issue}
+            </p>
+          ))}
           {extension.commands.length > 0 && (
             <ul className="extension-commands">
               {extension.commands.map((command) => (

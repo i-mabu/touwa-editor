@@ -7,10 +7,16 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  EXTENSION_API_VERSION,
   engineSatisfied,
   parseExtensionManifest,
   scanExtensions,
 } from "../src/main/extensions/extensions-service.ts";
+import {
+  EXTENSION_CAPABILITIES,
+  evaluateExtensionCompatibility,
+  evaluateVersionRange,
+} from "../src/shared/extension-api.ts";
 import {
   SETTING_DEFS,
   settingDef,
@@ -42,7 +48,8 @@ test("engineSatisfied handles wildcard, caret and exact ranges fail-closed", () 
   assert.equal(engineSatisfied("^1.2.0", "1.1.0"), false);
   assert.equal(engineSatisfied("1.0.0", "1.0.0"), true);
   assert.equal(engineSatisfied("1.0.0", "1.0.1"), false);
-  assert.equal(engineSatisfied(">=1.0.0", "9.9.9"), false);
+  assert.equal(engineSatisfied(">=1.0.0", "9.9.9"), true);
+  assert.equal(engineSatisfied("latest", "9.9.9"), false);
   assert.equal(engineSatisfied("^1.0.0", "not-a-version"), false);
 });
 
@@ -68,6 +75,9 @@ test("parseExtensionManifest applies defaults and splits capabilities", () => {
   assert.deepEqual(info.unknownCapabilities, ["teleport"]);
   assert.equal(info.commands.length, 1);
   assert.equal(info.compatible, true);
+  assert.equal(info.compatibilityStatus, "legacy");
+  assert.equal(info.apiVersionRequirement, null);
+  assert.deepEqual(info.compatibilityIssues, []);
 });
 
 test("parseExtensionManifest rejects bad names and versions", () => {
@@ -115,7 +125,142 @@ test("scanExtensions collects valid extensions and per-folder errors", async () 
     [{ scope: "workspace", dir: path.join(base, "does-not-exist") }],
     "1.0.0",
   );
-  assert.deepEqual(missing, { extensions: [], errors: [] });
+  assert.deepEqual(missing, {
+    extensions: [],
+    errors: [],
+    appVersion: "1.0.0",
+    extensionApiVersion: EXTENSION_API_VERSION,
+  });
+});
+
+
+test("version ranges support caret, tilde, comparators, OR and wildcards", () => {
+  assert.equal(evaluateVersionRange("^1.2.3", "1.9.0").satisfied, true);
+  assert.equal(evaluateVersionRange("^1.2.3", "2.0.0").satisfied, false);
+  assert.equal(evaluateVersionRange("^0.2.3", "0.2.9").satisfied, true);
+  assert.equal(evaluateVersionRange("^0.2.3", "0.3.0").satisfied, false);
+  assert.equal(evaluateVersionRange("^0.0.3", "0.0.4").satisfied, false);
+  assert.equal(evaluateVersionRange("~1.2.3", "1.2.9").satisfied, true);
+  assert.equal(evaluateVersionRange("~1.2.3", "1.3.0").satisfied, false);
+  assert.equal(
+    evaluateVersionRange(">=1.2.0 <2.0.0", "1.5.0").satisfied,
+    true,
+  );
+  assert.equal(
+    evaluateVersionRange("<1.0.0 || >=2.0.0", "2.1.0").satisfied,
+    true,
+  );
+  assert.equal(evaluateVersionRange("1.x", "1.99.0").satisfied, true);
+  assert.equal(evaluateVersionRange("1.2.x", "1.3.0").satisfied, false);
+  assert.deepEqual(evaluateVersionRange("^1.0", "1.0.0"), {
+    valid: false,
+    satisfied: false,
+  });
+  assert.deepEqual(evaluateVersionRange(">=1.0.0 ||", "1.0.0"), {
+    valid: false,
+    satisfied: false,
+  });
+});
+
+test("extension API version is independent and capabilities are catalogued", () => {
+  assert.equal(EXTENSION_API_VERSION, "1.0.0");
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.map((capability) => capability.id),
+    [
+      "commands",
+      "workspace.read",
+      "workspace.write",
+      "notifications",
+      "terminal.create",
+      "debug.start",
+    ],
+  );
+  assert.ok(
+    EXTENSION_CAPABILITIES.every(
+      (capability) => capability.since === "1.0.0",
+    ),
+  );
+});
+
+test("manifest compatibility combines app and extension API requirements", () => {
+  const compatible = parseExtensionManifest(
+    JSON.stringify({
+      name: "versioned",
+      version: "1.0.0",
+      apiVersion: "^1.0.0",
+      engines: { touwa: ">=1.2.0 <2.0.0" },
+    }),
+    "workspace",
+    "versioned",
+    "1.2.0",
+  );
+  assert.equal(compatible.compatible, true);
+  assert.equal(compatible.compatibilityStatus, "compatible");
+  assert.equal(compatible.apiVersionRequirement, "^1.0.0");
+  assert.equal(compatible.engineRequirement, ">=1.2.0 <2.0.0");
+
+  const incompatible = parseExtensionManifest(
+    JSON.stringify({
+      name: "future",
+      version: "1.0.0",
+      apiVersion: "^2.0.0",
+      engines: { touwa: "not-a-range" },
+    }),
+    "user",
+    "future",
+    "1.2.0",
+  );
+  assert.equal(incompatible.compatible, false);
+  assert.equal(incompatible.compatibilityStatus, "incompatible");
+  assert.equal(incompatible.compatibilityIssues.length, 2);
+  assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.0\.0/);
+
+  assert.deepEqual(
+    evaluateExtensionCompatibility({
+      engineRequirement: null,
+      apiVersionRequirement: null,
+      appVersion: "1.2.0",
+    }),
+    { compatible: true, status: "legacy", issues: [] },
+  );
+});
+
+test("manifest rejects non-string version requirements", () => {
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({ name: "ok", version: "1.0.0", apiVersion: 1 }),
+        "user",
+        "x",
+        "1.2.0",
+      ),
+    /apiVersion/,
+  );
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({
+          name: "ok",
+          version: "1.0.0",
+          engines: { touwa: ["^1.0.0"] },
+        }),
+        "user",
+        "x",
+        "1.2.0",
+      ),
+    /engines\.touwa/,
+  );
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({ name: "ok", version: "1.0.0", engines: "^1.0.0" }),
+        "user",
+        "x",
+        "1.2.0",
+      ),
+    /engines/,
+  );
 });
 
 test("validateSettingValue enforces types and ranges with Japanese errors", () => {

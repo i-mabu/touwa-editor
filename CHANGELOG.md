@@ -2,6 +2,20 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.2.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのバージョニング: 現在の拡張APIを本体版と独立した `1.0.0` として定義し、マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定。拡張パネルへ現在の拡張API版・本体版、各拡張の要件、互換状態（互換／従来形式／互換なし）と互換なしの理由を表示
+- バージョン範囲の解釈を拡張: 完全一致、`^x.y.z`、`~x.y.z`、比較演算子、空白区切りのAND、`||` 区切りのOR、`1.x` / `1.2.x`、`*` に対応。解釈できない範囲は従来どおり互換なし（fail-closed）
+- 権限カタログを `src/shared/extension-api.ts` へ一元化し、各権限がAPIへ入った版（`since`）を記録
+
+### Changed
+
+- `apiVersion` 未指定の既存マニフェストは互換扱いを維持したまま「従来形式」と表示し、明示宣言を促す
+- `engines` / `engines.touwa` / `apiVersion` の型が不正なマニフェストは、黙って互換扱いせず読み込みエラーにする
+- 拡張コードの実行は行わない現行方針と、contextIsolation / sandbox、ワークスペース境界、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.1.0] - 2026-12-24
 
 ### Added

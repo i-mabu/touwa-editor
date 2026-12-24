@@ -56,7 +56,7 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 
 | チャンネル        | 引数                                              | 戻り値                 | 備考                                            |
 | ----------------- | ------------------------------------------------- | ---------------------- | ----------------------------------------------- |
-| `extensions:list` | なし                                              | `ExtensionsListResult` | ユーザーフォルダー + `.touwa/extensions` を走査 |
+| `extensions:list` | なし                                              | `ExtensionsListResult` | ユーザーフォルダー + `.touwa/extensions` を走査。現在の本体版・拡張API版と、各拡張の互換状態・理由を含む |
 | `settings:get`    | なし                                              | `SettingsLoadResult`   | `{ effective, errors: { user, workspace } }`    |
 | `settings:set`    | `key: string, value: boolean \| number \| string` | `SettingsLoadResult`   | ユーザー層にのみ書き込む                        |
 

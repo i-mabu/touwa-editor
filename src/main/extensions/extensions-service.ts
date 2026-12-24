@@ -9,6 +9,16 @@
 
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import {
+  EXTENSION_API_VERSION,
+  EXTENSION_CAPABILITIES,
+  evaluateExtensionCompatibility,
+  isKnownExtensionCapability,
+  versionRangeSatisfied,
+  type ExtensionCompatibilityStatus,
+} from "../../shared/extension-api.ts";
+
+export { EXTENSION_API_VERSION };
 
 export type ExtensionInfo = {
   id: string;
@@ -24,12 +34,18 @@ export type ExtensionInfo = {
   commands: { command: string; title: string }[];
   capabilities: string[];
   unknownCapabilities: string[];
+  engineRequirement: string | null;
+  apiVersionRequirement: string | null;
+  compatibilityStatus: ExtensionCompatibilityStatus;
+  compatibilityIssues: string[];
   compatible: boolean;
 };
 
 export type ExtensionsListResult = {
   extensions: ExtensionInfo[];
   errors: string[];
+  appVersion: string;
+  extensionApiVersion: string;
 };
 
 export type ExtensionLocation = {
@@ -37,15 +53,10 @@ export type ExtensionLocation = {
   dir: string;
 };
 
-/** 💡 Capabilities this version of Touwa Editor understands. */
-export const KNOWN_CAPABILITIES = [
-  "commands",
-  "workspace.read",
-  "workspace.write",
-  "notifications",
-  "terminal.create",
-  "debug.start",
-];
+/** 💡 現在の拡張APIが理解する権限ID。定義の正本は共有カタログにある。 */
+export const KNOWN_CAPABILITIES = EXTENSION_CAPABILITIES.map(
+  (capability) => capability.id,
+);
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-._]*$/i;
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
@@ -57,44 +68,32 @@ const MAX_DISPLAY_NAME_LENGTH = 128;
 const MAX_DESCRIPTION_LENGTH = 1024;
 const MAX_ACTIVATION_EVENTS = 32;
 const MAX_COMMANDS = 64;
-
-function parseVersion(version: string): [number, number, number] | null {
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function compareVersion(
-  a: [number, number, number],
-  b: [number, number, number],
-): number {
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i] !== b[i]) return a[i] - b[i];
-  }
-  return 0;
-}
+const MAX_VERSION_REQUIREMENT_LENGTH = 128;
 
 /**
- * Checks an engines.touwa range against the app version. Supported
- * forms: absent / "" / "*" (any), "^x.y.z" (same major, not older),
- * and an exact "x.y.z". Anything else is incompatible — the check
- * fails closed.
+ * 💡 `engines.touwa` の範囲を本体版へ照合する。対応形式と
+ * 💡 fail-closed の扱いは共有のバージョン範囲評価に従う。
  */
 export function engineSatisfied(
   range: string | undefined,
   appVersion: string,
 ): boolean {
-  if (range === undefined || range === "" || range === "*") return true;
-  const version = parseVersion(appVersion);
-  if (version === null) return false;
-  if (range.startsWith("^")) {
-    const base = parseVersion(range.slice(1));
-    if (base === null) return false;
-    return version[0] === base[0] && compareVersion(version, base) >= 0;
+  return versionRangeSatisfied(range, appVersion);
+}
+
+function optionalRequirement(
+  value: unknown,
+  fieldName: string,
+): string | null {
+  if (value === undefined) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_VERSION_REQUIREMENT_LENGTH
+  ) {
+    throw new Error(`マニフェストの ${fieldName} が不正です。`);
   }
-  const exact = parseVersion(range);
-  if (exact === null) return false;
-  return compareVersion(version, exact) === 0;
+  return value.trim();
 }
 
 /** 💡 Parses and validates one extension manifest (package.json). */
@@ -103,6 +102,7 @@ export function parseExtensionManifest(
   scope: "user" | "workspace",
   folder: string,
   appVersion: string,
+  extensionApiVersion: string = EXTENSION_API_VERSION,
 ): ExtensionInfo {
   let data: unknown;
   try {
@@ -174,12 +174,31 @@ export function parseExtensionManifest(
   if (Array.isArray(manifest.capabilities)) {
     for (const raw of manifest.capabilities) {
       if (typeof raw !== "string") continue;
-      if (KNOWN_CAPABILITIES.includes(raw)) capabilities.push(raw);
+      if (isKnownExtensionCapability(raw)) capabilities.push(raw);
       else unknownCapabilities.push(raw);
     }
   }
-  const engines = manifest.engines as { touwa?: unknown } | undefined;
-  const range = typeof engines?.touwa === "string" ? engines.touwa : undefined;
+  const engines = manifest.engines;
+  if (
+    engines !== undefined &&
+    (typeof engines !== "object" || engines === null || Array.isArray(engines))
+  ) {
+    throw new Error("マニフェストの engines が不正です。");
+  }
+  const engineRequirement = optionalRequirement(
+    (engines as { touwa?: unknown } | undefined)?.touwa,
+    "engines.touwa",
+  );
+  const apiVersionRequirement = optionalRequirement(
+    manifest.apiVersion,
+    "apiVersion",
+  );
+  const compatibility = evaluateExtensionCompatibility({
+    engineRequirement,
+    apiVersionRequirement,
+    appVersion,
+    extensionApiVersion,
+  });
 
   return {
     id: publisherText !== "" ? `${publisherText}.${name}` : name,
@@ -195,7 +214,11 @@ export function parseExtensionManifest(
     commands,
     capabilities,
     unknownCapabilities,
-    compatible: engineSatisfied(range, appVersion),
+    engineRequirement,
+    apiVersionRequirement,
+    compatibilityStatus: compatibility.status,
+    compatibilityIssues: compatibility.issues,
+    compatible: compatibility.compatible,
   };
 }
 
@@ -207,6 +230,7 @@ export function parseExtensionManifest(
 export async function scanExtensions(
   locations: ExtensionLocation[],
   appVersion: string,
+  extensionApiVersion: string = EXTENSION_API_VERSION,
 ): Promise<ExtensionsListResult> {
   const extensions: ExtensionInfo[] = [];
   const errors: string[] = [];
@@ -241,7 +265,13 @@ export async function scanExtensions(
       }
       try {
         extensions.push(
-          parseExtensionManifest(text, location.scope, folder, appVersion),
+          parseExtensionManifest(
+            text,
+            location.scope,
+            folder,
+            appVersion,
+            extensionApiVersion,
+          ),
         );
       } catch (error) {
         errors.push(
@@ -251,5 +281,5 @@ export async function scanExtensions(
     }
   }
   extensions.sort((a, b) => a.id.localeCompare(b.id));
-  return { extensions, errors };
+  return { extensions, errors, appVersion, extensionApiVersion };
 }

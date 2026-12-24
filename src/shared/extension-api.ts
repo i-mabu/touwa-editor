@@ -1,0 +1,285 @@
+// 🧩 拡張APIのバージョンと互換判定の正本。
+// 💡 アプリ本体の版とは独立に管理し、拡張コードを実行しない現行方針でも
+// 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
+
+/** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
+export const EXTENSION_API_VERSION = "1.0.0";
+
+/** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
+export interface ExtensionCapabilityDefinition {
+  id: string;
+  since: string;
+  description: string;
+}
+
+/** 💡 現在の拡張APIが理解する権限カタログ。未知の権限は許可しない。 */
+export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
+  [
+    {
+      id: "commands",
+      since: "1.0.0",
+      description: "コマンドを提供する",
+    },
+    {
+      id: "workspace.read",
+      since: "1.0.0",
+      description: "ワークスペース内のファイルを読む",
+    },
+    {
+      id: "workspace.write",
+      since: "1.0.0",
+      description: "ワークスペース内のファイルを変更する",
+    },
+    {
+      id: "notifications",
+      since: "1.0.0",
+      description: "利用者へ通知を表示する",
+    },
+    {
+      id: "terminal.create",
+      since: "1.0.0",
+      description: "ターミナルを作成する",
+    },
+    {
+      id: "debug.start",
+      since: "1.0.0",
+      description: "デバッグセッションを開始する",
+    },
+  ];
+
+/** 💡 権限IDが現在の拡張APIカタログにあるかを返す。 */
+export function isKnownExtensionCapability(id: string): boolean {
+  return EXTENSION_CAPABILITIES.some((capability) => capability.id === id);
+}
+
+/** 💡 バージョン範囲を解釈できたかと、対象版が満たすかを分けて返す。 */
+export interface VersionRangeEvaluation {
+  valid: boolean;
+  satisfied: boolean;
+}
+
+type VersionTuple = readonly [number, number, number];
+
+const MAX_RANGE_LENGTH = 128;
+const MAX_RANGE_CLAUSES = 8;
+const MAX_RANGE_COMPARATORS = 16;
+const COMPARATOR_PATTERN =
+  /^(>=|<=|>|<|=|\^|~)?(\d+)\.(\d+)\.(\d+)$/;
+const WILDCARD_PATTERN = /^(?:(\d+)(?:\.(\d+))?\.)?(?:x|X|\*)$/;
+
+/** 💡 `x.y.z` 形式の版を数値の組へ変換し、不正なら null を返す。 */
+export function parseExtensionVersion(
+  version: string,
+): VersionTuple | null {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (match === null) return null;
+  const parsed: VersionTuple = [
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+  ];
+  return parsed.every((part) => Number.isSafeInteger(part)) ? parsed : null;
+}
+
+function compareVersion(a: VersionTuple, b: VersionTuple): number {
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index] - b[index];
+  }
+  return 0;
+}
+
+function caretUpperBound(base: VersionTuple): VersionTuple {
+  if (base[0] > 0) return [base[0] + 1, 0, 0];
+  if (base[1] > 0) return [0, base[1] + 1, 0];
+  return [0, 0, base[2] + 1];
+}
+
+function evaluateComparator(
+  token: string,
+  version: VersionTuple,
+): VersionRangeEvaluation {
+  if (token === "*" || token === "x" || token === "X") {
+    return { valid: true, satisfied: true };
+  }
+
+  const wildcard = WILDCARD_PATTERN.exec(token);
+  if (wildcard !== null && token.includes(".")) {
+    const major = Number(wildcard[1]);
+    const minor =
+      wildcard[2] === undefined ? null : Number(wildcard[2]);
+    return {
+      valid: true,
+      satisfied:
+        version[0] === major && (minor === null || version[1] === minor),
+    };
+  }
+
+  const match = COMPARATOR_PATTERN.exec(token);
+  if (match === null) return { valid: false, satisfied: false };
+  const operator = match[1] ?? "=";
+  const base: VersionTuple = [
+    Number(match[2]),
+    Number(match[3]),
+    Number(match[4]),
+  ];
+  if (!base.every((part) => Number.isSafeInteger(part))) {
+    return { valid: false, satisfied: false };
+  }
+  const comparison = compareVersion(version, base);
+  switch (operator) {
+    case "=":
+      return { valid: true, satisfied: comparison === 0 };
+    case ">":
+      return { valid: true, satisfied: comparison > 0 };
+    case ">=":
+      return { valid: true, satisfied: comparison >= 0 };
+    case "<":
+      return { valid: true, satisfied: comparison < 0 };
+    case "<=":
+      return { valid: true, satisfied: comparison <= 0 };
+    case "^":
+      return {
+        valid: true,
+        satisfied:
+          comparison >= 0 &&
+          compareVersion(version, caretUpperBound(base)) < 0,
+      };
+    case "~":
+      return {
+        valid: true,
+        satisfied:
+          comparison >= 0 &&
+          compareVersion(version, [base[0], base[1] + 1, 0]) < 0,
+      };
+    default:
+      return { valid: false, satisfied: false };
+  }
+}
+
+/**
+ * 💡 バージョン範囲を評価する。対応形式は未指定・空文字・`*`、完全一致、
+ * 💡 `^x.y.z`、`~x.y.z`、比較演算子、空白区切りのAND、`||` 区切りのOR、
+ * 💡 `1.x` / `1.2.x`。解釈できない形式は互換なしとして扱う。
+ */
+export function evaluateVersionRange(
+  range: string | undefined,
+  version: string,
+): VersionRangeEvaluation {
+  if (range === undefined || range.trim() === "") {
+    return { valid: true, satisfied: true };
+  }
+  const parsedVersion = parseExtensionVersion(version);
+  if (parsedVersion === null || range.length > MAX_RANGE_LENGTH) {
+    return { valid: false, satisfied: false };
+  }
+
+  const clauses = range.trim().split(/\s*\|\|\s*/);
+  if (
+    clauses.length === 0 ||
+    clauses.length > MAX_RANGE_CLAUSES ||
+    clauses.some((clause) => clause === "")
+  ) {
+    return { valid: false, satisfied: false };
+  }
+
+  let comparatorCount = 0;
+  for (const clause of clauses) {
+    const tokens = clause.split(/\s+/).filter((token) => token !== "");
+    comparatorCount += tokens.length;
+    if (tokens.length === 0 || comparatorCount > MAX_RANGE_COMPARATORS) {
+      return { valid: false, satisfied: false };
+    }
+    const evaluations = tokens.map((token) =>
+      evaluateComparator(token, parsedVersion),
+    );
+    if (evaluations.some((evaluation) => !evaluation.valid)) {
+      return { valid: false, satisfied: false };
+    }
+    if (evaluations.every((evaluation) => evaluation.satisfied)) {
+      return { valid: true, satisfied: true };
+    }
+  }
+  return { valid: true, satisfied: false };
+}
+
+/** 💡 バージョン範囲を対象版が満たすかだけを返す簡易判定。 */
+export function versionRangeSatisfied(
+  range: string | undefined,
+  version: string,
+): boolean {
+  return evaluateVersionRange(range, version).satisfied;
+}
+
+/** 💡 拡張マニフェストの互換状態。従来形式は互換だが明示宣言を促す。 */
+export type ExtensionCompatibilityStatus =
+  | "compatible"
+  | "legacy"
+  | "incompatible";
+
+/** 💡 本体版と拡張API版の両方に対する互換判定結果。 */
+export interface ExtensionCompatibility {
+  compatible: boolean;
+  status: ExtensionCompatibilityStatus;
+  issues: string[];
+}
+
+/** 💡 互換判定へ渡す宣言と現在の版。 */
+export interface ExtensionCompatibilityInput {
+  engineRequirement: string | null;
+  apiVersionRequirement: string | null;
+  appVersion: string;
+  extensionApiVersion?: string;
+}
+
+/**
+ * 💡 `engines.touwa` と `apiVersion` を現在の本体版・拡張API版へ照合する。
+ * 💡 `apiVersion` 未指定の既存マニフェストは従来形式として互換扱いにする。
+ */
+export function evaluateExtensionCompatibility(
+  input: ExtensionCompatibilityInput,
+): ExtensionCompatibility {
+  const extensionApiVersion =
+    input.extensionApiVersion ?? EXTENSION_API_VERSION;
+  const issues: string[] = [];
+
+  if (input.engineRequirement !== null) {
+    const engine = evaluateVersionRange(
+      input.engineRequirement,
+      input.appVersion,
+    );
+    if (!engine.valid) {
+      issues.push(
+        `engines.touwa の範囲「${input.engineRequirement}」を解釈できません。`,
+      );
+    } else if (!engine.satisfied) {
+      issues.push(
+        `Touwa Editor ${input.appVersion} は engines.touwa「${input.engineRequirement}」を満たしません。`,
+      );
+    }
+  }
+
+  if (input.apiVersionRequirement !== null) {
+    const api = evaluateVersionRange(
+      input.apiVersionRequirement,
+      extensionApiVersion,
+    );
+    if (!api.valid) {
+      issues.push(
+        `apiVersion の範囲「${input.apiVersionRequirement}」を解釈できません。`,
+      );
+    } else if (!api.satisfied) {
+      issues.push(
+        `拡張API ${extensionApiVersion} は apiVersion「${input.apiVersionRequirement}」を満たしません。`,
+      );
+    }
+  }
+
+  if (issues.length > 0) {
+    return { compatible: false, status: "incompatible", issues };
+  }
+  return {
+    compatible: true,
+    status: input.apiVersionRequirement === null ? "legacy" : "compatible",
+    issues,
+  };
+}
