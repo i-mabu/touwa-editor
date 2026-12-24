@@ -2113,6 +2113,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getKeybindingSnippetSelf", {});
       },
     }),
+    themeIconInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.themeIconInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getThemeIconRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.themeIconInfo");
+        return callApi("workbench.getThemeIconRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.themeIconInfo");
+        return callApi("workbench.getThemeIconFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.themeIconInfo");
+        return callApi("workbench.getThemeIconCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.themeIconInfo");
+        return callApi("workbench.getThemeIconSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),
