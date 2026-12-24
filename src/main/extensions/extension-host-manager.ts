@@ -75,6 +75,15 @@ import {
   type WorkbenchCommandDefinition,
 } from "../../shared/workbench-commands.ts";
 import {
+  KEYBINDING_MODIFIER_ALIASES,
+  KEYBINDING_REGISTRATION_FIELDS,
+  KEYBINDING_WHEN_VALUES,
+  SNIPPET_REGISTRATION_FIELDS,
+  builtinKeybindingInfos,
+  type BuiltinKeybindingInfo,
+  type RegistrationFieldInfo,
+} from "../../shared/keybinding-snippet-info.ts";
+import {
   SETTING_DEFS,
   settingDef,
   validateSettingValue,
@@ -1026,6 +1035,85 @@ export type ExtensionDebugConfigurationCounts = {
   error: string | null;
 };
 
+/**
+ * 💡 キー割り当て1件の公開情報。拡張分の args の値は含めず件数だけを
+ * 💡 返す。組み込み分は extensionId / scope が null。
+ */
+export type ExtensionKeybindingInfo = {
+  source: "builtin" | "extension";
+  key: string;
+  displayKey: string;
+  command: string;
+  title: string;
+  when: ExtensionKeybindingWhen;
+  extensionId: string | null;
+  scope: "user" | "workspace" | null;
+  argCount: number;
+  reserved: boolean;
+};
+
+/** 💡 キー割り当ての一覧。拡張分は所有ウィンドウの登録済み分だけ。 */
+export type ExtensionKeybindingListResult = {
+  bindings: ExtensionKeybindingInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 キー割り当ての登録形式の情報。修飾キー・when・項目説明つき。 */
+export type ExtensionKeybindingFormatInfo = {
+  modifiers: { id: string; aliases: string[] }[];
+  whenValues: { id: ExtensionKeybindingWhen; description: string }[];
+  fields: RegistrationFieldInfo[];
+  builtin: BuiltinKeybindingInfo[];
+};
+
+/** 💡 キー割り当ての件数集計。 */
+export type ExtensionKeybindingCounts = {
+  total: number;
+  bySource: { builtin: number; extension: number };
+  byWhen: Record<ExtensionKeybindingWhen, number>;
+  registrations: number;
+};
+
+/**
+ * 💡 スニペット1件の公開情報。本文は含めず、文字数とタブストップの
+ * 💡 有無だけを返す。
+ */
+export type ExtensionSnippetInfo = {
+  source: "extension";
+  extensionId: string;
+  scope: "user" | "workspace";
+  languages: string[];
+  label: string;
+  prefix: string;
+  description: string;
+  detail: string;
+  bodyLength: number;
+  hasTabstops: boolean;
+};
+
+/** 💡 スニペットの一覧。所有ウィンドウの登録済み分だけ。 */
+export type ExtensionSnippetListResult = {
+  snippets: ExtensionSnippetInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 スニペットの登録形式の情報。項目説明つき。 */
+export type ExtensionSnippetFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  maxRegistrationsPerExtension: number;
+  maxSnippetsPerRegistration: number;
+  maxSnippetsPerExtension: number;
+};
+
+/** 💡 スニペットの件数集計。対象言語別（最大50件）つき。 */
+export type ExtensionSnippetCounts = {
+  total: number;
+  registrations: number;
+  byLanguage: { language: string; count: number }[];
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1419,6 +1507,8 @@ const MAX_LANGUAGE_PATH_CHARS = 1024;
 const MAX_LANGUAGE_DETECTIONS = 100;
 const MAX_RUN_CONFIGURATION_RETURNED = 100;
 const MAX_DEBUG_ADAPTER_ID_CHARS = 64;
+const MAX_KEYBINDING_SNIPPET_RETURNED = 100;
+const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -1508,41 +1598,14 @@ const APPEARANCE_RESOURCE_FIELDS = [
   "href",
 ];
 // 💡 本体が使うキー。正規化後の形で、拡張の登録を受け付けない。
-const RESERVED_KEYBINDINGS = new Set([
-  "f1",
-  "ctrl+p",
-  "meta+p",
-  "ctrl+s",
-  "meta+s",
-  "ctrl+shift+s",
-  "meta+shift+s",
-  "ctrl+w",
-  "meta+w",
-  "ctrl+b",
-  "meta+b",
-  "ctrl+tab",
-  "meta+tab",
-  "ctrl+shift+tab",
-  "meta+shift+tab",
-  "ctrl+shift+e",
-  "meta+shift+e",
-  "ctrl+shift+f",
-  "meta+shift+f",
-  "ctrl+shift+g",
-  "meta+shift+g",
-  "ctrl+shift+m",
-  "meta+shift+m",
-  "ctrl+g",
-  "meta+g",
-  "ctrl+shift+d",
-  "meta+shift+d",
-  "ctrl+shift+x",
-  "meta+shift+x",
-  "ctrl+,",
-  "meta+,",
-  "ctrl+`",
-  "meta+`",
-]);
+// 💡 正本は共有カタログで、meta 形も同じく予約する。
+const RESERVED_KEYBINDINGS = new Set(
+  builtinKeybindingInfos().flatMap((binding) =>
+    binding.key.startsWith("ctrl+")
+      ? [binding.key, `meta+${binding.key.slice("ctrl+".length)}`]
+      : [binding.key],
+  ),
+);
 const KEYBINDING_MODIFIERS: Record<string, string> = {
   ctrl: "ctrl",
   control: "ctrl",
@@ -3045,7 +3108,7 @@ function notifyKeybindingsChange(entry: RunningExtension): void {
  * 💡 キーの指定を正規化する。修飾キー＋1キーの形だけを受け付け、
  * 💡 本体が使うキーと、修飾なしの通常キーは拒否する（fail-closed）。
  */
-function asKeybindingKey(value: unknown): string {
+function asKeybindingKey(value: unknown, allowReserved = false): string {
   if (
     typeof value !== "string" ||
     value.trim() === "" ||
@@ -3102,7 +3165,7 @@ function asKeybindingKey(value: unknown): string {
     modifiers.has(modifier),
   );
   const normalized = [...ordered, key].join("+");
-  if (RESERVED_KEYBINDINGS.has(normalized)) {
+  if (!allowReserved && RESERVED_KEYBINDINGS.has(normalized)) {
     throw new Error(
       `キーバインド ${normalized} は本体が使うため登録できません。`,
     );
@@ -6209,6 +6272,294 @@ async function getDebugConfigurationCounts(
   return counts;
 }
 
+/** 💡 キー割り当て・スニペット一覧の上限を検証する。 */
+function keybindingSnippetListLimit(value: unknown, label: string): number {
+  if (value === undefined || value === null) {
+    return MAX_KEYBINDING_SNIPPET_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_KEYBINDING_SNIPPET_RETURNED
+  ) {
+    throw new Error(
+      `${label}の上限は1〜${MAX_KEYBINDING_SNIPPET_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/** 💡 正規化後のキーを表示用の形にする。 */
+function displayKeybindingKey(key: string): string {
+  return key
+    .split("+")
+    .map((part) =>
+      part.length === 1
+        ? part.toUpperCase()
+        : part.charAt(0).toUpperCase() + part.slice(1),
+    )
+    .join("+");
+}
+
+/**
+ * 💡 キー割り当ての公開情報を集める。組み込み分は共有カタログ、
+ * 💡 拡張分は所有ウィンドウで登録済みの分だけ。args の値は返さない。
+ */
+function collectKeybindings(
+  entry: RunningExtension,
+): ExtensionKeybindingInfo[] {
+  const bindings: ExtensionKeybindingInfo[] =
+    builtinKeybindingInfos().map((binding) => ({
+      source: "builtin",
+      key: binding.key,
+      displayKey: binding.displayKey,
+      command: binding.command,
+      title: binding.title,
+      when: binding.when,
+      extensionId: null,
+      scope: null,
+      argCount: 0,
+      reserved: true,
+    }));
+  const provided: ExtensionKeybindingInfo[] = [];
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    for (const registration of target.keybindingRegistrations.values()) {
+      for (const binding of registration.bindings) {
+        provided.push({
+          source: "extension",
+          key: binding.key,
+          displayKey: displayKeybindingKey(binding.key),
+          command: sanitizeStatusBarText(
+            binding.command,
+            MAX_EXTENSION_ID_CHARS,
+          ),
+          title: "",
+          when: binding.when,
+          extensionId: target.info.id,
+          scope: target.info.scope,
+          argCount: binding.args.length,
+          reserved: false,
+        });
+      }
+    }
+  }
+  provided.sort(
+    (a, b) =>
+      (a.extensionId ?? "").localeCompare(b.extensionId ?? "") ||
+      a.key.localeCompare(b.key),
+  );
+  return [...bindings, ...provided];
+}
+
+/** 💡 キー割り当ての一覧を返す。参照のみで実行はできない。 */
+function getKeybindings(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionKeybindingListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindings");
+  const maxResults = keybindingSnippetListLimit(args.maxResults, "キー割り当て");
+  const source = runConfigurationSource(
+    args.source,
+    ["builtin", "extension"] as const,
+    "キー割り当て",
+  );
+  const collected = collectKeybindings(entry);
+  const filtered =
+    source === null
+      ? collected
+      : collected.filter((item) => item.source === source);
+  return {
+    bindings: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 キーで割り当て1件を返す。無い・同じキーが複数ある場合は null
+ * 💡 （由来を指定すれば絞り込める）。本体のキーも参照できる。
+ */
+function getKeybinding(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionKeybindingInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindings");
+  const key = asKeybindingKey(args.key, true);
+  const source = runConfigurationSource(
+    args.source,
+    ["builtin", "extension"] as const,
+    "キー割り当て",
+  );
+  const matches = collectKeybindings(entry).filter(
+    (item) =>
+      item.key === key && (source === null || item.source === source),
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/** 💡 キー割り当ての登録形式と組み込み一覧を返す。 */
+function getKeybindingFormat(
+  entry: RunningExtension,
+): ExtensionKeybindingFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindings");
+  return {
+    modifiers: Object.entries(KEYBINDING_MODIFIER_ALIASES).map(
+      ([id, aliases]) => ({ id, aliases: [...aliases] }),
+    ),
+    whenValues: KEYBINDING_WHEN_VALUES.map((value) => ({ ...value })),
+    fields: KEYBINDING_REGISTRATION_FIELDS.map((field) => ({ ...field })),
+    builtin: builtinKeybindingInfos(),
+  };
+}
+
+/** 💡 キー割り当ての件数を由来・when で集計する。 */
+function getKeybindingCounts(
+  entry: RunningExtension,
+): ExtensionKeybindingCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.keybindings");
+  const collected = collectKeybindings(entry);
+  const counts: ExtensionKeybindingCounts = {
+    total: collected.length,
+    bySource: { builtin: 0, extension: 0 },
+    byWhen: { always: 0, editorFocus: 0 },
+    registrations: 0,
+  };
+  for (const item of collected) {
+    counts.bySource[item.source] += 1;
+    counts.byWhen[item.when] += 1;
+  }
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    counts.registrations += target.keybindingRegistrations.size;
+  }
+  return counts;
+}
+
+/**
+ * 💡 スニペットの公開情報を集める。所有ウィンドウで登録済みの分だけ。
+ * 💡 本文は返さず、文字数とタブストップの有無だけを返す。
+ */
+function collectSnippets(entry: RunningExtension): ExtensionSnippetInfo[] {
+  const snippets: ExtensionSnippetInfo[] = [];
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    for (const registration of target.snippetRegistrations.values()) {
+      for (const snippet of registration.snippets) {
+        snippets.push({
+          source: "extension",
+          extensionId: target.info.id,
+          scope: target.info.scope,
+          languages: registration.languages.slice(0, 8),
+          label: sanitizeStatusBarText(
+            snippet.label,
+            MAX_SNIPPET_LABEL_CHARS,
+          ),
+          prefix: sanitizeStatusBarText(
+            snippet.prefix,
+            MAX_SNIPPET_PREFIX_CHARS,
+          ),
+          description: sanitizeStatusBarText(
+            snippet.description,
+            MAX_SNIPPET_DESCRIPTION_CHARS,
+          ),
+          detail: sanitizeStatusBarText(
+            snippet.detail,
+            MAX_SNIPPET_DETAIL_CHARS,
+          ),
+          bodyLength: snippet.body.length,
+          hasTabstops: /\$\d|\$\{\d/.test(snippet.body),
+        });
+      }
+    }
+  }
+  snippets.sort(
+    (a, b) =>
+      a.extensionId.localeCompare(b.extensionId) ||
+      a.prefix.localeCompare(b.prefix) ||
+      a.label.localeCompare(b.label),
+  );
+  return snippets;
+}
+
+/** 💡 スニペットの一覧を返す。対象言語で絞り込める。参照のみ。 */
+function getSnippets(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionSnippetListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.snippets");
+  const maxResults = keybindingSnippetListLimit(args.maxResults, "スニペット");
+  let language: string | null = null;
+  if (args.language !== undefined && args.language !== null) {
+    if (
+      typeof args.language !== "string" ||
+      args.language.trim() === "" ||
+      args.language.length > MAX_LANGUAGE_ID_CHARS ||
+      /[\u0000-\u001f\u007f]/.test(args.language)
+    ) {
+      throw new Error("スニペットの対象言語が不正です。");
+    }
+    language = args.language.trim();
+  }
+  const collected = collectSnippets(entry);
+  const targetLanguage = language;
+  const filtered =
+    targetLanguage === null
+      ? collected
+      : collected.filter(
+          (item) =>
+            item.languages.includes("*") ||
+            item.languages.includes(targetLanguage),
+        );
+  return {
+    snippets: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/** 💡 スニペットの登録形式と上限を返す。 */
+function getSnippetFormat(
+  entry: RunningExtension,
+): ExtensionSnippetFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.snippets");
+  return {
+    fields: SNIPPET_REGISTRATION_FIELDS.map((field) => ({ ...field })),
+    maxRegistrationsPerExtension: MAX_SNIPPET_REGISTRATIONS_PER_EXTENSION,
+    maxSnippetsPerRegistration: MAX_SNIPPETS_PER_REGISTRATION,
+    maxSnippetsPerExtension: MAX_SNIPPETS_PER_EXTENSION,
+  };
+}
+
+/** 💡 スニペットの件数を対象言語別に集計する。 */
+function getSnippetCounts(entry: RunningExtension): ExtensionSnippetCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.snippets");
+  const collected = collectSnippets(entry);
+  const byLanguage = new Map<string, number>();
+  for (const item of collected) {
+    for (const language of item.languages) {
+      byLanguage.set(language, (byLanguage.get(language) ?? 0) + 1);
+    }
+  }
+  let registrations = 0;
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    registrations += target.snippetRegistrations.size;
+  }
+  return {
+    total: collected.length,
+    registrations,
+    byLanguage: [...byLanguage.entries()]
+      .map(([language, count]) => ({ language, count }))
+      .sort(
+        (a, b) =>
+          b.count - a.count || a.language.localeCompare(b.language),
+      )
+      .slice(0, MAX_SNIPPET_LANGUAGE_COUNTS),
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -7571,6 +7922,27 @@ async function handleApiCall(
     }
     case "workbench.getDebugConfigurationCounts": {
       return getDebugConfigurationCounts(entry);
+    }
+    case "workbench.getKeybindings": {
+      return getKeybindings(entry, args);
+    }
+    case "workbench.getKeybinding": {
+      return getKeybinding(entry, args);
+    }
+    case "workbench.getKeybindingFormat": {
+      return getKeybindingFormat(entry);
+    }
+    case "workbench.getKeybindingCounts": {
+      return getKeybindingCounts(entry);
+    }
+    case "workbench.getSnippets": {
+      return getSnippets(entry, args);
+    }
+    case "workbench.getSnippetFormat": {
+      return getSnippetFormat(entry);
+    }
+    case "workbench.getSnippetCounts": {
+      return getSnippetCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

@@ -1567,6 +1567,58 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getDebugConfigurationCounts", {});
       },
     }),
+    keybindings: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.keybindings");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getKeybindings", {
+          maxResults: opts.maxResults,
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      get: (key, options) => {
+        requireCapability("workbench.keybindings");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getKeybinding", {
+          key: String(key ?? ""),
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.keybindings");
+        return callApi("workbench.getKeybindingFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.keybindings");
+        return callApi("workbench.getKeybindingCounts", {});
+      },
+    }),
+    snippets: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.snippets");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getSnippets", {
+          maxResults: opts.maxResults,
+          language:
+            opts.language === undefined
+              ? undefined
+              : String(opts.language),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.snippets");
+        return callApi("workbench.getSnippetFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.snippets");
+        return callApi("workbench.getSnippetCounts", {});
+      },
+    }),
     extensions: Object.freeze({
       getSelf: () => {
         requireCapability("workbench.extensions");

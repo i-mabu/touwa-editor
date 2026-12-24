@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.23.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.24.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -83,6 +83,8 @@ extensions/
 - `workbench.languages` 権限（拡張API 1.22.0）では `const { languages } = await touwa.languages.getAll()` で対応言語の一覧を、`await touwa.languages.get("ts")` で言語ID・別名から1件を、`await touwa.languages.getFileTypes()` でファイル種別の一覧を取得できます。`await touwa.languages.detect("src/App.tsx")` はファイル名だけから言語・ファイル種別・言語サーバー用ID・デバッグ可否を判定し、`detectMany` では最大100件までまとめて判定できます。本文や実ファイルは読まず、参照のみです
 - `workbench.taskDefinitions` 権限（拡張API 1.23.0）では `await touwa.tasks.getDefinitionTypes()` でタスク定義の対応形式と tasks.json の項目説明を、`await touwa.tasks.getDefinitions()` でワークスペースと取得済みの拡張提供分のタスク定義一覧（ラベル・形式・由来・引数の件数・実行状態、最大100件）を、`await touwa.tasks.getDefinitionCounts()` で件数集計を取得できます。コマンド文字列・引数の値・作業フォルダー・対象ファイルは返らず、実行もできません
 - `workbench.debugConfigurations` 権限（拡張API 1.23.0）では `await touwa.debug.getConfigurationTypes()` でデバッグ構成の対応形式と debug.json の項目説明を、`await touwa.debug.getAdapters()` で内蔵カタログ（検出有無つき）とワークスペース定義のアダプター一覧を、`await touwa.debug.getConfigurations()` で取得済みの拡張提供分のデバッグ構成一覧を取得できます。コマンド文字列・引数の値・起動引数の値・対象ファイルは返らず、開始もできません
+- `workbench.keybindings` 権限（拡張API 1.24.0）では `await touwa.keybindings.getAll()` で組み込みと登録済みのキー割り当て一覧（最大100件）を、`await touwa.keybindings.get("ctrl+p")` で1件を、`await touwa.keybindings.getFormat()` で登録形式と組み込み一覧を、`await touwa.keybindings.getCounts()` で件数集計を取得できます。拡張分の `args` の値は返らず、実行もできません
+- `workbench.snippets` 権限（拡張API 1.24.0）では `await touwa.snippets.getAll()` で登録済みスニペットの一覧（対象言語で絞り込み可、最大100件）を、`await touwa.snippets.getFormat()` で登録形式と上限を、`await touwa.snippets.getCounts()` で対象言語別の件数集計を取得できます。本文は返らず、文字数とタブストップの有無だけが分かります
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

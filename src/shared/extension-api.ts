@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.23.0";
+export const EXTENSION_API_VERSION = "1.24.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -219,6 +219,16 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       id: "workbench.debugConfigurations",
       since: "1.23.0",
       description: "デバッグ構成の形式とアダプター一覧の参照（開始はできない）",
+    },
+    {
+      id: "workbench.keybindings",
+      since: "1.24.0",
+      description: "組み込みと登録済みのキー割り当ての参照（実行はできない）",
+    },
+    {
+      id: "workbench.snippets",
+      since: "1.24.0",
+      description: "登録済みスニペットの情報の参照（本文は含まない）",
     },
   ];
 

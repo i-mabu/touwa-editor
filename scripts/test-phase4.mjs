@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.23.0");
+  assert.equal(EXTENSION_API_VERSION, "1.24.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -209,6 +209,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.languages",
       "workbench.taskDefinitions",
       "workbench.debugConfigurations",
+      "workbench.keybindings",
+      "workbench.snippets",
     ],
   );
   assert.deepEqual(
@@ -349,6 +351,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.taskDefinitions", "workbench.debugConfigurations"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.24.0",
+    ).map((capability) => capability.id),
+    ["workbench.keybindings", "workbench.snippets"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -383,7 +391,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.23\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.24\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -4078,7 +4086,7 @@ test("workbench commands and settings reach only the owning window", async () =>
     JSON.stringify(manifest),
     "user",
     "workbench-ext",
-    "1.23.0",
+    "1.31.0",
   );
   const requests = [];
   await startExtension({
@@ -4188,7 +4196,7 @@ test("workbench commands and settings are capability gated and fail closed", asy
     JSON.stringify(manifest),
     "user",
     "noworkbench-ext",
-    "1.23.0",
+    "1.31.0",
   );
   await startExtension({
     info,
@@ -4244,7 +4252,7 @@ test("workbench commands and settings are capability gated and fail closed", asy
     JSON.stringify(gated),
     "user",
     "gatedworkbench-ext",
-    "1.23.0",
+    "1.31.0",
   );
   await startExtension({
     info: gatedInfo,
@@ -5360,7 +5368,7 @@ test("extension and app info are read only and owner scoped", async () => {
   });
   await start(other, otherDir, 94);
   await start(far, farDir, 95);
-  await start(manifest, dir, 94, { getAppVersion: () => "1.28.0" });
+  await start(manifest, dir, 94, { getAppVersion: () => "1.31.0" });
   try {
     const self = await invokeExtensionCommand("user", "acme.info-ext", "info.self");
     assert.equal(self.id, "acme.info-ext");
@@ -5372,9 +5380,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.28.0", extensionApiVersion: "1.23.0" },
+      { name: "Touwa Editor", version: "1.31.0", extensionApiVersion: "1.24.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.debugConfigurations");
+    assert.equal(app.capabilities.at(-1).id, "workbench.snippets");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -5807,5 +5815,200 @@ test("task and debug info are capability gated separately from providers", async
     assert.equal(await invokeExtensionCommand("user", "norun-ext", "norun.ok"), "ok");
   } finally {
     stopExtension("user", "norun-ext");
+  }
+});
+
+// 🧩 キー割り当てとスニペットの情報（拡張API 1.24.0）。組み込みと
+// 💡 登録済みの公開情報だけを返し、args の値とスニペット本文は返さない。
+test("keybinding and snippet info are read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "keyinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.24.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "keyinfo.run", title: "Run" },
+        { command: "keyinfo.bindings", title: "Bindings" },
+        { command: "keyinfo.binding", title: "Binding" },
+        { command: "keyinfo.ambiguous", title: "Ambiguous" },
+        { command: "keyinfo.format", title: "Format" },
+        { command: "keyinfo.counts", title: "Counts" },
+        { command: "keyinfo.snippets", title: "Snippets" },
+        { command: "keyinfo.snippetsJa", title: "Snippets Ja" },
+        { command: "keyinfo.snippetFormat", title: "Snippet Format" },
+        { command: "keyinfo.snippetCounts", title: "Snippet Counts" },
+        { command: "keyinfo.badLimit", title: "Bad Limit" },
+        { command: "keyinfo.badSource", title: "Bad Source" },
+        { command: "keyinfo.badKey", title: "Bad Key" },
+        { command: "keyinfo.badLanguage", title: "Bad Language" },
+      ],
+    },
+    capabilities: [
+      "commands",
+      "keybindings",
+      "snippets",
+      "workbench.keybindings",
+      "workbench.snippets",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      touwa.commands.registerCommand("keyinfo.run", async () => "ran");
+      await touwa.commands.registerKeybindings([
+        { key: "ctrl+alt+k", command: "keyinfo.run", args: ["secret-arg"], when: "always" },
+      ]);
+      await touwa.languages.registerSnippets(["typescript", "javascript"], [
+        { label: "Log", prefix: "log", body: "console.log($1); // secret-body", description: "ログ出力" },
+        { prefix: "todo", body: "// TODO $0" },
+      ]);
+      touwa.commands.registerCommand("keyinfo.bindings", async () => touwa.keybindings.getAll());
+      touwa.commands.registerCommand("keyinfo.binding", async () => touwa.keybindings.get("Control+P"));
+      touwa.commands.registerCommand("keyinfo.ambiguous", async () => touwa.keybindings.get("ctrl+alt+k"));
+      touwa.commands.registerCommand("keyinfo.format", async () => touwa.keybindings.getFormat());
+      touwa.commands.registerCommand("keyinfo.counts", async () => touwa.keybindings.getCounts());
+      touwa.commands.registerCommand("keyinfo.snippets", async () => touwa.snippets.getAll());
+      touwa.commands.registerCommand("keyinfo.snippetsJa", async () => touwa.snippets.getAll({ language: "typescript" }));
+      touwa.commands.registerCommand("keyinfo.snippetFormat", async () => touwa.snippets.getFormat());
+      touwa.commands.registerCommand("keyinfo.snippetCounts", async () => touwa.snippets.getCounts());
+      touwa.commands.registerCommand("keyinfo.badLimit", async () => touwa.keybindings.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("keyinfo.badSource", async () => touwa.keybindings.getAll({ source: "workspace" }));
+      touwa.commands.registerCommand("keyinfo.badKey", async () => touwa.keybindings.get("k"));
+      touwa.commands.registerCommand("keyinfo.badLanguage", async () => touwa.snippets.getAll({ language: "" }));
+    };`);
+  const otherManifest = {
+    name: "keyinfo-other",
+    version: "1.0.0",
+    apiVersion: "^1.24.0",
+    main: "main.js",
+    contributes: { commands: [{ command: "other.run", title: "Run" }] },
+    capabilities: ["commands", "keybindings", "snippets"],
+  };
+  const otherDir = writeExtension(base, otherManifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      touwa.commands.registerCommand("other.run", async () => "ran");
+      await touwa.commands.registerKeybindings([
+        { key: "ctrl+alt+k", command: "other.run" },
+        { key: "ctrl+alt+o", command: "other.run" },
+      ]);
+      await touwa.languages.registerSnippets(["python"], [
+        { prefix: "pylog", body: "print($1)" },
+      ]);
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.31.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 102, onNotification: () => {},
+  });
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(otherManifest), "user", otherManifest.name, "1.31.0"),
+    extensionDir: otherDir, workspaceRoot: base, ownerId: 102, onNotification: () => {},
+  });
+  try {
+    const bindings = await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.bindings");
+    assert.equal(bindings.total, 20);
+    assert.equal(bindings.bindings[0].key, "f1");
+    const extensionBindings = bindings.bindings.filter((item) => item.source === "extension");
+    assert.deepEqual(extensionBindings.map((item) => [item.extensionId, item.key, item.argCount]), [
+      ["keyinfo-ext", "ctrl+alt+k", 1],
+      ["keyinfo-other", "ctrl+alt+k", 0],
+      ["keyinfo-other", "ctrl+alt+o", 0],
+    ]);
+    assert.equal(JSON.stringify(bindings).includes("secret-arg"), false);
+    assert.deepEqual(
+      await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.binding"),
+      {
+        source: "builtin",
+        key: "ctrl+p",
+        displayKey: "Ctrl+P",
+        command: "quick-open",
+        title: "Go to File...",
+        when: "always",
+        extensionId: null,
+        scope: null,
+        argCount: 0,
+        reserved: true,
+      },
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.ambiguous"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.format");
+    assert.deepEqual(format.modifiers.map((item) => item.id), ["ctrl", "alt", "shift", "meta"]);
+    assert.deepEqual(format.whenValues.map((item) => item.id), ["editorFocus", "always"]);
+    assert.deepEqual(format.fields.map((field) => field.name), ["key", "command", "args", "when"]);
+    assert.equal(format.builtin.length, 17);
+    assert.deepEqual(
+      await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.counts"),
+      {
+        total: 20,
+        bySource: { builtin: 17, extension: 3 },
+        byWhen: { always: 18, editorFocus: 2 },
+        registrations: 2,
+      },
+    );
+    const snippets = await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.snippets");
+    assert.equal(snippets.total, 3);
+    assert.equal(JSON.stringify(snippets).includes("secret-body"), false);
+    assert.equal(JSON.stringify(snippets).includes("console.log"), false);
+    const log = snippets.snippets.find((item) => item.prefix === "log");
+    assert.deepEqual(log.languages, ["typescript", "javascript"]);
+    assert.equal(log.hasTabstops, true);
+    assert.equal(log.bodyLength > 0, true);
+    const tsSnippets = await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.snippetsJa");
+    assert.equal(tsSnippets.total, 2);
+    const snippetFormat = await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.snippetFormat");
+    assert.deepEqual(snippetFormat.fields.map((field) => field.name), ["label", "prefix", "body", "description", "detail"]);
+    assert.equal(snippetFormat.maxSnippetsPerExtension, 200);
+    assert.deepEqual(
+      await invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.snippetCounts"),
+      {
+        total: 3,
+        registrations: 2,
+        byLanguage: [
+          { language: "javascript", count: 2 },
+          { language: "typescript", count: 2 },
+          { language: "python", count: 1 },
+        ],
+      },
+    );
+    await assert.rejects(invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.badSource"), /由来が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.badKey"), /ctrl \/ meta \/ alt/);
+    await assert.rejects(invokeExtensionCommand("user", "keyinfo-ext", "keyinfo.badLanguage"), /対象言語が不正/);
+  } finally {
+    stopExtension("user", "keyinfo-ext");
+    stopExtension("user", "keyinfo-other");
+  }
+});
+
+test("keybinding and snippet info are capability gated separately from registration", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nokeyinfo-ext", version: "1.0.0", apiVersion: "^1.24.0", main: "main.js",
+    contributes: { commands: [
+      { command: "nokeyinfo.bindings", title: "Bindings" },
+      { command: "nokeyinfo.snippets", title: "Snippets" },
+      { command: "nokeyinfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "keybindings", "snippets"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("nokeyinfo.bindings", async () => touwa.keybindings.getAll());
+      touwa.commands.registerCommand("nokeyinfo.snippets", async () => touwa.snippets.getAll());
+      touwa.commands.registerCommand("nokeyinfo.ok", async () => "ok");
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.31.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 103, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "nokeyinfo-ext", "nokeyinfo.bindings"), /workbench\.keybindings/);
+    await assert.rejects(invokeExtensionCommand("user", "nokeyinfo-ext", "nokeyinfo.snippets"), /workbench\.snippets/);
+    assert.equal(await invokeExtensionCommand("user", "nokeyinfo-ext", "nokeyinfo.ok"), "ok");
+  } finally {
+    stopExtension("user", "nokeyinfo-ext");
   }
 });

@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.31.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.24.0`）: `workbench.keybindings` / `workbench.snippets` 権限に対応するキー割り当てとスニペットの情報APIを追加。`touwa.keybindings.getAll(options?)` は組み込み17件と所有ウィンドウで登録済みの拡張分のキー割り当て一覧 `{ bindings, truncated, total }` を返し、`touwa.keybindings.get(key, options?)` / `getFormat()` / `getCounts()` はキーで1件・登録形式（修飾キー・`when` の値・項目説明・組み込み一覧）・件数集計を返す。`touwa.snippets.getAll(options?)` は登録済みスニペットの一覧 `{ snippets, truncated, total }`（対象言語で絞り込み可）を返し、`touwa.snippets.getFormat()` / `getCounts()` は登録形式と上限・対象言語別の件数集計を返す
+
+### Changed
+
+- 組み込みキー割り当てを `src/shared/keybinding-snippet-info.ts` へ集約し、本体が使うキーの予約判定も同じ表から作るようにした。参照のみで、拡張分の `args` の値とスニペット本文は返さず（件数・文字数・タブストップの有無だけ）、実行もできない。拡張分は所有ウィンドウで登録済みの分だけを返し、他のウィンドウの分は見せない
+- 上限: 一覧は最大100件、キーは64文字、対象言語は64文字、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計43個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.30.0] - 2026-12-24
 
 ### Added

@@ -53,7 +53,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.extensions` 権限の拡張と本体の情報の参照、拡張API `1.21.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.languages` 権限の言語とファイル種別の情報の参照、拡張API `1.22.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.taskDefinitions` / `workbench.debugConfigurations` 権限のデバッグとタスクの情報の参照、拡張API `1.23.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.23.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.keybindings` / `workbench.snippets` 権限のキー割り当てとスニペットの情報の参照、拡張API `1.24.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.24.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 
