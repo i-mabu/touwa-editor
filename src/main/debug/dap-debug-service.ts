@@ -157,6 +157,7 @@ export class DapDebugService {
         setTimeout(resolvePromise, INITIALIZED_GRACE_MS).unref();
       });
       const launch = await client.request("launch", {
+        ...(adapter.launch ?? {}),
         program: absolute,
         cwd: root,
         stopOnEntry: false,

@@ -15,6 +15,9 @@ export type DebugAdapterDef = {
   command: string;
   args: string[];
   extensions: string[];
+  // 💡 Extra DAP launch arguments (language-specific options).
+  // program/cwd/stopOnEntry are always set by the editor itself.
+  launch?: Record<string, unknown>;
 };
 
 export type DebugConfigResult = {
@@ -28,6 +31,33 @@ const MAX_ADAPTER_ARGS = 32;
 const MAX_ADAPTER_ARG_LENGTH = 1024;
 const MAX_ADAPTER_EXTENSIONS = 16;
 const EXTENSION_PATTERN = /^\.[a-z0-9]+$/i;
+const MAX_LAUNCH_KEYS = 32;
+const MAX_LAUNCH_JSON_LENGTH = 8192;
+const FORBIDDEN_LAUNCH_KEYS = new Set([
+  "program",
+  "cwd",
+  "stopOnEntry",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+/** 💡 Validates the optional launch-arguments object of an adapter. */
+function parseLaunch(value: unknown): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("アダプタの launch が不正です。");
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (
+    entries.length > MAX_LAUNCH_KEYS ||
+    entries.some(([key]) => FORBIDDEN_LAUNCH_KEYS.has(key)) ||
+    JSON.stringify(value).length > MAX_LAUNCH_JSON_LENGTH
+  ) {
+    throw new Error("アダプタの launch が不正です。");
+  }
+  return value as Record<string, unknown>;
+}
 
 /** 💡 Parses and validates the content of .touwa/debug.json. */
 export function parseDebugConfig(text: string): DebugAdapterDef[] {
@@ -100,11 +130,13 @@ export function parseDebugConfig(text: string): DebugAdapterDef[] {
     ) {
       throw new Error("アダプタの extensions が不正です。");
     }
+    const launch = parseLaunch(entry.launch);
     adapters.push({
       id,
       command,
       args: args as string[],
       extensions: (extensions as string[]).map((ext) => ext.toLowerCase()),
+      ...(launch === undefined ? {} : { launch }),
     });
   }
   return adapters;

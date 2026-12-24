@@ -42,7 +42,7 @@ Touwa Editor の使い方です。
 
 ## デバッグ
 
-[DEBUGGING.md](DEBUGGING.md) を参照してください。
+JavaScript / TypeScript は内蔵デバッガー、Python（debugpy）と Go（dlv）は検出できれば自動で実行できます。デバッグパネルの ADAPTERS 欄で検出状況が見られます。詳細は [DEBUGGING.md](DEBUGGING.md) を参照してください。
 
 ## タスク
 

@@ -43,12 +43,29 @@ export type DebugHandlers = {
 };
 
 const MAX_VARIABLES = 100;
-const DEBUGGABLE_EXTENSIONS = new Set(["js", "mjs", "cjs"]);
+const DEBUGGABLE_EXTENSIONS = new Set(["js", "mjs", "cjs", "ts", "mts"]);
 
 /** 🎨 Whether the built-in debugger can launch this file. */
 export function isDebuggablePath(relativePath: string): boolean {
   const ext = relativePath.split(".").pop()?.toLowerCase() ?? "";
   return DEBUGGABLE_EXTENSIONS.has(ext);
+}
+
+/**
+ * 💡 Node.js arguments for a debuggee. TypeScript files run through
+ * Node's built-in type stripping (Node 22.6+); other files launch
+ * exactly as before.
+ */
+export function debugLaunchArgs(
+  port: number,
+  canonical: string,
+  relativePath: string,
+): string[] {
+  const ext = relativePath.split(".").pop()?.toLowerCase() ?? "";
+  const args = [`--inspect-brk=127.0.0.1:${port}`];
+  if (ext === "ts" || ext === "mts") args.push("--experimental-strip-types");
+  args.push(canonical);
+  return args;
 }
 
 /** 🧩 Allocates a free TCP port on the loopback interface. */
@@ -361,7 +378,7 @@ export class DebugService {
     }
     if (!isDebuggablePath(relativePath)) {
       throw new Error(
-        "Only .js, .mjs and .cjs files can be debugged with the built-in debugger.",
+        "Only .js, .mjs, .cjs, .ts and .mts files can be debugged with the built-in debugger.",
       );
     }
     const absolute = await assertExistingWorkspacePath(root, relativePath);
@@ -403,7 +420,7 @@ export class DebugService {
     const sessionId = await this.sessions.start(
       {
         command: "node",
-        args: [`--inspect-brk=127.0.0.1:${port}`, canonical],
+        args: debugLaunchArgs(port, canonical, relativePath),
         cwd: root,
       },
       {

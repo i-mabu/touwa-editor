@@ -1249,6 +1249,7 @@ export default function App() {
                 onStart={async (script) => {
                   await window.touwa.debug.start(script, allBreakpoints());
                 }}
+                onAdapters={() => window.touwa.debug.adapters()}
                 onStop={() => window.touwa.debug.stop()}
                 onResume={() => window.touwa.debug.resume()}
                 onStepOver={() => window.touwa.debug.stepOver()}

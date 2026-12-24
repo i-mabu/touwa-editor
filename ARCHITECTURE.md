@@ -38,7 +38,7 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 | `src/main/tasks/`       | タスク定義のパースと実行・停止（ラベル単位の AbortController）                                        |
 | `src/main/terminal/`    | ターミナルサービス（PTY／パイプの選択）                         |
 | `src/main/lsp/`         | LSP クライアントと TypeScript 言語サーバー管理                  |
-| `src/main/debug/`       | 内蔵 CDP デバッガー、DAP クライアント／サービス、アダプター設定 |
+| `src/main/debug/`       | 内蔵 CDP デバッガー、DAP クライアント／サービス、アダプター設定、既知アダプターの検出 |
 | `src/main/extensions/`  | 拡張マニフェストの検出と検証                                    |
 | `src/main/settings/`    | 設定スキーマと3層マージ                                         |
 | `src/main/ipc/`         | IPC ハンドラ登録                                                |
@@ -59,7 +59,7 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 
 ### デバッガー
 
-対象ファイルの拡張子で後端を選びます。`.js/.mjs/.cjs` は内蔵（Node.js を `--inspect-brk` で起動し CDP で制御）、それ以外は `.touwa/debug.json` の DAP アダプター定義に一致すれば外部アダプターを起動します。セッションは同時に1つだけ、開始したウィンドウだけが操作できます。
+対象ファイルの拡張子で後端を選びます。優先順位は `.touwa/debug.json` の定義、内蔵（`.js/.mjs/.cjs/.ts/.mts`、Node.js を `--inspect-brk` で起動し CDP で制御。TypeScript は `--experimental-strip-types`）、検出できた既知アダプター（Python/debugpy、Go/dlv）です。既知アダプターの検出は PATH の存在確認のみで何も実行しません。Rust/C/C++（lldb-dap/gdb）と Ruby（rdbg）はビルド済みバイナリや TCP 接続が前提のため検出と案内のみで、実行は `debug.json` 定義経由です。アダプター定義の `launch` で言語固有の起動引数を渡せます（`program`/`cwd`/`stopOnEntry` は上書き不可）。セッションは同時に1つだけ、開始したウィンドウだけが操作できます。
 
 ### プロセス実行
 

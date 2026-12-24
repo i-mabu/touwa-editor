@@ -218,6 +218,15 @@ export type LspDiagnosticsEvent = {
 
 export type DebugBreakpoint = { relativePath: string; line: number };
 
+export type DebugAdapterStatus = {
+  id: string;
+  label: string;
+  extensions: string[];
+  mode: "auto" | "manual";
+  detectedCommand: string | null;
+  hint: string;
+};
+
 export type DebugFrame = {
   id: number;
   name: string;
@@ -389,6 +398,8 @@ const api = {
       breakpoints: DebugBreakpoint[],
     ): Promise<void> =>
       ipcRenderer.invoke("debug:start", relativePath, breakpoints),
+    adapters: (): Promise<DebugAdapterStatus[]> =>
+      ipcRenderer.invoke("debug:adapters"),
     stop: (): Promise<void> => ipcRenderer.invoke("debug:stop"),
     resume: (): Promise<void> => ipcRenderer.invoke("debug:resume"),
     stepOver: (): Promise<void> => ipcRenderer.invoke("debug:stepOver"),

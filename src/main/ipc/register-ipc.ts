@@ -17,6 +17,11 @@ import path from "node:path";
 import { adapterForPath, loadDebugConfig } from "../debug/debug-config.ts";
 import { dapDebugService } from "../debug/dap-debug-service.ts";
 import {
+  detectKnownAdapters,
+  detectedAdapterForPath,
+  noDebuggerMessage,
+} from "../debug/known-adapters.ts";
+import {
   debugService,
   isDebuggablePath,
   type DebugBreakpoint,
@@ -623,7 +628,14 @@ export function registerIpc(options: { userDataPath: string }): void {
       };
       const config = await loadDebugConfig(root);
       if (config.error !== null) throw new Error(config.error);
-      const adapter = adapterForPath(config.adapters, script);
+      // 💡 Precedence: a workspace-defined adapter wins, then the
+      // built-in Node.js debugger, then a detected known adapter
+      // (Python/debugpy, Go/dlv).
+      const adapter =
+        adapterForPath(config.adapters, script) ??
+        (isDebuggablePath(script)
+          ? null
+          : await detectedAdapterForPath(script));
       if (adapter !== null) {
         await dapDebugService.start(
           root,
@@ -637,11 +649,16 @@ export function registerIpc(options: { userDataPath: string }): void {
         await debugService.start(root, script, validBreakpoints, handlers);
         debugBackend = "builtin";
       } else {
-        throw new Error("No debugger is available for this file type.");
+        throw new Error(noDebuggerMessage(script));
       }
       debugOwner = event.sender.id;
     },
   );
+
+  ipcMain.handle("debug:adapters", async (event) => {
+    requireRoot(event.sender);
+    return detectKnownAdapters();
+  });
 
   ipcMain.handle("debug:stop", async (event) => {
     requireDebugOwner(event.sender);

@@ -73,6 +73,7 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "lsp:signatureHelp",
   "Invalid position.",
   "debug:start",
+  "debug:adapters",
   "debug:stop",
   "debug:resume",
   "debug:setBreakpoints",
@@ -198,12 +199,22 @@ requireTokens("src/main/debug/debug-config.ts", [
   ".touwa/debug.json",
 ]);
 
+requireTokens("src/main/debug/known-adapters.ts", [
+  "KNOWN_DEBUG_ADAPTERS",
+  "detectKnownAdapters",
+  "detectedAdapterForPath",
+  "python-debugpy",
+  "go-dlv",
+]);
+
 requireTokens("src/renderer/components/DebugPanel.tsx", [
   "DebugPanel",
   "CALL STACK",
   "VARIABLES",
   "BREAKPOINTS",
   "onFrameVariables",
+  "ADAPTERS",
+  "onAdapters",
 ]);
 
 requireTokens("src/renderer/components/types.ts", [

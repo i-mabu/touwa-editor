@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.5.0] - 2026-12-24
+
+### Added
+
+- デバッガーの対応言語拡大: TypeScript（`.ts` / `.mts`）を内蔵 Node.js デバッガーで型ストリッピング実行、Python（debugpy）と Go（dlv）は PATH 検出できれば定義なしで DAP 実行、Rust / C / C++（lldb-dap / gdb）と Ruby（rdbg）は検出状況と導入案内をデバッグパネルの ADAPTERS 欄に表示（`debug:adapters` IPC）
+- アダプター定義（`.touwa/debug.json`）に言語固有の起動引数 `launch` を追加（`program` / `cwd` / `stopOnEntry` は上書き不可、検証つき）
+- デバッガー不在時のエラーを、言語ごとの導入案内つき日本語メッセージにした
+
+### Changed
+
+- 後端の優先順位は `debug.json` 定義 → 内蔵 CDP → 検出できた既知アダプター。アダプターは同梱せず検出方式とし、検出は PATH の存在確認のみで何も実行しない。`shell: false`・裸のコマンド名のみ・引数配列渡しのセキュリティ方針は変更なし
+
 ## [1.4.0] - 2026-12-24
 
 ### Added

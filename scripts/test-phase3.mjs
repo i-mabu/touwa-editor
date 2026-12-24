@@ -566,7 +566,15 @@ import {
 } from "../src/main/debug/debug-config.ts";
 import { DapDebugService } from "../src/main/debug/dap-debug-service.ts";
 import {
+  commandOnPath,
+  detectKnownAdapters,
+  detectedAdapterForPath,
+  knownAdapterForPath,
+  noDebuggerMessage,
+} from "../src/main/debug/known-adapters.ts";
+import {
   DebugService,
+  debugLaunchArgs,
   isDebuggablePath as debugIsDebuggablePath,
   mapCallFrame,
   mapRemoteProperties,
@@ -842,7 +850,18 @@ test("debug mappers convert CDP shapes", () => {
   assert.equal(properties[1].value, "undefined");
   assert.equal(properties[2].objectId, "obj-1");
   assert.equal(debugIsDebuggablePath("a.mjs"), true);
-  assert.equal(debugIsDebuggablePath("a.ts"), false);
+  assert.equal(debugIsDebuggablePath("a.ts"), true);
+  assert.equal(debugIsDebuggablePath("a.mts"), true);
+  assert.equal(debugIsDebuggablePath("a.py"), false);
+  assert.deepEqual(debugLaunchArgs(9229, "/tmp/a.js", "a.js"), [
+    "--inspect-brk=127.0.0.1:9229",
+    "/tmp/a.js",
+  ]);
+  assert.deepEqual(debugLaunchArgs(9229, "/tmp/a.ts", "a.ts"), [
+    "--inspect-brk=127.0.0.1:9229",
+    "--experimental-strip-types",
+    "/tmp/a.ts",
+  ]);
 });
 
 test(
@@ -898,7 +917,7 @@ test(
       await service.stop();
     }
     await assert.rejects(
-      service.start(root, "script.ts", [], {
+      service.start(root, "script.py", [], {
         onState: () => undefined,
         onOutput: () => undefined,
       }),
@@ -955,6 +974,54 @@ test(
   },
 );
 
+test(
+  "DebugService runs TypeScript through type stripping",
+  { timeout: 60000 },
+  async () => {
+    const root = tempDir();
+    const script = [
+      "function greet(name: string): string {",
+      '  const message: string = "hello " + name;',
+      "  return message;",
+      "}",
+      'console.log(greet("touwa"));',
+      "",
+    ].join("\n");
+    fs.writeFileSync(path.join(root, "script.ts"), script);
+    const service = new DebugService();
+    const states = [];
+    let output = "";
+    try {
+      await service.start(
+        root,
+        "script.ts",
+        [{ relativePath: "script.ts", line: 2 }],
+        {
+          onState: (state) => states.push(state),
+          onOutput: (_stream, text) => {
+            output += text;
+          },
+        },
+      );
+      const paused = await waitFor(
+        () => states.find((state) => state.status === "paused") ?? null,
+        20000,
+      );
+      assert.ok(paused, `states were ${JSON.stringify(states)}`);
+      assert.equal(paused.frames[0].relativePath, "script.ts");
+      await service.resume();
+      const terminated = await waitFor(
+        () => states.find((state) => state.status === "terminated") ?? null,
+        20000,
+      );
+      assert.ok(terminated);
+      assert.match(output, /hello touwa/);
+    } finally {
+      await service.stop();
+    }
+  },
+);
+
 // 📌 External adapters (DAP)
 
 test("parseDebugConfig validates adapters and adapterForPath matches", () => {
@@ -998,6 +1065,77 @@ test("parseDebugConfig validates adapters and adapterForPath matches", () => {
 test("loadDebugConfig treats a missing file as no adapters", async () => {
   const result = await loadDebugConfig(tempDir());
   assert.deepEqual(result, { adapters: [], error: null });
+});
+
+test("parseDebugConfig validates launch arguments", () => {
+  const adapters = parseDebugConfig(
+    JSON.stringify({
+      adapters: [
+        {
+          id: "py",
+          command: "python3",
+          args: ["-m", "debugpy.adapter"],
+          extensions: [".py"],
+          launch: { justMyCode: false },
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(adapters[0].launch, { justMyCode: false });
+  for (const launch of [
+    { program: "/etc/passwd" },
+    { cwd: "/tmp" },
+    { stopOnEntry: true },
+    "nope",
+    [1, 2],
+  ]) {
+    assert.throws(
+      () =>
+        parseDebugConfig(
+          JSON.stringify({
+            adapters: [
+              { id: "x", command: "node", args: [], extensions: [".x"], launch },
+            ],
+          }),
+        ),
+      /launch/,
+    );
+  }
+});
+
+test("known adapters detect commands and resolve auto adapters", async () => {
+  assert.equal(knownAdapterForPath("main.py")?.id, "python-debugpy");
+  assert.equal(knownAdapterForPath("main.go")?.id, "go-dlv");
+  assert.equal(knownAdapterForPath("main.rs")?.mode, "manual");
+  assert.equal(knownAdapterForPath("main.txt"), null);
+  const exists = async (command) => command === "python" || command === "dlv";
+  const statuses = await detectKnownAdapters(exists);
+  const python = statuses.find((status) => status.id === "python-debugpy");
+  assert.equal(python.detectedCommand, "python");
+  assert.equal(
+    statuses.find((status) => status.id === "native-lldb").detectedCommand,
+    null,
+  );
+  const adapter = await detectedAdapterForPath("main.py", exists);
+  assert.equal(adapter.command, "python");
+  assert.deepEqual(adapter.args, ["-m", "debugpy.adapter"]);
+  assert.equal(adapter.launch.justMyCode, true);
+  // 💡 Manual-mode and undetected languages never auto-launch.
+  assert.equal(await detectedAdapterForPath("main.rs", async () => true), null);
+  assert.equal(await detectedAdapterForPath("main.go", async () => false), null);
+  assert.match(noDebuggerMessage("main.py"), /debugpy/);
+  assert.match(noDebuggerMessage("main.txt"), /debug\.json/);
+  // 💡 PATH detection is stat-only and honors the given environment.
+  const root = tempDir();
+  fs.writeFileSync(path.join(root, "fake-dlv"), "#!/bin/sh\n");
+  assert.equal(
+    await commandOnPath("fake-dlv", { PATH: root }, "linux"),
+    true,
+  );
+  assert.equal(
+    await commandOnPath("missing-dlv", { PATH: root }, "linux"),
+    false,
+  );
 });
 
 const FAKE_ADAPTER = `

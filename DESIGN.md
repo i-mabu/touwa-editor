@@ -16,8 +16,8 @@
 | 診断               | ワークスペース同梱 TypeScript による `tsc --noEmit`（上限500件）と LSP 常駐診断の統合表示                                                                                                                           |
 | LSP                | typescript-language-server（ワークスペース側を優先、なければ同梱分）、全文同期、補完（上限200件）・ホバー・シグネチャヘルプ、診断の購読ウィンドウへの配信                                                           |
 | ターミナル         | PTY 優先・パイプフォールバック、シェル候補（Windows: PowerShell → cmd、他: $SHELL → sh）                                                                                                                            |
-| デバッガー（内蔵） | Node.js `--inspect-brk` + CDP、ブレークポイント、コールスタック、変数検査（上限100件）                                                                                                                              |
-| デバッガー（外部） | `.touwa/debug.json` の DAP アダプター定義、DAP セッション（初期化→起動→ブレークポイント→configurationDone）                                                                                                         |
+| デバッガー（内蔵） | Node.js `--inspect-brk` + CDP（.ts/.mts は型ストリッピング）、ブレークポイント、コールスタック、変数検査（上限100件）                                                                                                                              |
+| デバッガー（外部） | 既知アダプター検出（Python/debugpy・Go/dlv は自動実行、Rust/C/C++/Ruby は案内のみ）と `.touwa/debug.json` の DAP アダプター定義（`launch` 起動引数つき）、DAP セッション（初期化→起動→ブレークポイント→configurationDone）                                                                                                         |
 | タスク             | `.touwa/tasks.json`（最大20件、全有全無のパース検証）、手動実行のみ、120秒タイムアウト、実行中は停止ボタンで SIGTERM → SIGKILL                                                                                                                              |
 | 設定               | 6キー（fontSize / fontFamily / tabSize / wordWrap / minimap.enabled / colorTheme）、既定値 ← ユーザー ← ワークスペースの3層、ユーザー層のみ書き込み可                                                               |
 | 拡張機能           | マニフェスト検出・検証・権限（capabilities）の既知／未知の切り分け、エンジン互換チェック（fail-closed）、実行はしない                                                                                               |

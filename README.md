@@ -6,7 +6,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 
 | 項目       | 内容                                                         |
 | ---------- | ------------------------------------------------------------ |
-| バージョン | 1.4.0                                                        |
+| バージョン | 1.5.0                                                        |
 | 状態       | 開発中（Phase 1〜3 完了、Phase 4 部分完了）                  |
 | 稼働先     | ローカル（Windows デスクトップアプリ）                       |
 | 実装       | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.52 |
@@ -19,7 +19,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 - **診断**: ワークスペースの TypeScript による `tsc` チェックと、言語サーバーの常駐診断を Problems パネルに統合
 - **LSP**: TypeScript / JavaScript 向け補完・ホバー・シグネチャヘルプ（typescript-language-server を同梱し、ワークスペース側があればそちらを優先）
 - **ターミナル**: PTY（node-pty）が使える環境では対話シェル、なければパイプモードに自動フォールバック
-- **デバッガー**: .js / .mjs / .cjs は内蔵 Node.js デバッガー（CDP）、それ以外は `.touwa/debug.json` で外部 DAP アダプターを定義可能。ブレークポイントはガタークリックで切替
+- **デバッガー**: .js / .mjs / .cjs / .ts / .mts は内蔵 Node.js デバッガー（CDP、TypeScript は型ストリッピング）、Python（debugpy）と Go（dlv）は検出できれば自動で DAP 実行、Rust / C / C++ / Ruby は検出と案内表示、それ以外は `.touwa/debug.json` で外部 DAP アダプターを定義可能。ブレークポイントはガタークリックで切替
 - **タスク**: `.touwa/tasks.json` に定義したコマンドを手動実行（自動実行はしません）。実行中は「■ 停止」で止められます
 - **設定**: 既定値 ← ユーザー設定 ← ワークスペース設定（`.touwa/settings.json`）の3層マージ
 - **カラーテーマ**: Touwa Dark / Touwa Light / Touwa High Contrast を設定パネルとコマンドパレットから即時切替（エディタと画面全体へ反映、ユーザー設定に保存）
@@ -40,7 +40,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 npm install
 npm run dev        # 開発モードで起動
 npm run typecheck  # 型チェック
-npm test           # テスト（82件）
+npm test           # テスト（85件）
 npm run verify:all # 構造・セキュリティ検証
 npm run build      # out/ へビルド
 npm run package    # Windows 向け NSIS インストーラー（release/）

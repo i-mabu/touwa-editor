@@ -5,6 +5,7 @@
 // adds the small classification helpers the UI needs.
 
 export type {
+  DebugAdapterStatus,
   DebugBreakpoint,
   DebugFrame,
   DebugOutputEvent,
@@ -46,7 +47,18 @@ function extensionOf(relativePath: string): string {
   return dot === -1 ? "" : relativePath.slice(dot).toLowerCase();
 }
 
-const DEBUGGABLE_EXTENSIONS = new Set([".js", ".mjs", ".cjs"]);
+// 💡 Files the panel prefills: built-in Node.js/TypeScript plus the
+// auto-detected known adapters (Python, Go). Manual-adapter files
+// can still be typed in by hand.
+const DEBUGGABLE_EXTENSIONS = new Set([
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".mts",
+  ".py",
+  ".go",
+]);
 
 export function isDebuggablePath(relativePath: string): boolean {
   return DEBUGGABLE_EXTENSIONS.has(extensionOf(relativePath));

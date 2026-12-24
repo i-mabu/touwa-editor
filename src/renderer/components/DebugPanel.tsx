@@ -1,13 +1,15 @@
 // 🐛 Debug pane (RUN AND DEBUG).
 //
-// 🎨 Starts either the built-in Node.js debugger (for .js/.mjs/.cjs)
-// or an external adapter declared in .touwa/debug.json. Shows the
+// 🎨 Starts the built-in Node.js debugger (.js/.mjs/.cjs/.ts/.mts),
+// a detected known adapter (Python/debugpy, Go/dlv), or an external
+// adapter declared in .touwa/debug.json. Shows the
 // call stack, lazily loaded variables, the breakpoint list and
 // the debuggee's output. Execution control goes through Main,
 // which owns the single debug session.
 
 import { useEffect, useRef, useState } from "react";
 import type {
+  DebugAdapterStatus,
   DebugOutputEvent,
   DebugStateEvent,
   DebugVariable,
@@ -17,6 +19,7 @@ import { isDebuggablePath } from "./types.ts";
 type DebugPanelProps = {
   activePath: string | null;
   onStart: (script: string) => Promise<void>;
+  onAdapters: () => Promise<DebugAdapterStatus[]>;
   onStop: () => Promise<void>;
   onResume: () => Promise<void>;
   onStepOver: () => Promise<void>;
@@ -115,6 +118,7 @@ function VariableRows({
 export function DebugPanel({
   activePath,
   onStart,
+  onAdapters,
   onStop,
   onResume,
   onStepOver,
@@ -137,6 +141,7 @@ export function DebugPanel({
   const [variables, setVariables] = useState<DebugVariable[]>([]);
   const [output, setOutput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [adapters, setAdapters] = useState<DebugAdapterStatus[]>([]);
   const statusRef = useRef<SessionStatus>("idle");
   statusRef.current = status;
 
@@ -183,6 +188,14 @@ export function DebugPanel({
       offState();
       offOutput();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 💡 Adapter detection is stat-only in Main; refresh on mount.
+  useEffect(() => {
+    void onAdapters()
+      .then(setAdapters)
+      .catch(() => setAdapters([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -252,6 +265,28 @@ export function DebugPanel({
         </button>
       </div>
       <p className="info-text">状態: {statusLabel(status, reason)}</p>
+      {adapters.length > 0 && (
+        <>
+          <h3 className="section-title">ADAPTERS</h3>
+          {adapters.map((adapter) => (
+            <div
+              key={adapter.id}
+              className="variable-row"
+              title={adapter.hint}
+            >
+              <span className="variable-name">{adapter.label}</span>
+              <span className="muted">{adapter.extensions.join(" ")}</span>
+              <span className="muted">
+                {adapter.detectedCommand !== null
+                  ? adapter.mode === "auto"
+                    ? `検出: ${adapter.detectedCommand}`
+                    : `検出: ${adapter.detectedCommand}（手動定義）`
+                  : "未検出"}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
       {error && <p className="error-text">{error}</p>}
 
       <h3 className="section-title">CALL STACK</h3>
@@ -298,9 +333,9 @@ export function DebugPanel({
       <h3 className="section-title">OUTPUT</h3>
       <pre className="debug-output">{output}</pre>
       <p className="hint-text">
-        .js / .mjs / .cjs は内蔵の Node.js
-        デバッガーで実行します。それ以外の拡張子は .touwa/debug.json
-        でアダプターを定義すると実行できます。ブレークポイントはエディターの左端（ガター）をクリックして切り替えます。
+        .js / .mjs / .cjs / .ts / .mts は内蔵の Node.js
+        デバッガー、Python（debugpy）と Go（dlv）は検出できれば自動で実行します。それ以外の拡張子は
+        .touwa/debug.json でアダプターを定義すると実行できます。ブレークポイントはエディターの左端（ガター）をクリックして切り替えます。
       </p>
     </div>
   );
