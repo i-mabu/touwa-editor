@@ -26,6 +26,7 @@ import {
   debugService,
   isDebuggablePath,
   type DebugBreakpoint,
+  type DebugFrame,
   type DebugHandlers,
 } from "../debug/debug-service.ts";
 import { runDiagnostics } from "../diagnostics/diagnostics-service.ts";
@@ -173,6 +174,19 @@ export function registerIpc(options: { userDataPath: string }): void {
   const lspDocOwners = new Map<string, Set<number>>();
   let debugOwner: number | null = null;
   let debugBackend: "builtin" | "dap" | null = null;
+  // 💡 拡張API（workbench.debug）へ返すセッション状態の控え。
+  // 💡 変数の値や出力は保持しない。
+  let debugStatus: "idle" | "running" | "paused" | "terminated" = "idle";
+  let debugReason: string | null = null;
+  let debugFrames: DebugFrame[] = [];
+  let debugScript: string | null = null;
+
+  function resetDebugSessionState(): void {
+    debugStatus = "idle";
+    debugReason = null;
+    debugFrames = [];
+    debugScript = null;
+  }
 
   function stateFor(sender: WebContents): SenderState {
     let state = senders.get(sender.id);
@@ -206,6 +220,7 @@ export function registerIpc(options: { userDataPath: string }): void {
         if (debugBackend === "dap") void dapDebugService.stop();
         else void debugService.stop();
         debugBackend = null;
+        resetDebugSessionState();
       }
     });
     return state;
@@ -650,10 +665,43 @@ export function registerIpc(options: { userDataPath: string }): void {
             scope: owner.scope,
           }));
       },
+      getDebugSession: async ({ workspaceRoot }) => {
+        // 💡 拡張起動後にワークスペースが切り替わっていたら参照しない。
+        // 💡 他のウィンドウが所有するセッションも見せない。
+        if (stateFor(sender).root !== workspaceRoot) {
+          throw new Error(
+            "ワークスペースが切り替わっているためデバッグセッションを参照できません。",
+          );
+        }
+        if (debugOwner !== senderId || debugBackend === null) {
+          return {
+            active: false,
+            backend: null,
+            status: "idle",
+            reason: null,
+            relativePath: null,
+            frames: [],
+          };
+        }
+        return {
+          active:
+            debugStatus !== "terminated" && activeDebugService().running,
+          backend: debugBackend,
+          status: debugStatus,
+          reason: debugReason,
+          relativePath: debugScript,
+          frames: debugFrames.map((frame) => ({
+            name: frame.name,
+            relativePath: frame.relativePath,
+            line: frame.line,
+            column: frame.column,
+          })),
+        };
+      },
       assertWorkspaceCurrent: ({ workspaceRoot }) => {
         if (stateFor(sender).root !== workspaceRoot) {
           throw new Error(
-            "ワークスペースが切り替わっているためターミナルとタスクを参照・実行できません。",
+            "ワークスペースが切り替わっているためワークベンチを参照・実行できません。",
           );
         }
       },
@@ -1386,6 +1434,9 @@ export function registerIpc(options: { userDataPath: string }): void {
     }
     const handlers: DebugHandlers = {
       onState: (state) => {
+        debugStatus = state.status;
+        debugReason = state.reason ?? null;
+        debugFrames = state.status === "paused" ? (state.frames ?? []) : [];
         if (!sender.isDestroyed()) sender.send("debug:state", state);
       },
       onOutput: (stream, text) => {
@@ -1424,20 +1475,29 @@ export function registerIpc(options: { userDataPath: string }): void {
         ? null
         : await detectedAdapterForPath(script));
     let backend: "builtin" | "dap";
-    if (adapter !== null) {
-      await dapDebugService.start(
-        root,
-        adapter,
-        script,
-        validBreakpoints,
-        handlers,
-      );
-      backend = "dap";
-    } else if (isDebuggablePath(script)) {
-      await debugService.start(root, script, validBreakpoints, handlers);
-      backend = "builtin";
-    } else {
-      throw new Error(noDebuggerMessage(script));
+    debugScript = script;
+    debugStatus = "running";
+    debugReason = null;
+    debugFrames = [];
+    try {
+      if (adapter !== null) {
+        await dapDebugService.start(
+          root,
+          adapter,
+          script,
+          validBreakpoints,
+          handlers,
+        );
+        backend = "dap";
+      } else if (isDebuggablePath(script)) {
+        await debugService.start(root, script, validBreakpoints, handlers);
+        backend = "builtin";
+      } else {
+        throw new Error(noDebuggerMessage(script));
+      }
+    } catch (error) {
+      resetDebugSessionState();
+      throw error;
     }
     debugBackend = backend;
     debugOwner = sender.id;
@@ -1449,6 +1509,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     await activeDebugService().stop();
     debugOwner = null;
     debugBackend = null;
+    resetDebugSessionState();
     return true;
   }
 

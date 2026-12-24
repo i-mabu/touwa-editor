@@ -2,6 +2,7 @@
 // three-layer settings system.
 
 import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -163,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.17.0");
+  assert.equal(EXTENSION_API_VERSION, "1.18.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -199,6 +200,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.settings",
       "workbench.terminals",
       "workbench.tasks",
+      "workbench.debug",
+      "workbench.git",
     ],
   );
   assert.deepEqual(
@@ -303,6 +306,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.terminals", "workbench.tasks"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.18.0",
+    ).map((capability) => capability.id),
+    ["workbench.debug", "workbench.git"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -337,7 +346,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.17\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.18\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -4551,5 +4560,226 @@ test("workbench terminals and tasks are capability gated and fail closed", async
     );
   } finally {
     stopExtension("user", "gatedterminaltask-ext");
+  }
+});
+
+// 🧩 デバッグとGitの参照（拡張API 1.18.0）。どちらも参照のみで、
+// 💡 変数の値・メールアドレス・絶対パスは返さない。
+test("workbench debug and git references are read only and sanitized", async () => {
+  const base = tempDir();
+  const workspace = path.join(base, "workspace");
+  fs.mkdirSync(workspace, { recursive: true });
+  execSync("git init -q -b main", { cwd: workspace });
+  execSync("git config core.autocrlf false", { cwd: workspace });
+  execSync("git config user.email test@example.com", { cwd: workspace });
+  execSync("git config user.name Test", { cwd: workspace });
+  fs.writeFileSync(path.join(workspace, "a.txt"), "one\n");
+  execSync("git add a.txt", { cwd: workspace });
+  execSync("git commit -q -m initial", { cwd: workspace });
+  fs.writeFileSync(path.join(workspace, "a.txt"), "two\n");
+  fs.writeFileSync(path.join(workspace, "b.txt"), "new\n");
+  const manifest = {
+    name: "debug-git-ext",
+    version: "1.0.0",
+    apiVersion: "^1.18.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "dg.session", title: "Session" },
+        { command: "dg.status", title: "Status" },
+        { command: "dg.log", title: "Log" },
+        { command: "dg.logBad", title: "Log bad" },
+      ],
+    },
+    capabilities: ["commands", "workbench.debug", "workbench.git"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("dg.session", async () =>
+         touwa.debug.getSession());
+       touwa.commands.registerCommand("dg.status", async () =>
+         touwa.git.getStatus());
+       touwa.commands.registerCommand("dg.log", async () =>
+         touwa.git.getLog(1));
+       touwa.commands.registerCommand("dg.logBad", async () =>
+         touwa.git.getLog(999));
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "debug-git-ext",
+    "1.25.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: workspace,
+    ownerId: 85,
+    onNotification: () => {},
+    services: {
+      assertWorkspaceCurrent: ({ workspaceRoot }) => {
+        assert.equal(workspaceRoot, workspace);
+      },
+      getDebugSession: async ({ workspaceRoot }) => {
+        assert.equal(workspaceRoot, workspace);
+        return {
+          active: true,
+          backend: "builtin",
+          status: "paused",
+          reason: "breakpoint",
+          relativePath: "src/main.js",
+          frames: [
+            { name: "main", relativePath: "src/main.js", line: 3, column: 1 },
+            { name: "outside", relativePath: "/etc/passwd", line: 1, column: 1 },
+            { name: "bad", relativePath: "src/main.js", line: -1, column: 1 },
+          ],
+        };
+      },
+    },
+  });
+  try {
+    const session = await invokeExtensionCommand(
+      "user",
+      "debug-git-ext",
+      "dg.session",
+    );
+    assert.equal(session.active, true);
+    assert.equal(session.backend, "builtin");
+    assert.equal(session.status, "paused");
+    assert.equal(session.reason, "breakpoint");
+    assert.equal(session.relativePath, "src/main.js");
+    assert.equal(session.ownedByExtension, false);
+    assert.equal(session.frames.length, 2);
+    assert.equal(session.frames[0].name, "main");
+    assert.equal(session.frames[1].relativePath, "");
+    assert.equal(session.framesTruncated, true);
+
+    const status = await invokeExtensionCommand(
+      "user",
+      "debug-git-ext",
+      "dg.status",
+    );
+    assert.equal(status.isRepository, true);
+    assert.equal(status.branch, "main");
+    assert.equal(
+      status.entries.some(
+        (entry) =>
+          entry.relativePath === "a.txt" && entry.worktreeStatus === "M",
+      ),
+      true,
+    );
+    assert.equal(
+      status.entries.some(
+        (entry) => entry.relativePath === "b.txt" && entry.kind === "untracked",
+      ),
+      true,
+    );
+
+    const log = await invokeExtensionCommand("user", "debug-git-ext", "dg.log");
+    assert.equal(log.commits.length, 1);
+    assert.equal(log.commits[0].subject, "initial");
+    assert.equal(log.commits[0].authorName, "Test");
+    assert.equal("authorEmail" in log.commits[0], false);
+    assert.match(log.commits[0].hash, /^[0-9a-f]{40}$/);
+
+    await assert.rejects(
+      invokeExtensionCommand("user", "debug-git-ext", "dg.logBad"),
+      /1から50まで/,
+    );
+  } finally {
+    stopExtension("user", "debug-git-ext");
+  }
+});
+
+test("workbench debug and git are capability gated and fail closed", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nodebuggit-ext",
+    version: "1.0.0",
+    apiVersion: "^1.18.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nodg.session", title: "Session" },
+        { command: "nodg.status", title: "Status" },
+        { command: "nodg.ok", title: "OK" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const code = `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nodg.session", async () =>
+         touwa.debug.getSession());
+       touwa.commands.registerCommand("nodg.status", async () =>
+         touwa.git.getStatus());
+       touwa.commands.registerCommand("nodg.ok", async () => "ok");
+     };`;
+  const dir = writeExtension(base, manifest, code);
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nodebuggit-ext",
+    "1.25.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 86,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nodebuggit-ext", "nodg.session"),
+      /workbench\.debug/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "nodebuggit-ext", "nodg.status"),
+      /workbench\.git/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "nodebuggit-ext", "nodg.ok"),
+      "ok",
+    );
+  } finally {
+    stopExtension("user", "nodebuggit-ext");
+  }
+
+  // 💡 権限があっても所有ウィンドウへの経路が無ければ使えない。
+  const gated = {
+    ...manifest,
+    name: "gateddebuggit-ext",
+    capabilities: ["commands", "workbench.debug", "workbench.git"],
+  };
+  const gatedDir = writeExtension(base, gated, code);
+  const gatedInfo = parseExtensionManifest(
+    JSON.stringify(gated),
+    "user",
+    "gateddebuggit-ext",
+    "1.25.0",
+  );
+  await startExtension({
+    info: gatedInfo,
+    extensionDir: gatedDir,
+    workspaceRoot: base,
+    ownerId: 87,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "gateddebuggit-ext", "nodg.session"),
+      /利用できません/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "gateddebuggit-ext", "nodg.status"),
+      /利用できません/,
+    );
+  } finally {
+    stopExtension("user", "gateddebuggit-ext");
   }
 });

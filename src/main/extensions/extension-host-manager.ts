@@ -33,6 +33,7 @@ import {
   stopTask,
   type TaskRunResult,
 } from "../tasks/tasks-service.ts";
+import { getGitLog, getGitStatus } from "../git/git-service.ts";
 import {
   asExtensionStorageKey,
   type ExtensionStorage,
@@ -95,6 +96,10 @@ export type ExtensionHostServices = {
   }) => Promise<Record<string, SettingValue>>;
   // 💡 所有ウィンドウのターミナル一覧。未注入の環境では参照できない。
   getTerminals?: (options: {
+    workspaceRoot: string;
+  }) => Promise<unknown>;
+  // 💡 所有ウィンドウのデバッグセッション状態。未注入では参照できない。
+  getDebugSession?: (options: {
     workspaceRoot: string;
   }) => Promise<unknown>;
   // 💡 拡張起動後にワークスペースが切り替わっていないか確かめる。
@@ -695,6 +700,60 @@ export type ExtensionWorkbenchTasksResult = {
   error: string | null;
 };
 
+/** 💡 デバッグセッションの呼び出しフレーム1件。本文は含めない。 */
+export type ExtensionDebugFrame = {
+  name: string;
+  relativePath: string;
+  line: number;
+  column: number;
+};
+
+/** 💡 所有ウィンドウのデバッグセッション状態。変数の値は含めない。 */
+export type ExtensionDebugSession = {
+  active: boolean;
+  backend: "builtin" | "dap" | null;
+  status: "idle" | "running" | "paused" | "terminated";
+  reason: string | null;
+  relativePath: string | null;
+  ownedByExtension: boolean;
+  frames: ExtensionDebugFrame[];
+  framesTruncated: boolean;
+};
+
+/** 💡 Git の変更1件。パスはワークスペース内の相対パスだけ。 */
+export type ExtensionGitStatusEntry = {
+  relativePath: string;
+  originalPath: string | null;
+  indexStatus: string;
+  worktreeStatus: string;
+  kind: "tracked" | "renamed" | "unmerged" | "untracked" | "ignored";
+};
+
+/** 💡 Git の状態。参照のみで、書き込み操作は提供しない。 */
+export type ExtensionGitStatus = {
+  isRepository: boolean;
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  entries: ExtensionGitStatusEntry[];
+  truncated: boolean;
+};
+
+/** 💡 Git のコミット1件。メールアドレスは含めない。 */
+export type ExtensionGitCommit = {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  authorName: string;
+  authorTime: number;
+};
+
+/** 💡 Git の履歴。新しい順に上限件数まで返す。 */
+export type ExtensionGitLogResult = {
+  commits: ExtensionGitCommit[];
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1066,6 +1125,10 @@ const MAX_WORKBENCH_TASK_LABEL_CHARS = 100;
 const MAX_WORKBENCH_TASK_OUTPUT_CHARS = 10_000;
 const MAX_RUNNING_WORKBENCH_TASKS_PER_EXTENSION = 4;
 const MAX_WORKBENCH_OPERATIONS_PER_WINDOW = 100;
+const MAX_DEBUG_FRAMES_RETURNED = 50;
+const MAX_GIT_ENTRIES_RETURNED = 200;
+const MAX_GIT_LOG_LIMIT = 50;
+const DEFAULT_GIT_LOG_LIMIT = 20;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -4223,10 +4286,14 @@ async function readAppSettings(
   return settings;
 }
 
-/** 💡 ターミナル／タスク操作の権限・頻度・ワークスペースを検証する。 */
+/** 💡 ワークベンチ操作の権限・頻度・ワークスペースを検証する。 */
 function requireWorkbenchOperation(
   entry: RunningExtension,
-  capability: "workbench.terminals" | "workbench.tasks",
+  capability:
+    | "workbench.terminals"
+    | "workbench.tasks"
+    | "workbench.debug"
+    | "workbench.git",
 ): string {
   requireCapability(entry, capability);
   const workspaceRoot = requireWorkspaceRoot(entry);
@@ -4238,7 +4305,7 @@ function requireWorkbenchOperation(
     entry.workbenchOperationTimes.length >=
     MAX_WORKBENCH_OPERATIONS_PER_WINDOW
   ) {
-    throw new Error("ターミナル／タスク操作が頻繁すぎます。");
+    throw new Error("ワークベンチ操作が頻繁すぎます。");
   }
   entry.workbenchOperationTimes.push(now);
   return workspaceRoot;
@@ -4255,7 +4322,7 @@ async function assertCurrentWorkspace(
   const services = entry.services;
   if (services === null || services.assertWorkspaceCurrent === undefined) {
     throw new Error(
-      "この環境ではターミナルとタスクの参照・実行を利用できません。",
+      "この環境ではワークベンチの参照・実行を利用できません。",
     );
   }
   await services.assertWorkspaceCurrent({ workspaceRoot });
@@ -4273,7 +4340,7 @@ async function listWorkbenchTerminals(
   const services = entry.services;
   if (services === null || services.getTerminals === undefined) {
     throw new Error(
-      "この環境ではターミナルとタスクの参照・実行を利用できません。",
+      "この環境ではワークベンチの参照・実行を利用できません。",
     );
   }
   const raw = await services.getTerminals({ workspaceRoot });
@@ -4468,6 +4535,179 @@ async function stopWorkbenchTask(
     stopped,
     running:
       isTaskRunning(label) || entry.runningWorkbenchTasks.has(label),
+  };
+}
+
+/** 💡 所有ウィンドウから返ったデバッグセッション状態を検証する。 */
+async function getWorkbenchDebugSession(
+  entry: RunningExtension,
+): Promise<ExtensionDebugSession> {
+  const workspaceRoot = requireWorkbenchOperation(entry, "workbench.debug");
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const services = entry.services;
+  if (services === null || services.getDebugSession === undefined) {
+    throw new Error(
+      "この環境ではワークベンチの参照・実行を利用できません。",
+    );
+  }
+  const idle: ExtensionDebugSession = {
+    active: false,
+    backend: null,
+    status: "idle",
+    reason: null,
+    relativePath: null,
+    ownedByExtension: false,
+    frames: [],
+    framesTruncated: false,
+  };
+  const raw = await services.getDebugSession({ workspaceRoot });
+  if (typeof raw !== "object" || raw === null) return idle;
+  const record = raw as Record<string, unknown>;
+  const status =
+    record.status === "running" ||
+    record.status === "paused" ||
+    record.status === "terminated"
+      ? record.status
+      : "idle";
+  const active = record.active === true && status !== "idle";
+  if (!active && status !== "terminated") return idle;
+  const backend =
+    record.backend === "builtin" || record.backend === "dap"
+      ? record.backend
+      : null;
+  const reason =
+    typeof record.reason === "string" && record.reason.trim() !== ""
+      ? sanitizeStatusBarText(record.reason, 128).trim()
+      : null;
+  const frames: ExtensionDebugFrame[] = [];
+  const rawFrames = Array.isArray(record.frames) ? record.frames : [];
+  for (const item of rawFrames) {
+    if (frames.length >= MAX_DEBUG_FRAMES_RETURNED) break;
+    if (typeof item !== "object" || item === null) continue;
+    const frame = item as Record<string, unknown>;
+    if (
+      typeof frame.line !== "number" ||
+      !Number.isInteger(frame.line) ||
+      frame.line < 0 ||
+      frame.line > MAX_EDITOR_POSITION ||
+      typeof frame.column !== "number" ||
+      !Number.isInteger(frame.column) ||
+      frame.column < 0 ||
+      frame.column > MAX_EDITOR_POSITION
+    ) {
+      continue;
+    }
+    frames.push({
+      name: sanitizeStatusBarText(frame.name, 256).trim(),
+      relativePath: isWorkspaceRelativePath(frame.relativePath)
+        ? frame.relativePath
+        : "",
+      line: frame.line,
+      column: frame.column,
+    });
+  }
+  return {
+    active,
+    backend: active || status === "terminated" ? backend : null,
+    status,
+    reason,
+    relativePath: isWorkspaceRelativePath(record.relativePath)
+      ? record.relativePath
+      : null,
+    ownedByExtension: active && entry.debugging,
+    frames: status === "paused" ? frames : [],
+    framesTruncated:
+      status === "paused" && rawFrames.length > frames.length,
+  };
+}
+
+/** 💡 Git の状態を参照する。ステージ・コミット等の書き込みはしない。 */
+async function getWorkbenchGitStatus(
+  entry: RunningExtension,
+): Promise<ExtensionGitStatus> {
+  const workspaceRoot = requireWorkbenchOperation(entry, "workbench.git");
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const status = await getGitStatus(workspaceRoot);
+  const entries: ExtensionGitStatusEntry[] = [];
+  let dropped = false;
+  for (const item of status.entries) {
+    if (entries.length >= MAX_GIT_ENTRIES_RETURNED) {
+      dropped = true;
+      break;
+    }
+    if (
+      !isWorkspaceRelativePath(item.relativePath) ||
+      item.indexStatus.length !== 1 ||
+      item.worktreeStatus.length !== 1
+    ) {
+      dropped = true;
+      continue;
+    }
+    entries.push({
+      relativePath: item.relativePath,
+      originalPath: isWorkspaceRelativePath(item.originalPath)
+        ? item.originalPath
+        : null,
+      indexStatus: item.indexStatus,
+      worktreeStatus: item.worktreeStatus,
+      kind: item.kind,
+    });
+  }
+  const label = (value: string | null): string | null => {
+    if (value === null) return null;
+    const text = sanitizeStatusBarText(value, 256).trim();
+    return text === "" ? null : text;
+  };
+  return {
+    isRepository: status.isRepository,
+    branch: label(status.branch),
+    upstream: label(status.upstream),
+    ahead: Math.max(0, Math.floor(status.ahead) || 0),
+    behind: Math.max(0, Math.floor(status.behind) || 0),
+    entries,
+    truncated: status.truncated || dropped,
+  };
+}
+
+/** 💡 Git の履歴を参照する。件数は上限内で検証する。 */
+async function getWorkbenchGitLog(
+  entry: RunningExtension,
+  value: unknown,
+): Promise<ExtensionGitLogResult> {
+  const workspaceRoot = requireWorkbenchOperation(entry, "workbench.git");
+  let limit = DEFAULT_GIT_LOG_LIMIT;
+  if (value !== null && value !== undefined) {
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value) ||
+      value < 1 ||
+      value > MAX_GIT_LOG_LIMIT
+    ) {
+      throw new Error(
+        `Git の履歴の件数は1から${MAX_GIT_LOG_LIMIT}までの整数で指定してください。`,
+      );
+    }
+    limit = value;
+  }
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const commits = await getGitLog(workspaceRoot, limit);
+  return {
+    commits: commits
+      .filter(
+        (commit) =>
+          /^[0-9a-f]{7,64}$/i.test(commit.hash) &&
+          /^[0-9a-f]{4,64}$/i.test(commit.shortHash),
+      )
+      .map((commit) => ({
+        hash: commit.hash,
+        shortHash: commit.shortHash,
+        subject: sanitizeStatusBarText(commit.subject, 512).trim(),
+        authorName: sanitizeStatusBarText(commit.authorName, 128).trim(),
+        authorTime:
+          Number.isFinite(commit.authorTime) && commit.authorTime > 0
+            ? Math.floor(commit.authorTime)
+            : 0,
+      })),
   };
 }
 
@@ -5746,6 +5986,15 @@ async function handleApiCall(
     }
     case "workbench.stopTask": {
       return stopWorkbenchTask(entry, args.label);
+    }
+    case "workbench.getDebugSession": {
+      return getWorkbenchDebugSession(entry);
+    }
+    case "workbench.getGitStatus": {
+      return getWorkbenchGitStatus(entry);
+    }
+    case "workbench.getGitLog": {
+      return getWorkbenchGitLog(entry, args.limit);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

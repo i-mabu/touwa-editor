@@ -1441,6 +1441,22 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         requireCapability("debug.start");
         return callApi("debug.stop", {});
       },
+      getSession: () => {
+        requireCapability("workbench.debug");
+        return callApi("workbench.getDebugSession", {});
+      },
+    }),
+    git: Object.freeze({
+      getStatus: () => {
+        requireCapability("workbench.git");
+        return callApi("workbench.getGitStatus", {});
+      },
+      getLog: (limit) => {
+        requireCapability("workbench.git");
+        return callApi("workbench.getGitLog", {
+          limit: limit === undefined ? null : limit,
+        });
+      },
     }),
     workspace: Object.freeze({
       readFile: (relativePath) => {

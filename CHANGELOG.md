@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.25.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.18.0`）: `workbench.debug` 権限に対応するデバッグセッション状態APIを追加。`touwa.debug.getSession()` は所有ウィンドウのセッション状態 `{ active, backend, status, reason, relativePath, ownedByExtension, frames, framesTruncated }`（`frames` は一時停止中のみ、各項目は `{ name, relativePath, line, column }`、最大50件）を返す。変数の値や出力は含めない
+- `workbench.git` 権限に対応するGit参照APIを追加。`touwa.git.getStatus()` は `{ isRepository, branch, upstream, ahead, behind, entries, truncated }`（各項目は `{ relativePath, originalPath, indexStatus, worktreeStatus, kind }`、最大200件）を返し、`touwa.git.getLog(limit?)` は履歴 `{ commits }`（各項目は `{ hash, shortHash, subject, authorName, authorTime }`、既定20件・最大50件）を返す。メールアドレスは含めない
+
+### Changed
+
+- Gitは参照のみで、ステージ・アンステージ・破棄・コミット・フェッチ・プル・プッシュなどの書き込みは拡張からできない。パスはワークスペース内の相対パスだけを返し、ワークスペース外を指す項目は落として `truncated` を立てる。他のウィンドウが所有するデバッグセッションは見せず、ワークスペースが切り替わっていたら参照しない
+- 上限: フレームは最大50件、Gitの変更は最大200件、履歴は最大50件、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.24.0] - 2026-12-24
 
 ### Added
