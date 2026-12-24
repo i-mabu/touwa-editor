@@ -46,6 +46,8 @@ extensions/
 - ワークスペース境界は本体と同じ検証が Main 側で適用されます
 - 拡張 API は本体版と独立にバージョニングされ、起動前に `apiVersion` と `engines.touwa` の両方で互換が判定されます。互換でない拡張・未知の権限を宣言する拡張は起動しません
 - 入口は `main` で宣言した拡張フォルダー内の `.js` / `.cjs` 単一ファイルで、`exports.activate(context)` を公開してください。`require` は `'touwa'` だけが使えます
+- `terminal.create` 権限では `touwa.window.createTerminal({ name })` でターミナルを作成でき、`sendText` / `dispose` は自分が作成したものにだけ使えます。シェルは本体が選び、コマンド名は指定できません
+- `debug.start` 権限では `touwa.debug.startDebugging(relativePath, breakpoints)` で本体と同じ経路のデバッグを開始でき、`stopDebugging()` は自分が開始したセッションだけを止めます
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。
 

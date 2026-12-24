@@ -71,7 +71,7 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 
 ### Extension Host
 
-有効化された拡張は拡張ごとに子プロセス（`src/main/extensions/extension-host.ts`、ビルドでは `out/main/extension-host.js`）を fork し、その中で `node:vm` コンテキスト（文字列・Wasm のコード生成は無効）へ入口コードを閉じ込めて実行します。拡張へ渡すのはコンテキスト内で作った `touwa` API と `console`・タイマーだけで、`process` や `'touwa'` 以外の `require` へは触れません。API 呼び出しは JSON で Main へ渡り、権限（`commands` / `notifications` / `workspace.read` / `workspace.write`）とワークスペース境界を Main 側で検証してから実行します。互換でない拡張・未知の権限を宣言する拡張・入口が拡張フォルダーの外を指す拡張は起動しません。有効化状態はユーザーデータの `extensions-enabled.json` に保存され、所有ウィンドウが閉じるとホストも止まります。
+有効化された拡張は拡張ごとに子プロセス（`src/main/extensions/extension-host.ts`、ビルドでは `out/main/extension-host.js`）を fork し、その中で `node:vm` コンテキスト（文字列・Wasm のコード生成は無効）へ入口コードを閉じ込めて実行します。拡張へ渡すのはコンテキスト内で作った `touwa` API と `console`・タイマーだけで、`process` や `'touwa'` 以外の `require` へは触れません。API 呼び出しは JSON で Main へ渡り、権限（`commands` / `notifications` / `workspace.read` / `workspace.write` / `terminal.create` / `debug.start`）とワークスペース境界を Main 側で検証してから実行します。ターミナル・デバッグの実体は所有ウィンドウ側（IPC）が持ち、マネージャーへサービスとして注入されます。拡張は自分が作成したターミナル（最大4個）と自分が開始したデバッグセッションだけを操作でき、無効化・ホスト終了でどちらも片付けられます。シェルとデバッグ後端は本体と同じ選択・検証を通り、拡張はコマンド名を指定できません。互換でない拡張・未知の権限を宣言する拡張・入口が拡張フォルダーの外を指す拡張は起動しません。有効化状態はユーザーデータの `extensions-enabled.json` に保存され、所有ウィンドウが閉じるとホストも止まります。
 
 ### カラーテーマ
 

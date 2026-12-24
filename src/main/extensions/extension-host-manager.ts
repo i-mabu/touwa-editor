@@ -17,11 +17,49 @@ import {
 } from "../workspace/workspace-service.ts";
 import type { ExtensionInfo } from "./extensions-service.ts";
 
+/** 💡 拡張が作成したターミナルの情報。 */
+export type ExtensionTerminalInfo = {
+  id: string;
+  name: string;
+  shell: string;
+  mode: "pty" | "pipe";
+};
+
+/** 💡 拡張APIから開始するデバッグのブレークポイント。 */
+export type ExtensionBreakpoint = {
+  relativePath: string;
+  line: number;
+};
+
+/**
+ * 💡 ターミナル・デバッグの実体は所有ウィンドウ側（IPC）が持つため、
+ * 💡 マネージャーへはサービスとして注入する。未注入の環境では
+ * 💡 terminal.create / debug.start は使えない（fail-closed）。
+ */
+export type ExtensionHostServices = {
+  createTerminal: (options: {
+    name: string;
+    workspaceRoot: string;
+    onData: (text: string) => void;
+    onExit: () => void;
+  }) => Promise<Omit<ExtensionTerminalInfo, "name">>;
+  writeTerminal: (id: string, data: string) => boolean;
+  disposeTerminal: (id: string) => boolean;
+  startDebugging: (options: {
+    workspaceRoot: string;
+    relativePath: string;
+    breakpoints: ExtensionBreakpoint[];
+  }) => Promise<{ backend: string }>;
+  stopDebugging: () => Promise<boolean>;
+};
+
 /** 💡 拡張の実行状態。パネル表示とコマンド実行可否に使う。 */
 export type ExtensionHostState = {
   enabled: boolean;
   running: boolean;
   registeredCommands: string[];
+  terminals: ExtensionTerminalInfo[];
+  debugging: boolean;
   error: string | null;
   logs: string[];
 };
@@ -40,6 +78,9 @@ type RunningExtension = {
   workspaceRoot: string | null;
   child: ChildProcess;
   registeredCommands: Set<string>;
+  terminals: Map<string, ExtensionTerminalInfo>;
+  debugging: boolean;
+  services: ExtensionHostServices | null;
   logs: string[];
   error: string | null;
   ready: boolean;
@@ -62,6 +103,12 @@ const MAX_LOG_CHARS = 500;
 const MAX_NOTIFICATION_CHARS = 1000;
 const MAX_WRITE_CHARS = 2_000_000;
 const MAX_ENABLED_IDS = 200;
+const MAX_TERMINALS_PER_EXTENSION = 4;
+const MAX_TERMINAL_NAME_CHARS = 64;
+const MAX_TERMINAL_TEXT_CHARS = 10_000;
+const MAX_BREAKPOINTS = 500;
+const MAX_BREAKPOINT_LINE = 1_000_000;
+const MAX_PATH_CHARS = 1024;
 
 const running = new Map<string, RunningExtension>();
 const lastErrors = new Map<string, string>();
@@ -172,6 +219,78 @@ function requireCapability(
   }
 }
 
+function requireServices(
+  entry: RunningExtension,
+): ExtensionHostServices {
+  if (entry.services === null) {
+    throw new Error(
+      "この環境ではターミナル／デバッグAPIを利用できません。",
+    );
+  }
+  return entry.services;
+}
+
+/** 💡 自分が作成したターミナルだけを操作できるようにする。 */
+function requireOwnedTerminal(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionTerminalInfo {
+  const terminal =
+    typeof id === "string" ? entry.terminals.get(id) : undefined;
+  if (terminal === undefined) {
+    throw new Error("この拡張が作成したターミナルではありません。");
+  }
+  return terminal;
+}
+
+/** 💡 ブレークポイント配列を本体と同じ上限で検証する。 */
+function asBreakpoints(value: unknown): ExtensionBreakpoint[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_BREAKPOINTS) {
+    throw new Error("ブレークポイントの指定が不正です。");
+  }
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("ブレークポイントの指定が不正です。");
+    }
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.relativePath !== "string" ||
+      record.relativePath === "" ||
+      record.relativePath.length > MAX_PATH_CHARS ||
+      typeof record.line !== "number" ||
+      !Number.isInteger(record.line) ||
+      record.line < 1 ||
+      record.line > MAX_BREAKPOINT_LINE
+    ) {
+      throw new Error("ブレークポイントの指定が不正です。");
+    }
+    return { relativePath: record.relativePath, line: record.line };
+  });
+}
+
+/**
+ * 💡 拡張が作ったターミナルと、自分が開始したデバッグセッションを片付ける。
+ * 💡 無効化・ホスト終了のどちらでも残さない。
+ */
+function cleanupEntryResources(entry: RunningExtension): void {
+  const services = entry.services;
+  if (services !== null) {
+    for (const terminal of entry.terminals.values()) {
+      try {
+        services.disposeTerminal(terminal.id);
+      } catch {
+        // 💡 既に終了している場合はそのまま進む。
+      }
+    }
+    if (entry.debugging) {
+      entry.debugging = false;
+      void services.stopDebugging().catch(() => false);
+    }
+  }
+  entry.terminals.clear();
+}
+
 function requireWorkspaceRoot(entry: RunningExtension): string {
   if (entry.workspaceRoot === null) {
     throw new Error("ワークスペースが開かれていません。");
@@ -245,6 +364,83 @@ async function handleApiCall(
       requireCapability(entry, "workspace.read");
       return listWorkspaceFiles(requireWorkspaceRoot(entry));
     }
+    case "terminal.create": {
+      requireCapability(entry, "terminal.create");
+      const workspaceRoot = requireWorkspaceRoot(entry);
+      const services = requireServices(entry);
+      if (entry.terminals.size >= MAX_TERMINALS_PER_EXTENSION) {
+        throw new Error(
+          `ターミナルは拡張ごとに最大 ${MAX_TERMINALS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const requested = String(args.name ?? "").trim();
+      const name = (requested === "" ? entry.info.id : requested).slice(
+        0,
+        MAX_TERMINAL_NAME_CHARS,
+      );
+      // 💡 シェル自体は本体と同じ候補から Main が選び、拡張は
+      // 💡 コマンド名も引数も指定できない（shell: false の方針を維持）。
+      let terminalId: string | null = null;
+      const created = await services.createTerminal({
+        name,
+        workspaceRoot,
+        onData: (text) => pushLog(entry, `[terminal:${name}] ${text}`),
+        onExit: () => {
+          if (terminalId !== null) entry.terminals.delete(terminalId);
+        },
+      });
+      terminalId = created.id;
+      const info: ExtensionTerminalInfo = { ...created, name };
+      entry.terminals.set(info.id, info);
+      return info;
+    }
+    case "terminal.sendText": {
+      requireCapability(entry, "terminal.create");
+      const services = requireServices(entry);
+      const terminal = requireOwnedTerminal(entry, args.id);
+      const text = String(args.text ?? "");
+      if (text.length > MAX_TERMINAL_TEXT_CHARS) {
+        throw new Error("ターミナルへ送る文字列が長すぎます。");
+      }
+      const addNewLine = args.addNewLine !== false;
+      const data = addNewLine
+        ? text + (terminal.mode === "pty" ? "\r" : "\n")
+        : text;
+      return services.writeTerminal(terminal.id, data);
+    }
+    case "terminal.dispose": {
+      requireCapability(entry, "terminal.create");
+      const services = requireServices(entry);
+      const terminal = requireOwnedTerminal(entry, args.id);
+      entry.terminals.delete(terminal.id);
+      return services.disposeTerminal(terminal.id);
+    }
+    case "debug.start": {
+      requireCapability(entry, "debug.start");
+      const workspaceRoot = requireWorkspaceRoot(entry);
+      const services = requireServices(entry);
+      const relativePath = String(args.relativePath ?? "");
+      if (relativePath === "" || relativePath.length > MAX_PATH_CHARS) {
+        throw new Error("デバッグ対象のパスが不正です。");
+      }
+      const breakpoints = asBreakpoints(args.breakpoints);
+      // 💡 後端の選択と境界検証は本体のデバッグ開始と同じ経路を通す。
+      const result = await services.startDebugging({
+        workspaceRoot,
+        relativePath,
+        breakpoints,
+      });
+      entry.debugging = true;
+      return { relativePath, backend: result.backend };
+    }
+    case "debug.stop": {
+      requireCapability(entry, "debug.start");
+      const services = requireServices(entry);
+      // 💡 自分が開始したセッションだけを止められる。
+      if (!entry.debugging) return false;
+      entry.debugging = false;
+      return services.stopDebugging();
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -267,6 +463,7 @@ export async function startExtension(options: {
   workspaceRoot: string | null;
   ownerId: number;
   onNotification: (notification: ExtensionNotification) => void;
+  services?: ExtensionHostServices;
 }): Promise<ExtensionHostState> {
   const { info } = options;
   const key = extensionKey(info.scope, info.id);
@@ -290,6 +487,9 @@ export async function startExtension(options: {
     workspaceRoot: options.workspaceRoot,
     child,
     registeredCommands: new Set(),
+    terminals: new Map(),
+    debugging: false,
+    services: options.services ?? null,
     logs: [],
     error: null,
     ready: false,
@@ -365,6 +565,7 @@ export async function startExtension(options: {
     }
   });
   child.on("exit", (code) => {
+    cleanupEntryResources(entry);
     if (running.get(key) === entry) running.delete(key);
     for (const pending of entry.pendingInvokes.values()) {
       clearTimeout(pending.timer);
@@ -431,6 +632,7 @@ export function stopExtension(
   const entry = running.get(key);
   if (!entry) return false;
   running.delete(key);
+  cleanupEntryResources(entry);
   try {
     entry.child.send({ type: "deactivate" });
   } catch {
@@ -489,6 +691,8 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
     enabled,
     running: entry?.ready === true,
     registeredCommands: entry ? [...entry.registeredCommands] : [],
+    terminals: entry ? [...entry.terminals.values()] : [],
+    debugging: entry?.debugging === true,
     error: entry?.error ?? lastErrors.get(key) ?? null,
     logs: entry ? [...entry.logs] : [],
   };

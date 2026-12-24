@@ -593,3 +593,184 @@ test("extension start blockers and entry boundary are fail-closed", async () => 
     ["user:acme.hello-ext"],
   );
 });
+
+test("extension host terminal and debug APIs are capability and ownership gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "term-ext",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "term.run", title: "Terminal" },
+        { command: "term.foreign", title: "Foreign" },
+        { command: "debug.run", title: "Debug" },
+      ],
+    },
+    capabilities: ["commands", "terminal.create", "debug.start"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let terminal = null;
+     exports.activate = () => {
+       touwa.commands.registerCommand("term.run", async () => {
+         terminal = await touwa.window.createTerminal({ name: "build" });
+         const sent = await terminal.sendText("echo hi");
+         return [terminal.name, terminal.shell, terminal.mode, sent].join(",");
+       });
+       touwa.commands.registerCommand("term.foreign", async () => {
+         const other = await touwa.window.createTerminal({ name: "other" });
+         await other.dispose();
+         try {
+           await other.sendText("echo nope");
+           return "sent";
+         } catch (error) {
+           return "denied:" + error.message;
+         }
+       });
+       touwa.commands.registerCommand("debug.run", async () => {
+         const started = await touwa.debug.startDebugging("main.js", [
+           { relativePath: "main.js", line: 3 },
+         ]);
+         const stopped = await touwa.debug.stopDebugging();
+         const stoppedAgain = await touwa.debug.stopDebugging();
+         return [started.backend, stopped, stoppedAgain].join(",");
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "term-ext",
+    "1.7.0",
+  );
+  const calls = { created: [], written: [], disposed: [], debug: [], debugStops: 0 };
+  let nextId = 1;
+  const services = {
+    createTerminal: async ({ name, workspaceRoot }) => {
+      calls.created.push({ name, workspaceRoot });
+      const id = `term-${nextId++}`;
+      return { id, shell: "sh", mode: "pipe" };
+    },
+    writeTerminal: (id, data) => {
+      calls.written.push({ id, data });
+      return true;
+    },
+    disposeTerminal: (id) => {
+      calls.disposed.push(id);
+      return true;
+    },
+    startDebugging: async (options) => {
+      calls.debug.push(options);
+      return { backend: "builtin" };
+    },
+    stopDebugging: async () => {
+      calls.debugStops += 1;
+      return true;
+    },
+  };
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 3,
+    onNotification: () => {},
+    services,
+  });
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "term-ext", "term.run"),
+      "build,sh,pipe,true",
+    );
+    assert.deepEqual(calls.written, [{ id: "term-1", data: "echo hi\n" }]);
+    const foreign = await invokeExtensionCommand(
+      "user",
+      "term-ext",
+      "term.foreign",
+    );
+    assert.match(foreign, /^denied:.*ターミナルではありません/);
+    assert.equal(
+      await invokeExtensionCommand("user", "term-ext", "debug.run"),
+      "builtin,true,false",
+    );
+    assert.deepEqual(calls.debug, [
+      {
+        workspaceRoot: base,
+        relativePath: "main.js",
+        breakpoints: [{ relativePath: "main.js", line: 3 }],
+      },
+    ]);
+    assert.equal(calls.debugStops, 1);
+  } finally {
+    stopExtension("user", "term-ext");
+  }
+  // 💡 無効化で残っていたターミナル（term-1）も片付けられる。
+  assert.ok(calls.disposed.includes("term-1"));
+});
+
+test("extension host denies terminal and debug without capabilities", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "plain-ext",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "plain.term", title: "Terminal" },
+        { command: "plain.debug", title: "Debug" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("plain.term", async () => {
+         await touwa.window.createTerminal();
+         return "created";
+       });
+       touwa.commands.registerCommand("plain.debug", async () => {
+         await touwa.debug.startDebugging("main.js");
+         return "started";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "plain-ext",
+    "1.7.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 4,
+    onNotification: () => {},
+    services: {
+      createTerminal: async () => ({ id: "x", shell: "sh", mode: "pipe" }),
+      writeTerminal: () => true,
+      disposeTerminal: () => true,
+      startDebugging: async () => ({ backend: "builtin" }),
+      stopDebugging: async () => true,
+    },
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "plain-ext", "plain.term"),
+      /terminal\.create/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "plain-ext", "plain.debug"),
+      /debug\.start/,
+    );
+  } finally {
+    stopExtension("user", "plain-ext");
+  }
+});

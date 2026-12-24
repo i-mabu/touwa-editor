@@ -45,6 +45,8 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "codeGeneration",
   "__touwaBootstrap",
   "registerCommand",
+  "createTerminal",
+  "startDebugging",
 ]);
 
 requireTokens("src/main/extensions/extension-host-manager.ts", [
@@ -53,6 +55,9 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "invokeExtensionCommand",
   "extensionStartBlocker",
   "loadEnabledExtensions",
+  "terminal.create",
+  "debug.start",
+  "ExtensionHostServices",
 ]);
 
 requireTokens("src/main/ipc/register-ipc.ts", [

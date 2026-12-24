@@ -226,6 +226,20 @@ export function ExtensionsPanel({
           {extension.host.error && (
             <p className="error-text">{extension.host.error}</p>
           )}
+          {extension.host.terminals.length > 0 && (
+            <p className="info-text">
+              ターミナル:{" "}
+              {extension.host.terminals
+                .map(
+                  (terminal) =>
+                    `${terminal.name}（${terminal.shell} / ${terminal.mode}）`,
+                )
+                .join(", ")}
+            </p>
+          )}
+          {extension.host.debugging && (
+            <p className="info-text">デバッグセッション実行中（拡張から開始）</p>
+          )}
           {extension.host.logs.length > 0 && (
             <pre className="extension-logs">
               {extension.host.logs.slice(-10).join("\n")}

@@ -83,7 +83,7 @@
 - `terminal.create`
 - `debug.start`
 
-既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。`terminal.create` / `debug.start` に対応するAPIは現行版では未提供です。
+既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
 ## エラー表示
 
@@ -120,6 +120,9 @@ exports.deactivate = () => {};
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |
+| `touwa.window.createTerminal({ name })` | `terminal.create` | ワークスペースを作業フォルダーとしてターミナルを作成（拡張ごとに最大4個）。シェルは本体と同じ候補から Main が選び、拡張はコマンド名を指定できない。戻り値の `sendText(text, addNewLine)` / `dispose()` は自分が作成したターミナルにだけ使え、出力は拡張パネルのログへ出る。無効化で自動的に閉じる |
+| `touwa.debug.startDebugging(relativePath, breakpoints)` | `debug.start` | 本体のデバッグ開始と同じ経路（`debug.json` 定義 → 内蔵 CDP → 検出できた既知アダプター、境界検証つき）でセッションを開始。ブレークポイントは最大500件。セッションは同時に1つ |
+| `touwa.debug.stopDebugging()` | `debug.start` | 自分が開始したデバッグセッションだけを停止。開始していない場合は `false` |
 | `touwa.extension.id` / `touwa.apiVersion` | なし | 自分のIDと拡張API版 |
 
 起動は10秒、コマンド実行は30秒でタイムアウトします。ホストが異常終了してもエディタ本体には影響せず、エラーは拡張パネルに表示されます。

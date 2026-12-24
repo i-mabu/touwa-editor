@@ -104,6 +104,45 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         requireCapability("notifications");
         return callApi("notify", { message: String(message) });
       },
+      createTerminal: async (options) => {
+        requireCapability("terminal.create");
+        const name =
+          options && typeof options === "object" && options.name !== undefined
+            ? String(options.name)
+            : "";
+        const info = await callApi("terminal.create", { name });
+        return Object.freeze({
+          id: info.id,
+          name: info.name,
+          shell: info.shell,
+          mode: info.mode,
+          sendText: (text, addNewLine) => {
+            requireCapability("terminal.create");
+            return callApi("terminal.sendText", {
+              id: info.id,
+              text: String(text),
+              addNewLine: addNewLine !== false,
+            });
+          },
+          dispose: () => {
+            requireCapability("terminal.create");
+            return callApi("terminal.dispose", { id: info.id });
+          },
+        });
+      },
+    }),
+    debug: Object.freeze({
+      startDebugging: (relativePath, breakpoints) => {
+        requireCapability("debug.start");
+        return callApi("debug.start", {
+          relativePath: String(relativePath),
+          breakpoints: Array.isArray(breakpoints) ? breakpoints : [],
+        });
+      },
+      stopDebugging: () => {
+        requireCapability("debug.start");
+        return callApi("debug.stop", {});
+      },
     }),
     workspace: Object.freeze({
       readFile: (relativePath) => {

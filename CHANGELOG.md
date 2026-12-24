@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.7.0] - 2026-12-24
+
+### Added
+
+- 拡張APIの拡大: `terminal.create` 権限に対応する `touwa.window.createTerminal({ name })`（戻り値の `sendText` / `dispose` つき、拡張ごとに最大4個、出力は拡張パネルのログへ）と、`debug.start` 権限に対応する `touwa.debug.startDebugging(relativePath, breakpoints)` / `stopDebugging()` を追加
+- 拡張パネルへ、拡張が作成したターミナルとデバッグセッションの状態表示を追加
+
+### Changed
+
+- ターミナル・デバッグの実体は所有ウィンドウ側（IPC）が持ち、Extension Host マネージャーへサービスとして注入。シェル選択とデバッグ後端選択・境界検証は本体と同じ経路を通り、拡張はコマンド名を指定できない。拡張は自分が作成したターミナルと自分が開始したデバッグセッションだけを操作でき、無効化・ホスト終了でどちらも片付けられる
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.6.0] - 2026-12-24
 
 ### Added

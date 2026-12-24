@@ -37,6 +37,8 @@ import {
   stateOf,
   stopExtension,
   stopExtensionsForOwner,
+  type ExtensionBreakpoint,
+  type ExtensionHostServices,
 } from "../extensions/extension-host-manager.ts";
 import {
   scanExtensions,
@@ -447,6 +449,81 @@ export function registerIpc(options: { userDataPath: string }): void {
   });
 
   // 🧩 Extension Host: 明示的に有効化された拡張だけを子プロセスで実行する。
+  // 💡 terminal.create / debug.start の実体は所有ウィンドウの
+  // 💡 ターミナル・デバッグ所有権と同じ経路で扱う。
+  function extensionServices(sender: WebContents): ExtensionHostServices {
+    const senderId = sender.id;
+    return {
+      createTerminal: async ({ name, workspaceRoot, onData, onExit }) => {
+        void name;
+        const result = await terminalService.start(workspaceRoot, {
+          onData: (dataEvent) => {
+            onData(dataEvent.text);
+            if (!sender.isDestroyed()) {
+              sender.send("terminal:data", dataEvent);
+            }
+          },
+          onExit: (exitEvent) => {
+            terminalOwners.delete(exitEvent.id);
+            onExit();
+            if (!sender.isDestroyed()) {
+              sender.send("terminal:exit", exitEvent);
+            }
+          },
+        });
+        terminalOwners.set(result.id, senderId);
+        return result;
+      },
+      writeTerminal: (id, data) => {
+        if (terminalOwners.get(id) !== senderId) return false;
+        return terminalService.write(id, data);
+      },
+      disposeTerminal: (id) => {
+        if (terminalOwners.get(id) !== senderId) return false;
+        terminalOwners.delete(id);
+        return terminalService.kill(id);
+      },
+      startDebugging: async ({ workspaceRoot, relativePath, breakpoints }) => {
+        // 💡 拡張起動後にワークスペースが切り替わっていたら開始しない。
+        if (stateFor(sender).root !== workspaceRoot) {
+          throw new Error(
+            "ワークスペースが切り替わっているためデバッグを開始できません。",
+          );
+        }
+        const backend = await startDebugSession(
+          sender,
+          workspaceRoot,
+          relativePath,
+          breakpoints as ExtensionBreakpoint[],
+        );
+        return { backend };
+      },
+      stopDebugging: () => stopDebugSession(sender),
+    };
+  }
+
+  function extensionStartOptions(
+    sender: WebContents,
+    info: ExtensionInfo,
+    extensionDir: string,
+  ) {
+    return {
+      info,
+      extensionDir,
+      workspaceRoot: stateFor(sender).root,
+      ownerId: sender.id,
+      onNotification: (notification: {
+        extensionId: string;
+        scope: "user" | "workspace";
+        message: string;
+      }) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:notification", notification);
+        }
+      },
+      services: extensionServices(sender),
+    };
+  }
   async function listExtensionsWithHostState(sender: WebContents) {
     const state = stateFor(sender);
     const locations: { scope: "user" | "workspace"; dir: string }[] = [
@@ -471,17 +548,13 @@ export function registerIpc(options: { userDataPath: string }): void {
             ? userExtensionsDir
             : path.join(state.root as string, ".touwa", "extensions");
         try {
-          await startExtension({
-            info,
-            extensionDir: path.join(base, info.folder),
-            workspaceRoot: state.root,
-            ownerId: sender.id,
-            onNotification: (notification) => {
-              if (!sender.isDestroyed()) {
-                sender.send("extensions:notification", notification);
-              }
-            },
-          });
+          await startExtension(
+            extensionStartOptions(
+              sender,
+              info,
+              path.join(base, info.folder),
+            ),
+          );
         } catch {
           // 💡 起動失敗は stateOf の error としてパネルへ表示する。
         }
@@ -535,17 +608,9 @@ export function registerIpc(options: { userDataPath: string }): void {
         ref.scope === "user"
           ? userExtensionsDir
           : path.join(requireRoot(sender), ".touwa", "extensions");
-      await startExtension({
-        info,
-        extensionDir: path.join(base, info.folder),
-        workspaceRoot: state.root,
-        ownerId: sender.id,
-        onNotification: (notification) => {
-          if (!sender.isDestroyed()) {
-            sender.send("extensions:notification", notification);
-          }
-        },
-      });
+      await startExtension(
+        extensionStartOptions(sender, info, path.join(base, info.folder)),
+      );
       enabledSet.add(key);
       await saveEnabledExtensions(enabledExtensionsPath, enabledSet);
       return listExtensionsWithHostState(sender);
@@ -728,52 +793,76 @@ export function registerIpc(options: { userDataPath: string }): void {
     }
   }
 
+  // 💡 デバッグ開始の正本。debug:start IPC と拡張API（debug.start）の
+  // 💡 両方がここを通り、後端選択・境界検証・所有権を共有する。
+  async function startDebugSession(
+    sender: WebContents,
+    root: string,
+    script: string,
+    validBreakpoints: DebugBreakpoint[],
+  ): Promise<"builtin" | "dap"> {
+    if (debugService.running || dapDebugService.running) {
+      throw new Error("デバッグセッションが既に実行中です。");
+    }
+    const handlers: DebugHandlers = {
+      onState: (state) => {
+        if (!sender.isDestroyed()) sender.send("debug:state", state);
+      },
+      onOutput: (stream, text) => {
+        if (!sender.isDestroyed()) {
+          sender.send("debug:output", { stream, text });
+        }
+      },
+    };
+    const config = await loadDebugConfig(root);
+    if (config.error !== null) throw new Error(config.error);
+    // 💡 Precedence: a workspace-defined adapter wins, then the
+    // built-in Node.js debugger, then a detected known adapter
+    // (Python/debugpy, Go/dlv).
+    const adapter =
+      adapterForPath(config.adapters, script) ??
+      (isDebuggablePath(script)
+        ? null
+        : await detectedAdapterForPath(script));
+    let backend: "builtin" | "dap";
+    if (adapter !== null) {
+      await dapDebugService.start(
+        root,
+        adapter,
+        script,
+        validBreakpoints,
+        handlers,
+      );
+      backend = "dap";
+    } else if (isDebuggablePath(script)) {
+      await debugService.start(root, script, validBreakpoints, handlers);
+      backend = "builtin";
+    } else {
+      throw new Error(noDebuggerMessage(script));
+    }
+    debugBackend = backend;
+    debugOwner = sender.id;
+    return backend;
+  }
+
+  async function stopDebugSession(sender: WebContents): Promise<boolean> {
+    if (debugOwner !== sender.id || debugBackend === null) return false;
+    await activeDebugService().stop();
+    debugOwner = null;
+    debugBackend = null;
+    return true;
+  }
+
   ipcMain.handle(
     "debug:start",
     async (event, relativePath: unknown, breakpoints: unknown) => {
       const root = requireRoot(event.sender);
-      if (debugService.running || dapDebugService.running) {
-        throw new Error("Invalid debug session.");
-      }
-      const script = asPath(relativePath);
-      const validBreakpoints = asBreakpoints(breakpoints);
-      const sender = event.sender;
-      const handlers: DebugHandlers = {
-        onState: (state) => {
-          if (!sender.isDestroyed()) sender.send("debug:state", state);
-        },
-        onOutput: (stream, text) => {
-          if (!sender.isDestroyed()) {
-            sender.send("debug:output", { stream, text });
-          }
-        },
-      };
-      const config = await loadDebugConfig(root);
-      if (config.error !== null) throw new Error(config.error);
-      // 💡 Precedence: a workspace-defined adapter wins, then the
-      // built-in Node.js debugger, then a detected known adapter
-      // (Python/debugpy, Go/dlv).
-      const adapter =
-        adapterForPath(config.adapters, script) ??
-        (isDebuggablePath(script)
-          ? null
-          : await detectedAdapterForPath(script));
-      if (adapter !== null) {
-        await dapDebugService.start(
-          root,
-          adapter,
-          script,
-          validBreakpoints,
-          handlers,
-        );
-        debugBackend = "dap";
-      } else if (isDebuggablePath(script)) {
-        await debugService.start(root, script, validBreakpoints, handlers);
-        debugBackend = "builtin";
-      } else {
-        throw new Error(noDebuggerMessage(script));
-      }
-      debugOwner = event.sender.id;
+      await startDebugSession(
+        event.sender,
+        root,
+        asPath(relativePath),
+        asBreakpoints(breakpoints),
+      );
     },
   );
 
@@ -784,9 +873,7 @@ export function registerIpc(options: { userDataPath: string }): void {
 
   ipcMain.handle("debug:stop", async (event) => {
     requireDebugOwner(event.sender);
-    await activeDebugService().stop();
-    debugOwner = null;
-    debugBackend = null;
+    await stopDebugSession(event.sender);
   });
 
   ipcMain.handle("debug:resume", async (event) => {

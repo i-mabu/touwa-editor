@@ -153,6 +153,8 @@ export type ExtensionHostState = {
   enabled: boolean;
   running: boolean;
   registeredCommands: string[];
+  terminals: { id: string; name: string; shell: string; mode: "pty" | "pipe" }[];
+  debugging: boolean;
   error: string | null;
   logs: string[];
 };
