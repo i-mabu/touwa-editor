@@ -448,6 +448,15 @@ import {
   type StartupCategoryId,
   type StartupRuleInfo,
 } from "../../shared/startup-info.ts";
+import {
+  STARTUP_LIMIT_CATEGORY_VALUES,
+  STARTUP_LIMIT_LIMITS,
+  STARTUP_LIMIT_RULES,
+  STARTUP_LIMIT_RULE_FIELDS,
+  startupLimitRuleForId,
+  type StartupLimitCategoryId,
+  type StartupLimitRuleInfo,
+} from "../../shared/startup-limit-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -3169,6 +3178,51 @@ export type ExtensionIsolationLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 起動制限まわりの規則の一覧。 */
+export type ExtensionStartupLimitRuleListResult = {
+  rules: StartupLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 起動制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionStartupLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: StartupLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 起動制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionStartupLimitCounts = {
+  total: number;
+  byCategory: Record<StartupLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の起動状態と宣言・登録・ログの件数。他の拡張の
+ * 💡 状態は含めない。参照のみで起動条件や上限は変更できない。
+ */
+export type ExtensionStartupLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseStartupInfo: boolean;
+  canUseStartupLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  startBlocker: string | null;
+  activationTimeoutMs: number;
+  entryBytes: number;
+  logCount: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3649,8 +3703,8 @@ const MAX_ACTIVATION_EVENTS_RETURNED =
 const MAX_ISOLATION_RULES_RETURNED = ISOLATION_LIMIT_LIMITS.rulesReturned;
 const MAX_ISOLATION_RULE_ID_CHARS = ISOLATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_ISOLATION_TEXT_CHARS = 512;
-const MAX_STARTUP_RULES_RETURNED = 100;
-const MAX_STARTUP_RULE_ID_CHARS = 64;
+const MAX_STARTUP_RULES_RETURNED = STARTUP_LIMIT_LIMITS.rulesReturned;
+const MAX_STARTUP_RULE_ID_CHARS = STARTUP_LIMIT_LIMITS.ruleIdChars;
 const MAX_STARTUP_TEXT_CHARS = 512;
 const MAX_RESPONSE_RULES_RETURNED = 100;
 const MAX_RESPONSE_RULE_ID_CHARS = 64;
@@ -3747,6 +3801,11 @@ const MAX_ISOLATION_LIMIT_RULES_RETURNED =
 const MAX_ISOLATION_LIMIT_RULE_ID_CHARS =
   ISOLATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_ISOLATION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_STARTUP_LIMIT_RULES_RETURNED =
+  STARTUP_LIMIT_LIMITS.rulesReturned;
+const MAX_STARTUP_LIMIT_RULE_ID_CHARS =
+  STARTUP_LIMIT_LIMITS.ruleIdChars;
+const MAX_STARTUP_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -15177,6 +15236,163 @@ function getIsolationLimitSelf(
   };
 }
 
+/** 💡 起動制限まわりの規則を公開用に整える。 */
+function asStartupLimitRuleInfo(
+  rule: StartupLimitRuleInfo,
+): StartupLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_STARTUP_LIMIT_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_STARTUP_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 起動制限まわりの規則の一覧上限を検証する。 */
+function startupLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_STARTUP_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_STARTUP_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `起動制限まわりの規則の上限は1〜${MAX_STARTUP_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 起動制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで起動条件や上限は変更できない。
+ */
+function getStartupLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionStartupLimitRuleListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.startupLimitInfo");
+  const maxResults = startupLimitRuleListLimit(args.maxResults);
+  let category: StartupLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = STARTUP_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as StartupLimitCategoryId)
+    ) {
+      throw new Error("起動制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as StartupLimitCategoryId;
+  }
+  const filtered = STARTUP_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asStartupLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで起動制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getStartupLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): StartupLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.startupLimitInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_STARTUP_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("起動制限まわりの規則のIDが不正です。");
+  }
+  const rule = startupLimitRuleForId(id.trim());
+  return rule === null ? null : asStartupLimitRuleInfo(rule);
+}
+
+/** 💡 起動制限まわりの形式と上限を返す。 */
+function getStartupLimitFormat(
+  entry: RunningExtension,
+): ExtensionStartupLimitFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.startupLimitInfo");
+  return {
+    fields: STARTUP_LIMIT_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: STARTUP_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_STARTUP_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_STARTUP_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 起動制限まわりの規則の件数を分類で集計する。 */
+function getStartupLimitCounts(
+  entry: RunningExtension,
+): ExtensionStartupLimitCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.startupLimitInfo");
+  const counts: ExtensionStartupLimitCounts = {
+    total: STARTUP_LIMIT_RULES.length,
+    byCategory: {
+      discovery: 0, gate: 0, launch: 0, failure: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of STARTUP_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の起動状態と宣言・登録・ログの件数を返す。他の
+ * 💡 拡張の状態は返さない。参照のみで起動条件は変更できない。
+ */
+function getStartupLimitSelf(
+  entry: RunningExtension,
+): ExtensionStartupLimitSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.startupLimitInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseStartupInfo:
+      entry.info.capabilities.includes("workbench.startupInfo"),
+    canUseStartupLimitInfo: entry.info.capabilities.includes(
+      "workbench.startupLimitInfo",
+    ),
+    ruleCount: STARTUP_LIMIT_LIMITS.ruleCount,
+    categoryCount: STARTUP_LIMIT_LIMITS.categoryCount,
+    startBlocker: extensionStartBlocker(entry.info),
+    activationTimeoutMs: STARTUP_LIMIT_LIMITS.activationTimeoutMs,
+    entryBytes: STARTUP_LIMIT_LIMITS.entryBytes,
+    logCount: entry.logs.length,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -17165,6 +17381,21 @@ async function handleApiCall(
     }
     case "workbench.getIsolationLimitSelf": {
       return getIsolationLimitSelf(entry);
+    }
+    case "workbench.getStartupLimitRules": {
+      return getStartupLimitRules(entry, args);
+    }
+    case "workbench.getStartupLimitRule": {
+      return getStartupLimitRule(entry, args);
+    }
+    case "workbench.getStartupLimitFormat": {
+      return getStartupLimitFormat(entry);
+    }
+    case "workbench.getStartupLimitCounts": {
+      return getStartupLimitCounts(entry);
+    }
+    case "workbench.getStartupLimitSelf": {
+      return getStartupLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

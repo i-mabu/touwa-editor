@@ -8,6 +8,16 @@
 
 - 開発依存（electron-builder配下）の脆弱性対応: `tar` 7.5.24→8.2.0、`minimatch` 9.0.9 / 10.2.6→11.0.22、`semver` 7.7.4→7.8.6 を `package.json` のスコープ付き `overrides`（app-builder-lib / @electron/universal / node-gyp 配下のみ）で固定。本番依存に脆弱性はなく、対象はいずれもビルド時のみの間接依存。OSV照会で脆弱性0件を確認
 
+## [1.72.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.65.0`）: `workbench.startupLimitInfo` 権限に対応する起動制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離の制限情報）で未整備だった起動（startup）側を新権限・名前空間で補う判断とし、有効化（activation）制限の情報とは分離した。`touwa.startupLimitInfo.getAll(options?)` は拡張の起動制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.startupLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.startupLimitInfo.getSelf()` はこの拡張自身の起動状態・宣言・登録・ログの件数 `{ scope, ready, running, hasWorkspace, canUseStartupInfo, canUseStartupLimitInfo, ruleCount, categoryCount, startBlocker, activationTimeoutMs, entryBytes, logCount, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は検出場所と件数・マニフェストと宣言の上限・有効化済みの保存上限、明示的有効化・互換・未知の権限と入口の起動を止める条件、拡張ごとに1ホスト・最小限の起動環境・入口の上限・activate の待ち時間、ready 前の失敗と異常終了・停止時の猶予とログ上限、参照の頻度と入力検証、自身の状態と件数のみ・参照のみで、入口の場所・本文・環境変数の値・ログ本文や他の拡張の状態は返さない。参照のみで起動条件は変更できない。権限カタログは85件
+
+### Changed
+
+- 起動制限まわりの上限（起動まわりの規則・分類・検出と起動を止める条件と起動と失敗の件数・検出件数・マニフェストと宣言と有効化済み保存と入口の大きさ・activate と失敗と停止の待ち時間・ログの件数と文字数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/startup-limit-info.ts` へ集約し、起動・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。起動の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.72.0`・拡張API `~1.65.0` / `1.65.x` へ追随
+
 ## [1.71.0] - 2026-12-25
 
 ### Added
