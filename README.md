@@ -6,7 +6,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 
 | 項目       | 内容                                                         |
 | ---------- | ------------------------------------------------------------ |
-| バージョン | 1.55.0                                                        |
+| バージョン | 1.56.0                                                        |
 | 状態       | 開発中（Phase 1〜4 完了）                  |
 | 稼働先     | ローカル（Windows デスクトップアプリ）                       |
 | 実装       | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.52 |
@@ -40,7 +40,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 npm install
 npm run dev        # 開発モードで起動
 npm run typecheck  # 型チェック
-npm test           # テスト（186件）
+npm test           # テスト（188件）
 npm run verify:all # 構造・セキュリティ検証
 npm run build      # out/ へビルド
 npm run package    # Windows 向け NSIS インストーラー（release/）

@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.56.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.49.0`）: `workbench.inputBoxInfo` 権限に対応する入力ボックス制限の情報APIを追加。`touwa.inputBoxInfo.getAll(options?)` は拡張の入力ボックス制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.inputBoxInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.inputBoxInfo.getSelf()` はこの拡張自身の入力ボックス状況 `{ scope, ready, running, hasWorkspace, canShowInputBox, pendingCount, pendingPassword, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は案内文・プレースホルダー・初期値、パスワード表示と秘匿、入力結果の上限・空・返し方、所有ウィンドウへの配信とモーダル、時間切れ・キャンセル・片付け、権限ごとの分離と所有で、初期値・入力結果・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは69件
+
+### Changed
+
+- 入力ボックス制限まわりの上限（案内文・初期値・入力結果・入力待ち）を `src/shared/inputbox-info.ts` へ集約し、表示系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.56.0`・拡張API `~1.49.0` / `1.49.x` へ追随
+
 ## [1.55.0] - 2026-12-24
 
 ### Added

@@ -1903,6 +1903,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getQuickPickSelf", {});
       },
     }),
+    inputBoxInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.inputBoxInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getInputBoxRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.inputBoxInfo");
+        return callApi("workbench.getInputBoxRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.inputBoxInfo");
+        return callApi("workbench.getInputBoxFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.inputBoxInfo");
+        return callApi("workbench.getInputBoxCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.inputBoxInfo");
+        return callApi("workbench.getInputBoxSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),
