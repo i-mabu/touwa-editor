@@ -249,6 +249,14 @@ import {
   type TerminalRuleInfo,
 } from "../../shared/terminal-info.ts";
 import {
+  OUTPUT_CATEGORY_VALUES,
+  OUTPUT_RULES,
+  OUTPUT_RULE_FIELDS,
+  outputRuleForId,
+  type OutputCategoryId,
+  type OutputRuleInfo,
+} from "../../shared/output-info.ts";
+import {
   TASK_EXECUTION_CATEGORY_VALUES,
   TASK_EXECUTION_LIMITS,
   TASK_EXECUTION_RULES,
@@ -2156,6 +2164,47 @@ export type ExtensionTerminalSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 出力制限まわりの規則の一覧。 */
+export type ExtensionOutputListResult = {
+  rules: OutputRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 出力制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionOutputFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: OutputCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 出力制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionOutputCounts = {
+  total: number;
+  byCategory: Record<OutputCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の出力状況。本文・チャンネル名・他の拡張の状態は
+ * 💡 含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionOutputSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canWriteOutput: boolean;
+  channelCount: number;
+  visibleCount: number;
+  retainedChars: number;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2648,6 +2697,9 @@ const MAX_DEBUG_EXECUTION_TEXT_CHARS = 512;
 const MAX_TERMINAL_RULES_RETURNED = 100;
 const MAX_TERMINAL_RULE_ID_CHARS = 64;
 const MAX_TERMINAL_RULE_TEXT_CHARS = 512;
+const MAX_OUTPUT_RULES_RETURNED = 100;
+const MAX_OUTPUT_RULE_ID_CHARS = 64;
+const MAX_OUTPUT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -11061,6 +11113,160 @@ function getTerminalSelf(
   };
 }
 
+/** 💡 出力制限まわりの規則を公開用に整える。 */
+function asOutputRuleInfo(
+  rule: OutputRuleInfo,
+): OutputRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_OUTPUT_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_OUTPUT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 出力制限まわりの規則の一覧上限を検証する。 */
+function outputListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_OUTPUT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_OUTPUT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `出力制限まわりの規則の上限は1〜${MAX_OUTPUT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 出力制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getOutputRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionOutputListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.outputInfo");
+  const maxResults = outputListLimit(args.maxResults);
+  let category: OutputCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = OUTPUT_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as OutputCategoryId)
+    ) {
+      throw new Error("出力制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as OutputCategoryId;
+  }
+  const filtered = OUTPUT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asOutputRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで出力制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getOutputRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): OutputRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.outputInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_OUTPUT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("出力制限まわりの規則のIDが不正です。");
+  }
+  const rule = outputRuleForId(id.trim());
+  return rule === null ? null : asOutputRuleInfo(rule);
+}
+
+/** 💡 出力制限まわりの形式と上限を返す。 */
+function getOutputFormat(
+  entry: RunningExtension,
+): ExtensionOutputFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.outputInfo");
+  return {
+    fields: OUTPUT_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: OUTPUT_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_OUTPUT_RULES_RETURNED,
+    maxRuleIdChars: MAX_OUTPUT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 出力制限まわりの規則の件数を分類で集計する。 */
+function getOutputCounts(
+  entry: RunningExtension,
+): ExtensionOutputCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.outputInfo");
+  const counts: ExtensionOutputCounts = {
+    total: OUTPUT_RULES.length,
+    byCategory: {
+      creation: 0,
+      writing: 0,
+      retention: 0,
+      display: 0,
+      lifecycle: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of OUTPUT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の出力状況を返す。本文・チャンネル名・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getOutputSelf(
+  entry: RunningExtension,
+): ExtensionOutputSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.outputInfo");
+  const channels = [...entry.outputChannels.values()];
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canWriteOutput: entry.info.capabilities.includes("output"),
+    channelCount: channels.length,
+    visibleCount: channels.filter((channel) => channel.visible).length,
+    retainedChars: channels.reduce(
+      (total, channel) => total + channel.text.length,
+      0,
+    ),
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -12744,6 +12950,21 @@ async function handleApiCall(
     }
     case "workbench.getTerminalSelf": {
       return getTerminalSelf(entry);
+    }
+    case "workbench.getOutputRules": {
+      return getOutputRules(entry, args);
+    }
+    case "workbench.getOutputRule": {
+      return getOutputRule(entry, args);
+    }
+    case "workbench.getOutputFormat": {
+      return getOutputFormat(entry);
+    }
+    case "workbench.getOutputCounts": {
+      return getOutputCounts(entry);
+    }
+    case "workbench.getOutputSelf": {
+      return getOutputSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

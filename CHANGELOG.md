@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.52.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.45.0`）: `workbench.outputInfo` 権限に対応する出力制限の情報APIを追加。`touwa.outputInfo.getAll(options?)` は拡張の出力制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.outputInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.outputInfo.getSelf()` はこの拡張自身の出力状況 `{ scope, ready, running, hasWorkspace, canWriteOutput, channelCount, visibleCount, retainedChars, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は作成の件数・名前・分離、書き込み量・改行・制御文字、保持量・切り詰め・消去、表示・配信・読み戻し不可、破棄と片付け、権限ごとの分離と所有で、本文・チャンネル名・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは65件
+
+### Changed
+
+- 出力制限まわりの上限（作成件数・名前・書き込み量・保持量）を `src/shared/output-info.ts` へ集約し、表示系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.52.0`・拡張API `~1.45.0` / `1.45.x` へ追随
+
 ## [1.51.0] - 2026-12-24
 
 ### Added
