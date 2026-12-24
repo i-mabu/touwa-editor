@@ -40,7 +40,7 @@ import {
   getEffectiveSettings,
   setUserSetting,
 } from "../settings/settings-service.ts";
-import { loadTasks, runTask } from "../tasks/tasks-service.ts";
+import { loadTasks, runTask, stopTask } from "../tasks/tasks-service.ts";
 import { terminalService } from "../terminal/terminal-service.ts";
 import {
   createWorkspaceEntry,
@@ -415,6 +415,12 @@ export function registerIpc(options: { userDataPath: string }): void {
   ipcMain.handle("tasks:run", async (event, label: unknown) => {
     if (typeof label !== "string") throw new Error("Invalid task label.");
     return runTask(requireRoot(event.sender), label);
+  });
+
+  ipcMain.handle("tasks:stop", async (event, label: unknown) => {
+    if (typeof label !== "string") throw new Error("Invalid task label.");
+    requireRoot(event.sender);
+    return stopTask(label);
   });
 
   ipcMain.handle("extensions:list", async (event) => {

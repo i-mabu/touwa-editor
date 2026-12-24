@@ -2,24 +2,35 @@
 //
 // 💡 Lists the tasks declared in .touwa/tasks.json and runs them on
 // demand. Tasks never run automatically; output, exit code and
-// timeout state are shown per run.
+// timeout state are shown per run. The running task can be stopped
+// from its row; the result then shows that it was stopped.
 
 import { useEffect, useRef, useState } from "react";
-import type { TaskRunResult, TasksListResult } from "./types.ts";
+import type {
+  TaskRunResult,
+  TaskStopResult,
+  TasksListResult,
+} from "./types.ts";
 
 type TasksPanelProps = {
   onListTasks: () => Promise<TasksListResult>;
   onRunTask: (label: string) => Promise<TaskRunResult>;
+  onStopTask: (label: string) => Promise<TaskStopResult>;
 };
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function TasksPanel({ onListTasks, onRunTask }: TasksPanelProps) {
+export function TasksPanel({
+  onListTasks,
+  onRunTask,
+  onStopTask,
+}: TasksPanelProps) {
   const [list, setList] = useState<TasksListResult | null>(null);
   const [results, setResults] = useState<Map<string, TaskRunResult>>(new Map());
   const [running, setRunning] = useState<string | null>(null);
+  const [stopping, setStopping] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const startedRef = useRef(false);
 
@@ -50,6 +61,19 @@ export function TasksPanel({ onListTasks, onRunTask }: TasksPanelProps) {
       setError(errorMessage(runError));
     } finally {
       setRunning(null);
+      setStopping(null);
+    }
+  };
+
+  const stop = async (label: string): Promise<void> => {
+    if (running !== label || stopping !== null) return;
+    setStopping(label);
+    try {
+      const result = await onStopTask(label);
+      if (!result.stopped) setStopping(null);
+    } catch (stopError) {
+      setError(errorMessage(stopError));
+      setStopping(null);
     }
   };
 
@@ -79,19 +103,30 @@ export function TasksPanel({ onListTasks, onRunTask }: TasksPanelProps) {
                   {task.command} {task.args.join(" ")}
                 </span>
               </div>
-              <button
-                disabled={running !== null}
-                onClick={() => void run(task.label)}
-              >
-                {running === task.label ? "実行中…" : "▶ 実行"}
-              </button>
+              {running === task.label ? (
+                <button
+                  disabled={stopping === task.label}
+                  onClick={() => void stop(task.label)}
+                >
+                  {stopping === task.label ? "停止中…" : "■ 停止"}
+                </button>
+              ) : (
+                <button
+                  disabled={running !== null}
+                  onClick={() => void run(task.label)}
+                >
+                  ▶ 実行
+                </button>
+              )}
             </div>
             {result && (
               <div className="task-result">
                 <p className="info-text">
-                  {result.timedOut
-                    ? "タイムアウトしました"
-                    : `終了コード ${result.exitCode ?? "—"}`}
+                  {result.stopped
+                    ? "停止しました"
+                    : result.timedOut
+                      ? "タイムアウトしました"
+                      : `終了コード ${result.exitCode ?? "—"}`}
                   {result.signal ? `（シグナル ${result.signal}）` : ""} ・{" "}
                   {(result.durationMs / 1000).toFixed(1)}秒
                 </p>

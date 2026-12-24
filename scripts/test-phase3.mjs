@@ -33,9 +33,11 @@ import {
 } from "../src/main/process/pty-manager.ts";
 import { SessionManager } from "../src/main/process/session-manager.ts";
 import {
+  isTaskRunning,
   loadTasks,
   parseTasksFile,
   runTask,
+  stopTask,
 } from "../src/main/tasks/tasks-service.ts";
 import {
   TerminalService,
@@ -110,6 +112,33 @@ test("runProcess times out and truncates oversized output", async () => {
   });
   assert.equal(loud.stdoutTruncated, true);
   assert.ok(loud.stdout.length < 5000);
+});
+
+test("runProcess stops early when the abort signal fires", async () => {
+  const controller = new AbortController();
+  const pending = runProcess({
+    command: "node",
+    args: ["-e", "console.log('started'); setTimeout(() => {}, 10000)"],
+    cwd: tempDir(),
+    signal: controller.signal,
+  });
+  setTimeout(() => controller.abort(), 300);
+  const result = await pending;
+  assert.equal(result.stopped, true);
+  assert.equal(result.timedOut, false);
+  assert.equal(result.exitCode, null);
+  assert.ok(result.durationMs < 5000, String(result.durationMs));
+
+  const already = new AbortController();
+  already.abort();
+  const skipped = await runProcess({
+    command: "node",
+    args: ["-e", "console.log('never')"],
+    cwd: tempDir(),
+    signal: already.signal,
+  });
+  assert.equal(skipped.stopped, true);
+  assert.equal(skipped.stdout, "");
 });
 
 test("runProcess reports spawn failures", async () => {
@@ -496,6 +525,36 @@ test("loadTasks and runTask roundtrip through .touwa/tasks.json", async () => {
   assert.equal(result.exitCode, 0);
   assert.match(result.stdout, /task-output/);
   await assert.rejects(runTask(root, "missing"), /Task not found/);
+});
+
+test("stopTask stops a running task and rejects duplicates", async () => {
+  const root = tempDir();
+  fs.mkdirSync(path.join(root, ".touwa"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".touwa", "tasks.json"),
+    JSON.stringify({
+      tasks: [
+        {
+          label: "long",
+          command: "node",
+          args: ["-e", "setTimeout(() => {}, 10000)"],
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(stopTask("long"), { label: "long", stopped: false });
+  const pending = runTask(root, "long");
+  const registered = await waitFor(() => isTaskRunning("long"));
+  assert.equal(registered, true);
+  await assert.rejects(runTask(root, "long"), /既に実行中/);
+  assert.deepEqual(stopTask("long"), { label: "long", stopped: true });
+  const result = await pending;
+  assert.equal(result.stopped, true);
+  assert.equal(result.timedOut, false);
+  assert.equal(result.exitCode, null);
+  assert.ok(result.durationMs < 5000, String(result.durationMs));
+  assert.equal(isTaskRunning("long"), false);
+  assert.deepEqual(stopTask("long"), { label: "long", stopped: false });
 });
 
 // 📌 Language server: mappers and the real server

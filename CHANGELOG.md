@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.3.0] - 2026-12-24
+
+### Added
+
+- タスクの停止ボタン: 実行中のタスクをタスクパネルの「■ 停止」で止められるようにし、結果へ「停止しました」と表示。停止はタイムアウトと同じ SIGTERM → SIGKILL の段階移行で、`tasks:stop` IPC と `TaskRunResult.stopped` を追加
+- 同じラベルのタスクの同時実行を Main 側で拒否し、停止対象を一意にした
+
+### Changed
+
+- プロセスランナーが `AbortSignal` による早期停止を受け付けるようになった（既存の呼び出しは変更なし）
+- タスクは手動実行のみという方針と、`shell: false`・裸のコマンド名のみ・引数配列渡しのセキュリティ方針は変更なし
+
 ## [1.2.0] - 2026-12-24
 
 ### Added

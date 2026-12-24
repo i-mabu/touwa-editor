@@ -32,6 +32,7 @@ export type {
   SettingsLoadResult,
   TaskDef,
   TaskRunResult,
+  TaskStopResult,
   TasksListResult,
   TerminalDataEvent,
   TerminalExitEvent,

@@ -18,7 +18,7 @@
 | ターミナル         | PTY 優先・パイプフォールバック、シェル候補（Windows: PowerShell → cmd、他: $SHELL → sh）                                                                                                                            |
 | デバッガー（内蔵） | Node.js `--inspect-brk` + CDP、ブレークポイント、コールスタック、変数検査（上限100件）                                                                                                                              |
 | デバッガー（外部） | `.touwa/debug.json` の DAP アダプター定義、DAP セッション（初期化→起動→ブレークポイント→configurationDone）                                                                                                         |
-| タスク             | `.touwa/tasks.json`（最大20件、全有全無のパース検証）、手動実行のみ、120秒タイムアウト                                                                                                                              |
+| タスク             | `.touwa/tasks.json`（最大20件、全有全無のパース検証）、手動実行のみ、120秒タイムアウト、実行中は停止ボタンで SIGTERM → SIGKILL                                                                                                                              |
 | 設定               | 6キー（fontSize / fontFamily / tabSize / wordWrap / minimap.enabled / colorTheme）、既定値 ← ユーザー ← ワークスペースの3層、ユーザー層のみ書き込み可                                                               |
 | 拡張機能           | マニフェスト検出・検証・権限（capabilities）の既知／未知の切り分け、エンジン互換チェック（fail-closed）、実行はしない                                                                                               |
 | IPC 表面           | チャンネル名・引数・戻り値の契約は従来どおり（docs/IPC_API.md）                                                                                                                                                     |

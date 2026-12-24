@@ -29,6 +29,8 @@ requireTokens("src/main/process/process-runner.ts", [
   "runProcess",
   "shell: false",
   "timedOut",
+  "stopped",
+  "AbortSignal",
   "Failed to start",
   "A bare executable name is required.",
 ]);
@@ -79,6 +81,12 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "Invalid debug session.",
 ]);
 
+requireTokens("src/main/ipc/register-ipc.ts", [
+  "tasks:list",
+  "tasks:run",
+  "tasks:stop",
+]);
+
 requireTokens("src/preload/preload.ts", [
   "git",
   "git:status",
@@ -91,6 +99,7 @@ requireTokens("src/preload/preload.ts", [
   "diagnostics:run",
   "tasks:list",
   "tasks:run",
+  "tasks:stop",
   "terminal:start",
   "terminal:data",
   "terminal:exit",
@@ -226,6 +235,7 @@ requireTokens("src/main/tasks/tasks-service.ts", [
   "parseTasksFile",
   "loadTasks",
   "runTask",
+  "stopTask",
   "tasks.json",
 ]);
 
@@ -233,6 +243,8 @@ requireTokens("src/renderer/components/TasksPanel.tsx", [
   "TASKS",
   "onListTasks",
   "onRunTask",
+  "onStopTask",
+  "■ 停止",
 ]);
 
 requireTokens("src/main/process/session-manager.ts", [

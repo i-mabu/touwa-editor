@@ -35,7 +35,7 @@ Touwa Editor の構成と設計判断の概要です。判断の経緯は [docs/
 | `src/main/process/`     | プロセスランナー、セッション管理、PTY 管理                      |
 | `src/main/git/`         | Git サービス（porcelain v2 パース）                             |
 | `src/main/diagnostics/` | `tsc` 診断サービス                                              |
-| `src/main/tasks/`       | タスク定義のパースと実行                                        |
+| `src/main/tasks/`       | タスク定義のパースと実行・停止（ラベル単位の AbortController）                                        |
 | `src/main/terminal/`    | ターミナルサービス（PTY／パイプの選択）                         |
 | `src/main/lsp/`         | LSP クライアントと TypeScript 言語サーバー管理                  |
 | `src/main/debug/`       | 内蔵 CDP デバッガー、DAP クライアント／サービス、アダプター設定 |

@@ -50,7 +50,8 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | ----------------- | --------------- | ------------------- | ----------------------------------------------------------------- |
 | `diagnostics:run` | なし            | `DiagnosticsResult` | tsconfig や同梱 TypeScript がない場合は `available: false` と理由 |
 | `tasks:list`      | なし            | `TasksListResult`   | `{ tasks, error }`。ファイルがなければ空 + error なし             |
-| `tasks:run`       | `label: string` | `TaskRunResult`     | ラベルのみ受け取り、定義は Main が再読込する                      |
+| `tasks:run`       | `label: string` | `TaskRunResult`     | ラベルのみ受け取り、定義は Main が再読込する。`stopped` で停止終了を区別 |
+| `tasks:stop`      | `label: string` | `TaskStopResult`    | 実行中の同ラベルタスクを停止。実行中でなければ `stopped: false`   |
 
 ### extensions / settings
 

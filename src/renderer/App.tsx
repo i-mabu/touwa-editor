@@ -1231,6 +1231,7 @@ export default function App() {
               <TasksPanel
                 onListTasks={() => window.touwa.tasks.list()}
                 onRunTask={(label) => window.touwa.tasks.run(label)}
+                onStopTask={(label) => window.touwa.tasks.stop(label)}
               />
             )}
             {pane === "terminal" && (

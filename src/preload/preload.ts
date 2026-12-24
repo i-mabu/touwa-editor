@@ -114,11 +114,17 @@ export type TaskRunResult = {
   exitCode: number | null;
   signal: string | null;
   timedOut: boolean;
+  stopped: boolean;
   stdout: string;
   stderr: string;
   stdoutTruncated: boolean;
   stderrTruncated: boolean;
   durationMs: number;
+};
+
+export type TaskStopResult = {
+  label: string;
+  stopped: boolean;
 };
 
 export type ExtensionInfo = {
@@ -324,6 +330,8 @@ const api = {
     list: (): Promise<TasksListResult> => ipcRenderer.invoke("tasks:list"),
     run: (label: string): Promise<TaskRunResult> =>
       ipcRenderer.invoke("tasks:run", label),
+    stop: (label: string): Promise<TaskStopResult> =>
+      ipcRenderer.invoke("tasks:stop", label),
   },
   extensions: {
     list: (): Promise<ExtensionsListResult> =>

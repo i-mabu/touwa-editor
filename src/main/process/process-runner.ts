@@ -5,6 +5,8 @@
 // exactly one place: no shell, bare executable names only, separated
 // argv, a validated working directory, a bounded timeout with a
 // SIGTERM → SIGKILL escalation, and separately capped stdout/stderr.
+// 💡 Callers may also pass an AbortSignal to stop the child early;
+// that uses the same SIGTERM → SIGKILL escalation as the timeout.
 
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
@@ -16,12 +18,14 @@ export type ProcessRunOptions = {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   maxOutputBytes?: number;
+  signal?: AbortSignal;
 };
 
 export type ProcessRunResult = {
   exitCode: number | null;
   signal: string | null;
   timedOut: boolean;
+  stopped: boolean;
   stdout: string;
   stderr: string;
   stdoutTruncated: boolean;
@@ -123,6 +127,19 @@ export async function runProcess(
   const timeoutMs = clampTimeout(options.timeoutMs);
   const maxOutputBytes = clampMaxOutput(options.maxOutputBytes);
   const startedAt = Date.now();
+  if (options.signal?.aborted) {
+    return {
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      stopped: true,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      durationMs: Date.now() - startedAt,
+    };
+  }
 
   return new Promise<ProcessRunResult>((resolvePromise, rejectPromise) => {
     const child = spawn(options.command, options.args, {
@@ -139,7 +156,33 @@ export async function runProcess(
     let stdoutTruncated = false;
     let stderrTruncated = false;
     let timedOut = false;
+    let stopped = false;
     let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // 🛑 Shared SIGTERM → SIGKILL escalation for timeout and stop.
+    function terminate(): void {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // 💡 Already gone.
+      }
+      if (killTimer !== null) return;
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // 💡 Already gone.
+        }
+      }, KILL_GRACE_MS);
+      killTimer.unref();
+    }
+
+    function onAbort(): void {
+      stopped = true;
+      terminate();
+    }
+    options.signal?.addEventListener("abort", onAbort, { once: true });
 
     function capture(
       chunk: Buffer,
@@ -174,18 +217,7 @@ export async function runProcess(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // 💡 Already gone.
-      }
-      setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // 💡 Already gone.
-        }
-      }, KILL_GRACE_MS).unref();
+      terminate();
     }, timeoutMs);
     timer.unref();
 
@@ -193,6 +225,8 @@ export async function runProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (killTimer !== null) clearTimeout(killTimer);
+      options.signal?.removeEventListener("abort", onAbort);
       rejectPromise(
         new Error(`Failed to start ${options.command}: ${error.message}`),
       );
@@ -202,10 +236,13 @@ export async function runProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (killTimer !== null) clearTimeout(killTimer);
+      options.signal?.removeEventListener("abort", onAbort);
       resolvePromise({
-        exitCode: timedOut ? null : code,
+        exitCode: timedOut || stopped ? null : code,
         signal,
         timedOut,
+        stopped,
         stdout: Buffer.concat(stdoutChunks).toString("utf8"),
         stderr: Buffer.concat(stderrChunks).toString("utf8"),
         stdoutTruncated,

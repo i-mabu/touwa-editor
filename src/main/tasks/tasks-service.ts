@@ -5,6 +5,8 @@
 // executed automatically. The renderer sends only a label; Main
 // re-reads and re-validates the file at run time, so a task file
 // that was edited after listing cannot smuggle new commands in.
+// 💡 A running task can be stopped by label; stopping only aborts
+// the child Main itself started for that label.
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -32,6 +34,7 @@ export type TaskRunResult = {
   exitCode: number | null;
   signal: string | null;
   timedOut: boolean;
+  stopped: boolean;
   stdout: string;
   stderr: string;
   stdoutTruncated: boolean;
@@ -43,6 +46,27 @@ const MAX_TASKS = 20;
 const MAX_LABEL_LENGTH = 100;
 const MAX_TASK_ARGS = 64;
 const TASK_TIMEOUT_MS = 120_000;
+
+// 🛑 One AbortController per running label, so stop can find it.
+const runningTasks = new Map<string, AbortController>();
+
+export type TaskStopResult = {
+  label: string;
+  stopped: boolean;
+};
+
+/** 💡 Whether a task with this label is currently running. */
+export function isTaskRunning(label: string): boolean {
+  return runningTasks.has(label);
+}
+
+/** 🛑 Stops the running task with this label, if there is one. */
+export function stopTask(label: string): TaskStopResult {
+  const controller = runningTasks.get(label);
+  if (controller === undefined) return { label, stopped: false };
+  controller.abort();
+  return { label, stopped: true };
+}
 
 /** 💡 Parses and strictly validates the tasks.json content. */
 export function parseTasksFile(text: string): TaskDef[] {
@@ -157,21 +181,34 @@ export async function runTask(
   const task = tasks.find((candidate) => candidate.label === label);
   if (!task) throw new Error(`Task not found: ${label}`);
   const cwd = task.cwd === "." ? root : assertWorkspacePath(root, task.cwd);
-  const result: ProcessRunResult = await runProcess({
-    command: task.command,
-    args: task.args,
-    cwd,
-    timeoutMs: TASK_TIMEOUT_MS,
-  });
-  return {
-    label: task.label,
-    exitCode: result.exitCode,
-    signal: result.signal,
-    timedOut: result.timedOut,
-    stdout: result.stdout,
-    stderr: result.stderr,
-    stdoutTruncated: result.stdoutTruncated,
-    stderrTruncated: result.stderrTruncated,
-    durationMs: result.durationMs,
-  };
+  if (runningTasks.has(task.label)) {
+    throw new Error(`タスクは既に実行中です: ${task.label}`);
+  }
+  const controller = new AbortController();
+  runningTasks.set(task.label, controller);
+  try {
+    const result: ProcessRunResult = await runProcess({
+      command: task.command,
+      args: task.args,
+      cwd,
+      timeoutMs: TASK_TIMEOUT_MS,
+      signal: controller.signal,
+    });
+    return {
+      label: task.label,
+      exitCode: result.exitCode,
+      signal: result.signal,
+      timedOut: result.timedOut,
+      stopped: result.stopped,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      stdoutTruncated: result.stdoutTruncated,
+      stderrTruncated: result.stderrTruncated,
+      durationMs: result.durationMs,
+    };
+  } finally {
+    if (runningTasks.get(task.label) === controller) {
+      runningTasks.delete(task.label);
+    }
+  }
 }

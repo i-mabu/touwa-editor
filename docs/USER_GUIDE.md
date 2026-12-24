@@ -46,7 +46,7 @@ Touwa Editor の使い方です。
 
 ## タスク
 
-`.touwa/tasks.json` に定義したコマンドをタスクパネルから実行できます。形式は [TASKS.md](TASKS.md) を参照してください。
+`.touwa/tasks.json` に定義したコマンドをタスクパネルから実行できます。実行中は「■ 停止」で止められます。形式は [TASKS.md](TASKS.md) を参照してください。
 
 ## 設定
 
