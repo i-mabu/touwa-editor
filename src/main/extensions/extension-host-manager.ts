@@ -167,6 +167,15 @@ import {
   type CompatibilityCategoryId,
   type CompatibilityRuleInfo,
 } from "../../shared/compatibility-info.ts";
+import {
+  ACTIVATION_CATEGORY_VALUES,
+  ACTIVATION_LIMITS,
+  ACTIVATION_RULES,
+  ACTIVATION_RULE_FIELDS,
+  activationRuleForId,
+  type ActivationCategoryId,
+  type ActivationRuleInfo,
+} from "../../shared/activation-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1552,6 +1561,46 @@ export type ExtensionCompatibilitySelfInfo = {
   issues: string[];
 };
 
+/** 💡 有効化まわりの規則の一覧。 */
+export type ExtensionActivationListResult = {
+  rules: ActivationRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 有効化まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionActivationFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: ActivationCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 有効化まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionActivationCounts = {
+  total: number;
+  byCategory: Record<ActivationCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の有効化状態。入口の場所・ログ本文・他の拡張の
+ * 💡 状態は含めない。参照のみで有効化・無効化はできない。
+ */
+export type ExtensionActivationSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  activationEvents: string[];
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+  compatible: boolean;
+  compatibilityStatus: string;
+  startBlocker: string | null;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1766,13 +1815,13 @@ type RunningExtension = {
   } | null;
 };
 
-const ACTIVATION_TIMEOUT_MS = 10_000;
-const INVOKE_TIMEOUT_MS = 30_000;
-const MAX_LOGS = 100;
-const MAX_LOG_CHARS = 500;
+const ACTIVATION_TIMEOUT_MS = ACTIVATION_LIMITS.activationTimeoutMs;
+const INVOKE_TIMEOUT_MS = ACTIVATION_LIMITS.invokeTimeoutMs;
+const MAX_LOGS = ACTIVATION_LIMITS.maxLogs;
+const MAX_LOG_CHARS = ACTIVATION_LIMITS.maxLogChars;
 const MAX_NOTIFICATION_CHARS = DISPLAY_LIMITS.notificationMessageChars;
 const MAX_WRITE_CHARS = 2_000_000;
-const MAX_ENABLED_IDS = 200;
+const MAX_ENABLED_IDS = ACTIVATION_LIMITS.maxEnabledIds;
 const MAX_TERMINALS_PER_EXTENSION = 4;
 const MAX_TERMINAL_NAME_CHARS = 64;
 const MAX_TERMINAL_TEXT_CHARS = 10_000;
@@ -1986,6 +2035,10 @@ const MAX_COMPATIBILITY_RULES_RETURNED = 100;
 const MAX_COMPATIBILITY_RULE_ID_CHARS = 64;
 const MAX_COMPATIBILITY_TEXT_CHARS = 512;
 const MAX_COMPATIBILITY_ISSUES_RETURNED = 8;
+const MAX_ACTIVATION_RULES_RETURNED = 100;
+const MAX_ACTIVATION_RULE_ID_CHARS = 64;
+const MAX_ACTIVATION_TEXT_CHARS = 512;
+const MAX_ACTIVATION_EVENTS_RETURNED = 32;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -8585,6 +8638,153 @@ function getCompatibilitySelf(
   };
 }
 
+
+/** 💡 有効化まわりの規則の公開情報を複製する。 */
+function asActivationRuleInfo(rule: ActivationRuleInfo): ActivationRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_ACTIVATION_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_ACTIVATION_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 有効化まわりの規則の一覧上限を検証する。 */
+function activationListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_ACTIVATION_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_ACTIVATION_RULES_RETURNED
+  ) {
+    throw new Error(
+      `有効化まわりの規則の上限は1〜${MAX_ACTIVATION_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 有効化まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで有効化・無効化はできない。
+ */
+function getActivationRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionActivationListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.activationInfo");
+  const maxResults = activationListLimit(args.maxResults);
+  let category: ActivationCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = ACTIVATION_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as ActivationCategoryId)
+    ) {
+      throw new Error("有効化まわりの規則の分類が不正です。");
+    }
+    category = args.category as ActivationCategoryId;
+  }
+  const filtered = ACTIVATION_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asActivationRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで有効化まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getActivationRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ActivationRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.activationInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_ACTIVATION_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("有効化まわりの規則のIDが不正です。");
+  }
+  const rule = activationRuleForId(id.trim());
+  return rule === null ? null : asActivationRuleInfo(rule);
+}
+
+/** 💡 有効化まわりの形式と上限を返す。 */
+function getActivationFormat(
+  entry: RunningExtension,
+): ExtensionActivationFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.activationInfo");
+  return {
+    fields: ACTIVATION_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: ACTIVATION_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_ACTIVATION_RULES_RETURNED,
+    maxRuleIdChars: MAX_ACTIVATION_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 有効化まわりの規則の件数を分類で集計する。 */
+function getActivationCounts(
+  entry: RunningExtension,
+): ExtensionActivationCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.activationInfo");
+  const counts: ExtensionActivationCounts = {
+    total: ACTIVATION_RULES.length,
+    byCategory: { trigger: 0, gate: 0, lifecycle: 0, state: 0 },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of ACTIVATION_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の有効化状態を返す。入口の場所・ログ本文・他の
+ * 💡 拡張の状態は返さない。参照のみで有効化・無効化はできない。
+ */
+function getActivationSelf(
+  entry: RunningExtension,
+): ExtensionActivationSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.activationInfo");
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_ACTIVATION_TEXT_CHARS).trim();
+  const blocker = extensionStartBlocker(entry.info);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    activationEvents: entry.info.activationEvents
+      .slice(0, MAX_ACTIVATION_EVENTS_RETURNED)
+      .map((event) => clean(event)),
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+    compatible: entry.info.compatible,
+    compatibilityStatus: clean(entry.info.compatibilityStatus),
+    startBlocker: blocker === null ? null : clean(blocker),
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -10086,6 +10286,21 @@ async function handleApiCall(
     case "workbench.getCompatibilitySelf": {
       return getCompatibilitySelf(entry);
     }
+    case "workbench.getActivationRules": {
+      return getActivationRules(entry, args);
+    }
+    case "workbench.getActivationRule": {
+      return getActivationRule(entry, args);
+    }
+    case "workbench.getActivationFormat": {
+      return getActivationFormat(entry);
+    }
+    case "workbench.getActivationCounts": {
+      return getActivationCounts(entry);
+    }
+    case "workbench.getActivationSelf": {
+      return getActivationSelf(entry);
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -10493,7 +10708,10 @@ export function stopExtension(
     // 💡 既に切れている場合はそのまま強制終了へ進む。
   }
   const child = entry.child;
-  setTimeout(() => child.kill("SIGKILL"), 2500).unref();
+  setTimeout(
+    () => child.kill("SIGKILL"),
+    ACTIVATION_LIMITS.deactivateGraceMs,
+  ).unref();
   return true;
 }
 

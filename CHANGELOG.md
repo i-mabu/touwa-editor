@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.40.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.33.0`）: `workbench.activationInfo` 権限に対応する有効化の情報APIを追加。`touwa.activationInfo.getAll(options?)` は有効化まわりの規則15件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.activationInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.activationInfo.getSelf()` はこの拡張自身の有効化状態 `{ scope, ready, running, activationEvents, registeredCommandCount, declaredCommandCount, capabilityCount, compatible, compatibilityStatus, startBlocker }` を返す
+
+### Changed
+
+- 有効化まわりの規則と形式を `src/shared/activation-info.ts` へ集約し、起動・実行・停止の待ち時間と保存・ログの上限は Main 側も同じ値を参照するようになった。参照のみで、有効化・無効化はできず、入口の場所・ログ本文・他の拡張の状態は返さず、他の権限とは分離した権限ゲートにした。`activationEvents` の宣言自体では起動しない現行挙動も規則として明記した
+- 上限: 一覧は最大100件、IDは64文字、activationEvents は最大32件、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計53個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.39.0] - 2026-12-24
 
 ### Added
