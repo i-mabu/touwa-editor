@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.16.0");
+  assert.equal(EXTENSION_API_VERSION, "1.17.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -197,6 +197,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "tabs",
       "workbench.commands",
       "workbench.settings",
+      "workbench.terminals",
+      "workbench.tasks",
     ],
   );
   assert.deepEqual(
@@ -295,6 +297,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.commands", "workbench.settings"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.17.0",
+    ).map((capability) => capability.id),
+    ["workbench.terminals", "workbench.tasks"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -329,7 +337,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.16\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.17\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -2669,7 +2677,7 @@ test("language providers serve completion, hover and definition", async () => {
     JSON.stringify(manifest),
     "user",
     "lang-ext",
-    "1.17.0",
+    "1.16.0",
   );
   const snapshots = [];
   const state = await startExtension({
@@ -2794,7 +2802,7 @@ test("language providers are capability gated", async () => {
     JSON.stringify(manifest),
     "user",
     "nolang-ext",
-    "1.17.0",
+    "1.16.0",
   );
   await startExtension({
     info,
@@ -4214,5 +4222,334 @@ test("workbench commands and settings are capability gated and fail closed", asy
     );
   } finally {
     stopExtension("user", "gatedworkbench-ext");
+  }
+});
+
+// 🧩 ターミナルとタスクの参照（拡張API 1.17.0）。ターミナルは状態だけを
+// 💡 返し、タスクはラベル指定で既存の実行経路を通す。
+test("workbench terminals and tasks are owner scoped and label based", async () => {
+  const base = tempDir();
+  const workspace = path.join(base, "workspace");
+  fs.mkdirSync(path.join(workspace, ".touwa"), { recursive: true });
+  fs.writeFileSync(
+    path.join(workspace, ".touwa", "tasks.json"),
+    JSON.stringify({
+      tasks: [
+        {
+          label: "build",
+          command: "node",
+          args: ["-e", "console.log('built')"],
+          cwd: ".",
+        },
+        {
+          label: "long",
+          command: "node",
+          args: ["-e", "setTimeout(() => {}, 10000)"],
+          cwd: ".",
+        },
+        {
+          label: "userlong",
+          command: "node",
+          args: ["-e", "setTimeout(() => {}, 10000)"],
+          cwd: ".",
+        },
+      ],
+    }),
+  );
+  const manifest = {
+    name: "terminal-task-ext",
+    version: "1.0.0",
+    apiVersion: "^1.17.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "tt.terminals", title: "Terminals" },
+        { command: "tt.tasks", title: "Tasks" },
+        { command: "tt.runBuild", title: "Run build" },
+        { command: "tt.runLong", title: "Run long" },
+        { command: "tt.stopLong", title: "Stop long" },
+        { command: "tt.stopUser", title: "Stop user" },
+        { command: "tt.runUnknown", title: "Run unknown" },
+      ],
+    },
+    capabilities: ["commands", "workbench.terminals", "workbench.tasks"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("tt.terminals", async () =>
+         touwa.window.getTerminals());
+       touwa.commands.registerCommand("tt.tasks", async () =>
+         touwa.tasks.getTasks());
+       touwa.commands.registerCommand("tt.runBuild", async () =>
+         touwa.tasks.runTask("build"));
+       touwa.commands.registerCommand("tt.runLong", async () =>
+         touwa.tasks.runTask("long"));
+       touwa.commands.registerCommand("tt.stopLong", async () =>
+         touwa.tasks.stopTask("long"));
+       touwa.commands.registerCommand("tt.stopUser", async () =>
+         touwa.tasks.stopTask("userlong"));
+       touwa.commands.registerCommand("tt.runUnknown", async () =>
+         touwa.tasks.runTask("missing"));
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "terminal-task-ext",
+    "1.24.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: workspace,
+    ownerId: 82,
+    onNotification: () => {},
+    services: {
+      assertWorkspaceCurrent: ({ workspaceRoot }) => {
+        assert.equal(workspaceRoot, workspace);
+      },
+      getTerminals: async ({ workspaceRoot }) => {
+        assert.equal(workspaceRoot, workspace);
+        return [
+          {
+            id: "term-user",
+            name: "Terminal",
+            shell: "sh",
+            mode: "pty",
+            source: "user",
+            extensionId: null,
+            scope: null,
+          },
+          {
+            id: "term-own",
+            name: "build",
+            shell: "sh",
+            mode: "pipe",
+            source: "extension",
+            extensionId: "terminal-task-ext",
+            scope: "user",
+          },
+          {
+            id: "term-other",
+            name: "other",
+            shell: "sh",
+            mode: "pipe",
+            source: "extension",
+            extensionId: "other-ext",
+            scope: "user",
+          },
+          { id: "term-own", name: "dup", shell: "sh", mode: "pipe", source: "user" },
+          { id: "", name: "bad", shell: "sh", mode: "pipe", source: "user" },
+        ];
+      },
+    },
+  });
+  const { runTask: runWorkspaceTask, stopTask: stopWorkspaceTask } =
+    await import("../src/main/tasks/tasks-service.ts");
+  const userTask = runWorkspaceTask(workspace, "userlong");
+  try {
+    const terminals = await invokeExtensionCommand(
+      "user",
+      "terminal-task-ext",
+      "tt.terminals",
+    );
+    assert.equal(terminals.terminals.length, 3);
+    assert.equal(terminals.truncated, true);
+    assert.equal(terminals.terminals[0].ownedByExtension, false);
+    assert.equal(terminals.terminals[1].ownedByExtension, true);
+    assert.equal(terminals.terminals[2].ownedByExtension, false);
+    assert.equal(terminals.terminals[1].running, true);
+
+    const listed = await invokeExtensionCommand(
+      "user",
+      "terminal-task-ext",
+      "tt.tasks",
+    );
+    assert.equal(listed.error, null);
+    assert.deepEqual(
+      listed.tasks.map((task) => task.label),
+      ["build", "long", "userlong"],
+    );
+    assert.equal(listed.tasks[2].running, true);
+    assert.equal("command" in listed.tasks[0], false);
+    assert.equal("args" in listed.tasks[0], false);
+    assert.equal("cwd" in listed.tasks[0], false);
+
+    // 💡 利用者が開始したタスクは拡張からは止められない。
+    const stopUser = await invokeExtensionCommand(
+      "user",
+      "terminal-task-ext",
+      "tt.stopUser",
+    );
+    assert.deepEqual(stopUser, {
+      label: "userlong",
+      stopped: false,
+      running: true,
+    });
+
+    const started = await invokeExtensionCommand(
+      "user",
+      "terminal-task-ext",
+      "tt.runBuild",
+    );
+    assert.deepEqual(started, {
+      label: "build",
+      started: true,
+      running: true,
+    });
+    let build = null;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const current = await invokeExtensionCommand(
+        "user",
+        "terminal-task-ext",
+        "tt.tasks",
+      );
+      build = current.tasks.find((task) => task.label === "build");
+      if (build.lastResult !== null) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(build.running, false);
+    assert.equal(build.lastResult.exitCode, 0);
+    assert.match(build.lastResult.stdout, /built/);
+    assert.equal(build.lastResult.error, null);
+
+    await invokeExtensionCommand("user", "terminal-task-ext", "tt.runLong");
+    const stopLong = await invokeExtensionCommand(
+      "user",
+      "terminal-task-ext",
+      "tt.stopLong",
+    );
+    assert.equal(stopLong.stopped, true);
+    let long = null;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const current = await invokeExtensionCommand(
+        "user",
+        "terminal-task-ext",
+        "tt.tasks",
+      );
+      long = current.tasks.find((task) => task.label === "long");
+      if (long.lastResult !== null) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(long.running, false);
+    assert.equal(long.lastResult.stopped, true);
+
+    await assert.rejects(
+      invokeExtensionCommand("user", "terminal-task-ext", "tt.runUnknown"),
+      /見つかりません/,
+    );
+  } finally {
+    stopWorkspaceTask("userlong");
+    await userTask.catch(() => null);
+    stopExtension("user", "terminal-task-ext");
+  }
+});
+
+test("workbench terminals and tasks are capability gated and fail closed", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noterminaltask-ext",
+    version: "1.0.0",
+    apiVersion: "^1.17.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nott.terminals", title: "Terminals" },
+        { command: "nott.tasks", title: "Tasks" },
+        { command: "nott.ok", title: "OK" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nott.terminals", async () =>
+         touwa.window.getTerminals());
+       touwa.commands.registerCommand("nott.tasks", async () =>
+         touwa.tasks.getTasks());
+       touwa.commands.registerCommand("nott.ok", async () => "ok");
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "noterminaltask-ext",
+    "1.24.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 83,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "noterminaltask-ext", "nott.terminals"),
+      /workbench\.terminals/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "noterminaltask-ext", "nott.tasks"),
+      /workbench\.tasks/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "noterminaltask-ext", "nott.ok"),
+      "ok",
+    );
+  } finally {
+    stopExtension("user", "noterminaltask-ext");
+  }
+
+  // 💡 権限があっても所有ウィンドウへの経路が無ければ使えない。
+  const gated = {
+    ...manifest,
+    name: "gatedterminaltask-ext",
+    capabilities: ["commands", "workbench.terminals", "workbench.tasks"],
+  };
+  const gatedDir = writeExtension(
+    base,
+    gated,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nott.terminals", async () =>
+         touwa.window.getTerminals());
+       touwa.commands.registerCommand("nott.tasks", async () =>
+         touwa.tasks.getTasks());
+     };`,
+  );
+  const gatedInfo = parseExtensionManifest(
+    JSON.stringify(gated),
+    "user",
+    "gatedterminaltask-ext",
+    "1.24.0",
+  );
+  await startExtension({
+    info: gatedInfo,
+    extensionDir: gatedDir,
+    workspaceRoot: base,
+    ownerId: 84,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand(
+        "user",
+        "gatedterminaltask-ext",
+        "nott.terminals",
+      ),
+      /利用できません/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "gatedterminaltask-ext", "nott.tasks"),
+      /利用できません/,
+    );
+  } finally {
+    stopExtension("user", "gatedterminaltask-ext");
   }
 });

@@ -27,6 +27,7 @@ import {
 } from "../workspace/workspace-service.ts";
 import {
   isTaskRunning,
+  loadTasks,
   runTask,
   runTaskDefinition,
   stopTask,
@@ -71,6 +72,8 @@ export type ExtensionBreakpoint = {
 export type ExtensionHostServices = {
   createTerminal: (options: {
     name: string;
+    extensionId: string;
+    scope: "user" | "workspace";
     workspaceRoot: string;
     onData: (text: string) => void;
     onExit: () => void;
@@ -90,6 +93,14 @@ export type ExtensionHostServices = {
   getAppSettings?: (options: {
     workspaceRoot: string | null;
   }) => Promise<Record<string, SettingValue>>;
+  // 💡 所有ウィンドウのターミナル一覧。未注入の環境では参照できない。
+  getTerminals?: (options: {
+    workspaceRoot: string;
+  }) => Promise<unknown>;
+  // 💡 拡張起動後にワークスペースが切り替わっていないか確かめる。
+  assertWorkspaceCurrent?: (options: {
+    workspaceRoot: string;
+  }) => Promise<void> | void;
 };
 
 /** 💡 拡張がステータスバーへ表示する項目。 */
@@ -639,6 +650,51 @@ export type ExtensionWorkbenchCommandResult = {
 /** 💡 本体設定の参照結果。変更はできない。 */
 export type ExtensionAppSettings = Record<string, SettingValue>;
 
+/** 💡 所有ウィンドウのターミナル1件の状態。出力や入力は含めない。 */
+export type ExtensionWorkbenchTerminal = {
+  id: string;
+  name: string;
+  shell: string;
+  mode: "pty" | "pipe";
+  source: "user" | "extension";
+  ownedByExtension: boolean;
+  running: true;
+};
+
+/** 💡 所有ウィンドウのターミナル一覧。上限で切ると truncated が立つ。 */
+export type ExtensionWorkbenchTerminalsResult = {
+  terminals: ExtensionWorkbenchTerminal[];
+  truncated: boolean;
+};
+
+/** 💡 ワークスペースタスクの実行結果。出力は上限で切る。 */
+export type ExtensionWorkbenchTaskResult = {
+  label: string;
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  stopped: boolean;
+  stdout: string;
+  stderr: string;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  durationMs: number;
+  error: string | null;
+};
+
+/** 💡 ワークスペースタスク1件の状態。command や args は含めない。 */
+export type ExtensionWorkbenchTask = {
+  label: string;
+  running: boolean;
+  lastResult: ExtensionWorkbenchTaskResult | null;
+};
+
+/** 💡 ワークスペースタスクの一覧と読み込みエラー。 */
+export type ExtensionWorkbenchTasksResult = {
+  tasks: ExtensionWorkbenchTask[];
+  error: string | null;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -815,6 +871,10 @@ type RunningExtension = {
   onIconThemesChange: (change: ExtensionIconThemesChange) => void;
   onEditorRequest: ((request: ExtensionEditorRequest) => void) | null;
   editorRequestTimes: number[];
+  workbenchOperationTimes: number[];
+  runningWorkbenchTasks: Map<string, Promise<void>>;
+  lastWorkbenchTaskResults: Map<string, ExtensionWorkbenchTaskResult>;
+  workbenchTasksDisposed: boolean;
   pendingEditorRequests: Map<
     number,
     {
@@ -1001,6 +1061,12 @@ const EDITOR_REQUEST_TIMEOUT_MS = 5_000;
 const MAX_TABS_RETURNED = 200;
 const MAX_WORKBENCH_COMMAND_ID_CHARS = 64;
 const MAX_SETTING_KEY_CHARS = 128;
+const MAX_TERMINALS_RETURNED = 50;
+const MAX_WORKBENCH_TASK_LABEL_CHARS = 100;
+const MAX_WORKBENCH_TASK_OUTPUT_CHARS = 10_000;
+const MAX_RUNNING_WORKBENCH_TASKS_PER_EXTENSION = 4;
+const MAX_WORKBENCH_OPERATIONS_PER_WINDOW = 100;
+const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
   /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -3854,6 +3920,14 @@ function cleanupEntryResources(entry: RunningExtension): void {
   }
   entry.pendingEditorRequests.clear();
   entry.editorRequestTimes = [];
+  // 💡 自分が開始したワークスペースタスクは無効化・ホスト終了で止める。
+  entry.workbenchTasksDisposed = true;
+  for (const label of entry.runningWorkbenchTasks.keys()) {
+    stopTask(label);
+  }
+  entry.runningWorkbenchTasks.clear();
+  entry.lastWorkbenchTaskResults.clear();
+  entry.workbenchOperationTimes = [];
   const services = entry.services;
   if (services !== null) {
     for (const terminal of entry.terminals.values()) {
@@ -4147,6 +4221,254 @@ async function readAppSettings(
       value === undefined ? def.default : validateSettingValue(def, value);
   }
   return settings;
+}
+
+/** 💡 ターミナル／タスク操作の権限・頻度・ワークスペースを検証する。 */
+function requireWorkbenchOperation(
+  entry: RunningExtension,
+  capability: "workbench.terminals" | "workbench.tasks",
+): string {
+  requireCapability(entry, capability);
+  const workspaceRoot = requireWorkspaceRoot(entry);
+  const now = Date.now();
+  entry.workbenchOperationTimes = entry.workbenchOperationTimes.filter(
+    (time) => now - time < WORKBENCH_OPERATION_WINDOW_MS,
+  );
+  if (
+    entry.workbenchOperationTimes.length >=
+    MAX_WORKBENCH_OPERATIONS_PER_WINDOW
+  ) {
+    throw new Error("ターミナル／タスク操作が頻繁すぎます。");
+  }
+  entry.workbenchOperationTimes.push(now);
+  return workspaceRoot;
+}
+
+/**
+ * 💡 所有ウィンドウ側の経路が無い環境や、拡張起動後にワークスペースが
+ * 💡 切り替わった場合は操作しない（fail-closed）。
+ */
+async function assertCurrentWorkspace(
+  entry: RunningExtension,
+  workspaceRoot: string,
+): Promise<void> {
+  const services = entry.services;
+  if (services === null || services.assertWorkspaceCurrent === undefined) {
+    throw new Error(
+      "この環境ではターミナルとタスクの参照・実行を利用できません。",
+    );
+  }
+  await services.assertWorkspaceCurrent({ workspaceRoot });
+}
+
+/** 💡 所有ウィンドウから返ったターミナル一覧を検証する。 */
+async function listWorkbenchTerminals(
+  entry: RunningExtension,
+): Promise<ExtensionWorkbenchTerminalsResult> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.terminals",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const services = entry.services;
+  if (services === null || services.getTerminals === undefined) {
+    throw new Error(
+      "この環境ではターミナルとタスクの参照・実行を利用できません。",
+    );
+  }
+  const raw = await services.getTerminals({ workspaceRoot });
+  if (!Array.isArray(raw)) return { terminals: [], truncated: false };
+  const terminals: ExtensionWorkbenchTerminal[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (terminals.length >= MAX_TERMINALS_RETURNED) break;
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.id !== "string" ||
+      record.id === "" ||
+      record.id.length > 128 ||
+      /[\u0000-\u001f\u007f]/.test(record.id) ||
+      seen.has(record.id) ||
+      typeof record.shell !== "string" ||
+      record.shell.trim() === "" ||
+      (record.mode !== "pty" && record.mode !== "pipe") ||
+      (record.source !== "user" && record.source !== "extension")
+    ) {
+      continue;
+    }
+    seen.add(record.id);
+    const name = sanitizeStatusBarText(
+      record.name,
+      MAX_TERMINAL_NAME_CHARS,
+    ).trim();
+    terminals.push({
+      id: record.id,
+      name: name === "" ? "Terminal" : name,
+      shell: sanitizeStatusBarText(record.shell, 64).trim(),
+      mode: record.mode,
+      source: record.source,
+      ownedByExtension:
+        record.source === "extension" &&
+        record.extensionId === entry.info.id &&
+        record.scope === entry.info.scope,
+      running: true,
+    });
+  }
+  return {
+    terminals,
+    truncated: raw.length > terminals.length,
+  };
+}
+
+/** 💡 ワークスペースタスクのラベルを検証する。コマンド文字列は受けない。 */
+function asWorkbenchTaskLabel(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value === "" ||
+    value.length > MAX_WORKBENCH_TASK_LABEL_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new Error("ワークスペースタスクのラベルが不正です。");
+  }
+  return value;
+}
+
+/** 💡 タスク結果の出力を上限で切り、拡張へ返せる形にする。 */
+function asWorkbenchTaskResult(
+  result: TaskRunResult,
+): ExtensionWorkbenchTaskResult {
+  const stdout = result.stdout.slice(0, MAX_WORKBENCH_TASK_OUTPUT_CHARS);
+  const stderr = result.stderr.slice(0, MAX_WORKBENCH_TASK_OUTPUT_CHARS);
+  return {
+    label: result.label,
+    exitCode: result.exitCode,
+    signal: result.signal,
+    timedOut: result.timedOut,
+    stopped: result.stopped,
+    stdout,
+    stderr,
+    stdoutTruncated:
+      result.stdoutTruncated || stdout.length < result.stdout.length,
+    stderrTruncated:
+      result.stderrTruncated || stderr.length < result.stderr.length,
+    durationMs: result.durationMs,
+    error: null,
+  };
+}
+
+/** 💡 ワークスペースタスクの一覧と実行状態を返す。定義の中身は含めない。 */
+async function listWorkbenchTasks(
+  entry: RunningExtension,
+): Promise<ExtensionWorkbenchTasksResult> {
+  const workspaceRoot = requireWorkbenchOperation(entry, "workbench.tasks");
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const { tasks, error } = await loadTasks(workspaceRoot);
+  return {
+    tasks: tasks.map((task) => ({
+      label: task.label,
+      running:
+        isTaskRunning(task.label) ||
+        entry.runningWorkbenchTasks.has(task.label),
+      lastResult: entry.lastWorkbenchTaskResults.get(task.label) ?? null,
+    })),
+    error:
+      error === null
+        ? null
+        : sanitizeStatusBarText(error, MAX_NOTIFICATION_CHARS),
+  };
+}
+
+/**
+ * 💡 ワークスペースタスクを実行する。拡張はラベルだけを指定でき、
+ * 💡 定義は実行直前に読み直して既存のタスク実行経路（shell: false、
+ * 💡 引数配列、ワークスペース境界検証）を通す。完了は待たずに開始を
+ * 💡 返し、結果は一覧の lastResult で参照できる。
+ */
+async function runWorkbenchTask(
+  entry: RunningExtension,
+  value: unknown,
+): Promise<{ label: string; started: true; running: true }> {
+  const workspaceRoot = requireWorkbenchOperation(entry, "workbench.tasks");
+  const label = asWorkbenchTaskLabel(value);
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  if (
+    entry.runningWorkbenchTasks.size >=
+    MAX_RUNNING_WORKBENCH_TASKS_PER_EXTENSION
+  ) {
+    throw new Error(
+      `同時に実行できるワークスペースタスクは拡張ごとに最大 ${MAX_RUNNING_WORKBENCH_TASKS_PER_EXTENSION} 件までです。`,
+    );
+  }
+  if (entry.runningWorkbenchTasks.has(label) || isTaskRunning(label)) {
+    throw new Error(`タスクは既に実行中です: ${label}`);
+  }
+  const { tasks, error } = await loadTasks(workspaceRoot);
+  if (error !== null) throw new Error(error);
+  const definition = tasks.find((task) => task.label === label);
+  if (definition === undefined) {
+    throw new Error(`ワークスペースタスクが見つかりません: ${label}`);
+  }
+  entry.lastWorkbenchTaskResults.delete(label);
+  let promise: Promise<void> = Promise.resolve();
+  promise = (async (): Promise<void> => {
+    try {
+      const result = await runTaskDefinition(workspaceRoot, definition);
+      if (!entry.workbenchTasksDisposed) {
+        entry.lastWorkbenchTaskResults.set(
+          label,
+          asWorkbenchTaskResult(result),
+        );
+      }
+    } catch (taskError) {
+      if (!entry.workbenchTasksDisposed) {
+        entry.lastWorkbenchTaskResults.set(label, {
+          label,
+          exitCode: null,
+          signal: null,
+          timedOut: false,
+          stopped: false,
+          stdout: "",
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          durationMs: 0,
+          error: sanitizeStatusBarText(
+            taskError instanceof Error
+              ? taskError.message
+              : String(taskError),
+            MAX_NOTIFICATION_CHARS,
+          ),
+        });
+      }
+    } finally {
+      if (entry.runningWorkbenchTasks.get(label) === promise) {
+        entry.runningWorkbenchTasks.delete(label);
+      }
+    }
+  })();
+  entry.runningWorkbenchTasks.set(label, promise);
+  void promise;
+  return { label, started: true, running: true };
+}
+
+/** 💡 自分が開始したワークスペースタスクだけを止める。 */
+async function stopWorkbenchTask(
+  entry: RunningExtension,
+  value: unknown,
+): Promise<{ label: string; stopped: boolean; running: boolean }> {
+  const workspaceRoot = requireWorkbenchOperation(entry, "workbench.tasks");
+  const label = asWorkbenchTaskLabel(value);
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const stopped = entry.runningWorkbenchTasks.has(label)
+    ? stopTask(label).stopped
+    : false;
+  return {
+    label,
+    stopped,
+    running:
+      isTaskRunning(label) || entry.runningWorkbenchTasks.has(label),
+  };
 }
 
 async function handleApiCall(
@@ -4464,6 +4786,8 @@ async function handleApiCall(
       let terminalId: string | null = null;
       const created = await services.createTerminal({
         name,
+        extensionId: entry.info.id,
+        scope: entry.info.scope,
         workspaceRoot,
         onData: (text) => pushLog(entry, `[terminal:${name}] ${text}`),
         onExit: () => {
@@ -5411,6 +5735,18 @@ async function handleApiCall(
       const settings = await readAppSettings(entry);
       return { key, value: settings[key] };
     }
+    case "workbench.listTerminals": {
+      return listWorkbenchTerminals(entry);
+    }
+    case "workbench.listTasks": {
+      return listWorkbenchTasks(entry);
+    }
+    case "workbench.runTask": {
+      return runWorkbenchTask(entry, args.label);
+    }
+    case "workbench.stopTask": {
+      return stopWorkbenchTask(entry, args.label);
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -5661,6 +5997,10 @@ export async function startExtension(options: {
     onIconThemesChange: options.onIconThemesChange ?? (() => {}),
     onEditorRequest: options.onEditorRequest ?? null,
     editorRequestTimes: [],
+    workbenchOperationTimes: [],
+    runningWorkbenchTasks: new Map(),
+    lastWorkbenchTaskResults: new Map(),
+    workbenchTasksDisposed: false,
     pendingEditorRequests: new Map(),
     pendingNotifications: new Map(),
     progressItems: new Map(),

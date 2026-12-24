@@ -126,6 +126,17 @@ const MAX_COLUMN = 100_000;
 const MAX_DOCUMENT_CHARS = 2_000_000;
 const MAX_COMMIT_MESSAGE = 4000;
 
+// 💡 所有ウィンドウごとのターミナル状態。出力や入力は保持しない。
+type TerminalOwnerInfo = {
+  ownerId: number;
+  name: string;
+  shell: string;
+  mode: "pty" | "pipe";
+  source: "user" | "extension";
+  extensionId: string | null;
+  scope: "user" | "workspace" | null;
+};
+
 type SenderState = {
   root: string | null;
   watcher: { close: () => void } | null;
@@ -158,7 +169,7 @@ export function registerIpc(options: { userDataPath: string }): void {
   });
 
   const senders = new Map<number, SenderState>();
-  const terminalOwners = new Map<string, number>();
+  const terminalOwners = new Map<string, TerminalOwnerInfo>();
   const lspDocOwners = new Map<string, Set<number>>();
   let debugOwner: number | null = null;
   let debugBackend: "builtin" | "dap" | null = null;
@@ -176,7 +187,7 @@ export function registerIpc(options: { userDataPath: string }): void {
         senders.delete(senderId);
       }
       for (const [terminalId, owner] of [...terminalOwners]) {
-        if (owner === senderId) {
+        if (owner.ownerId === senderId) {
           terminalService.kill(terminalId);
           terminalOwners.delete(terminalId);
         }
@@ -542,8 +553,14 @@ export function registerIpc(options: { userDataPath: string }): void {
   function extensionServices(sender: WebContents): ExtensionHostServices {
     const senderId = sender.id;
     return {
-      createTerminal: async ({ name, workspaceRoot, onData, onExit }) => {
-        void name;
+      createTerminal: async ({
+        name,
+        extensionId,
+        scope,
+        workspaceRoot,
+        onData,
+        onExit,
+      }) => {
         const result = await terminalService.start(workspaceRoot, {
           onData: (dataEvent) => {
             onData(dataEvent.text);
@@ -559,15 +576,23 @@ export function registerIpc(options: { userDataPath: string }): void {
             }
           },
         });
-        terminalOwners.set(result.id, senderId);
+        terminalOwners.set(result.id, {
+          ownerId: senderId,
+          name,
+          shell: result.shell,
+          mode: result.mode,
+          source: "extension",
+          extensionId,
+          scope,
+        });
         return result;
       },
       writeTerminal: (id, data) => {
-        if (terminalOwners.get(id) !== senderId) return false;
+        if (terminalOwners.get(id)?.ownerId !== senderId) return false;
         return terminalService.write(id, data);
       },
       disposeTerminal: (id) => {
-        if (terminalOwners.get(id) !== senderId) return false;
+        if (terminalOwners.get(id)?.ownerId !== senderId) return false;
         terminalOwners.delete(id);
         return terminalService.kill(id);
       },
@@ -605,6 +630,32 @@ export function registerIpc(options: { userDataPath: string }): void {
           workspaceRoot,
         );
         return result.effective;
+      },
+      getTerminals: async ({ workspaceRoot }) => {
+        // 💡 拡張起動後にワークスペースが切り替わっていたら参照しない。
+        if (stateFor(sender).root !== workspaceRoot) {
+          throw new Error(
+            "ワークスペースが切り替わっているためターミナルを参照できません。",
+          );
+        }
+        return [...terminalOwners.entries()]
+          .filter(([, owner]) => owner.ownerId === senderId)
+          .map(([id, owner]) => ({
+            id,
+            name: owner.name,
+            shell: owner.shell,
+            mode: owner.mode,
+            source: owner.source,
+            extensionId: owner.extensionId,
+            scope: owner.scope,
+          }));
+      },
+      assertWorkspaceCurrent: ({ workspaceRoot }) => {
+        if (stateFor(sender).root !== workspaceRoot) {
+          throw new Error(
+            "ワークスペースが切り替わっているためターミナルとタスクを参照・実行できません。",
+          );
+        }
       },
     };
   }
@@ -1188,7 +1239,15 @@ export function registerIpc(options: { userDataPath: string }): void {
         if (!sender.isDestroyed()) sender.send("terminal:exit", exitEvent);
       },
     });
-    terminalOwners.set(result.id, senderId);
+    terminalOwners.set(result.id, {
+      ownerId: senderId,
+      name: "Terminal",
+      shell: result.shell,
+      mode: result.mode,
+      source: "user",
+      extensionId: null,
+      scope: null,
+    });
     return result;
   });
 
@@ -1196,14 +1255,14 @@ export function registerIpc(options: { userDataPath: string }): void {
     "terminal:write",
     async (event, id: unknown, data: unknown) => {
       if (typeof id !== "string" || typeof data !== "string") return false;
-      if (terminalOwners.get(id) !== event.sender.id) return false;
+      if (terminalOwners.get(id)?.ownerId !== event.sender.id) return false;
       return terminalService.write(id, data);
     },
   );
 
   ipcMain.handle("terminal:kill", async (event, id: unknown) => {
     if (typeof id !== "string") return false;
-    if (terminalOwners.get(id) !== event.sender.id) return false;
+    if (terminalOwners.get(id)?.ownerId !== event.sender.id) return false;
     return terminalService.kill(id);
   });
 

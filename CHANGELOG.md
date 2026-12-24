@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.24.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.17.0`）: `workbench.terminals` 権限に対応するターミナル状態APIを追加。`touwa.window.getTerminals()` は所有ウィンドウのターミナル一覧 `{ terminals, truncated }`（各項目は `{ id, name, shell, mode, source, ownedByExtension, running }`、最大50件）を返す。出力や入力は含めない
+- `workbench.tasks` 権限に対応するワークスペースタスクAPIを追加。`touwa.tasks.getTasks()` は `.touwa/tasks.json` のタスク一覧 `{ tasks, error }`（各項目は `{ label, running, lastResult }`）を返し、`touwa.tasks.runTask(label)` はラベル指定で実行を開始して `{ label, started, running }` を返し、`touwa.tasks.stopTask(label)` は自分が開始したタスクだけを止めて `{ label, stopped, running }` を返す。完了結果は一覧の `lastResult` で参照できる
+
+### Changed
+
+- タスクの `command` / `args` / `cwd` は拡張へ渡さず、拡張はコマンド文字列も指定できない。定義は実行直前に読み直し、既存のタスク実行経路（`shell: false`、引数配列、ワークスペース境界検証）を通す。利用者や他の拡張が開始したタスクは止められない。ワークスペースが切り替わっていたら参照・実行・停止しない
+- 上限: ターミナル一覧は最大50件、タスクラベルは100文字まで、結果の標準出力・標準エラーは各1万文字まで、同時に実行できるワークスペースタスクは拡張ごとに最大4件、操作は拡張ごとに10秒100回まで。無効化・ホスト終了で自分が開始したタスクは止まる
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.23.0] - 2026-12-24
 
 ### Added

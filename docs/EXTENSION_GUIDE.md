@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.16.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.17.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -72,6 +72,8 @@ extensions/
 - `tabs` 権限（拡張API 1.15.0）では `const { tabs } = await touwa.window.getOpenTabs()` で開いているタブの一覧（相対パス・言語ID・未保存／アクティブ状態・グループとタブの位置、最大200件）を取得し、`await touwa.window.activateTab("src/main.ts")` でタブを切り替え、`await touwa.window.openWorkspaceFile("README.md", { line: 1 })` でワークスペース内のファイルを開けます（既に開いていればそのタブへ切り替えます）。どちらも `{ applied, tab }` を返し、対象が無ければ `applied: false` です。開くファイルはワークスペース内の実在ファイルだけです
 - `workbench.commands` 権限（拡張API 1.16.0）では `const commands = await touwa.commands.getCommands()` で実行できる本体コマンドの一覧（表示切り替えなど安全なものだけ）を取得し、`await touwa.commands.executeCommand("show-search")` で実行できます。保存・タブを閉じる・テーマ変更などは実行できず、引数も渡せません。結果は `{ applied, command }` です
 - `workbench.settings` 権限（拡張API 1.16.0）では `const settings = await touwa.settings.getAll()` で本体設定の実効値を参照し、`await touwa.settings.get("editor.fontSize")` で1件だけ取得できます（`{ key, value }`）。参照のみで、変更はできません。自分の拡張の設定は従来どおり `configuration` 権限の `touwa.workspace.getConfiguration()` を使ってください
+- `workbench.terminals` 権限（拡張API 1.17.0）では `const { terminals } = await touwa.window.getTerminals()` で所有ウィンドウのターミナル状態（名前・シェル・モード・由来・自分の拡張が作成したか、最大50件）を取得できます。出力や入力は取得できません
+- `workbench.tasks` 権限（拡張API 1.17.0）では `const { tasks } = await touwa.tasks.getTasks()` でワークスペースタスクのラベル・実行状態・直近結果を取得し、`await touwa.tasks.runTask("build")` でラベル指定の実行を開始し、`await touwa.tasks.stopTask("build")` で自分が開始したタスクだけを止められます。コマンド文字列は指定できず、タスク定義の中身も取得できません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

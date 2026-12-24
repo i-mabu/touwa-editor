@@ -1331,6 +1331,10 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           column: opts.column === undefined ? null : opts.column,
         });
       },
+      getTerminals: () => {
+        requireCapability("workbench.terminals");
+        return callApi("workbench.listTerminals", {});
+      },
       createTerminal: async (options) => {
         requireCapability("terminal.create");
         const name =
@@ -1406,6 +1410,22 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     tasks: Object.freeze({
       registerTaskProvider: (type, provider) =>
         registerTaskProvider(type, provider),
+      getTasks: () => {
+        requireCapability("workbench.tasks");
+        return callApi("workbench.listTasks", {});
+      },
+      runTask: (label) => {
+        requireCapability("workbench.tasks");
+        return callApi("workbench.runTask", {
+          label: String(label ?? ""),
+        });
+      },
+      stopTask: (label) => {
+        requireCapability("workbench.tasks");
+        return callApi("workbench.stopTask", {
+          label: String(label ?? ""),
+        });
+      },
     }),
     debug: Object.freeze({
       registerDebugConfigurationProvider: (type, provider) =>

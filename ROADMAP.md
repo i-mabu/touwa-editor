@@ -46,7 +46,8 @@
 - ✅ 拡張APIのさらなる拡大（`editor` 権限のエディタ操作、拡張API `1.14.0`）
 - ✅ 拡張APIのさらなる拡大（`tabs` 権限のタブとワークスペース操作、拡張API `1.15.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.commands` / `workbench.settings` 権限のコマンドと設定の参照、拡張API `1.16.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.16.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.terminals` / `workbench.tasks` 権限のターミナルとタスクの参照・実行、拡張API `1.17.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.17.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 
