@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.38.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.31.0`）: `workbench.manifestInfo` 権限に対応する拡張の宣言の情報APIを追加。`touwa.manifestInfo.getAll(options?)` はマニフェスト宣言11項目の一覧 `{ declarations, truncated, total }`（各項目は `{ id, title, description, category, type, required, pattern, limits, fields, declared, currentCount }`、分類・必須・宣言有無で絞り込み可、`declared` / `currentCount` はこの拡張の宣言状況）を返し、`touwa.manifestInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別／必須別の件数集計を返す
+
+### Changed
+
+- マニフェスト宣言の上限と形式を `src/shared/manifest-info.ts` へ集約し、Main 側のマニフェスト検証も同じ値を参照するようになった。参照のみで、宣言は変更できず、他の権限とは分離した権限ゲートにした
+- 上限: 一覧は最大100件、IDは64文字、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計51個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.37.0] - 2026-12-24
 
 ### Added

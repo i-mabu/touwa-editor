@@ -17,6 +17,7 @@ import {
   versionRangeSatisfied,
   type ExtensionCompatibilityStatus,
 } from "../../shared/extension-api.ts";
+import { MANIFEST_LIMITS } from "../../shared/manifest-info.ts";
 
 export { EXTENSION_API_VERSION };
 
@@ -60,15 +61,16 @@ export const KNOWN_CAPABILITIES = EXTENSION_CAPABILITIES.map(
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-._]*$/i;
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
-const MAX_MANIFEST_BYTES = 256_000;
-const MAX_FOLDERS_PER_LOCATION = 100;
-const MAX_NAME_LENGTH = 128;
-const MAX_PUBLISHER_LENGTH = 64;
-const MAX_DISPLAY_NAME_LENGTH = 128;
-const MAX_DESCRIPTION_LENGTH = 1024;
-const MAX_ACTIVATION_EVENTS = 32;
-const MAX_COMMANDS = 64;
-const MAX_VERSION_REQUIREMENT_LENGTH = 128;
+const MAX_MANIFEST_BYTES = MANIFEST_LIMITS.manifestBytes;
+const MAX_FOLDERS_PER_LOCATION = MANIFEST_LIMITS.foldersPerLocation;
+const MAX_NAME_LENGTH = MANIFEST_LIMITS.nameChars;
+const MAX_PUBLISHER_LENGTH = MANIFEST_LIMITS.publisherChars;
+const MAX_DISPLAY_NAME_LENGTH = MANIFEST_LIMITS.displayNameChars;
+const MAX_DESCRIPTION_LENGTH = MANIFEST_LIMITS.descriptionChars;
+const MAX_ACTIVATION_EVENTS = MANIFEST_LIMITS.activationEvents;
+const MAX_COMMANDS = MANIFEST_LIMITS.commands;
+const MAX_VERSION_REQUIREMENT_LENGTH =
+  MANIFEST_LIMITS.versionRequirementChars;
 
 /**
  * 💡 `engines.touwa` の範囲を本体版へ照合する。対応形式と

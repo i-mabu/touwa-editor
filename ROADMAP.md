@@ -60,7 +60,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.editorInfo` 権限のエディターとタブの上限と形式の参照、拡張API `1.28.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.operationInfo` 権限のワークベンチ操作の上限と形式の参照、拡張API `1.29.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.permissionInfo` 権限の権限カタログ自体の情報の参照、拡張API `1.30.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.30.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.manifestInfo` 権限のマニフェスト宣言の上限と形式の参照、拡張API `1.31.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.31.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

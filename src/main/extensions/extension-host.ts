@@ -1363,6 +1363,34 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getPermissionCounts", {});
       },
     }),
+    manifestInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.manifestInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getManifestDeclarations", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+          required: opts.required,
+          declared: opts.declared,
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.manifestInfo");
+        return callApi("workbench.getManifestDeclaration", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.manifestInfo");
+        return callApi("workbench.getManifestFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.manifestInfo");
+        return callApi("workbench.getManifestCounts", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

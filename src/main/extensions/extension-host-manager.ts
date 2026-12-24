@@ -151,6 +151,14 @@ import {
   type PermissionCategoryId,
   type PermissionInfo,
 } from "../../shared/permission-info.ts";
+import {
+  MANIFEST_CATEGORY_VALUES,
+  MANIFEST_DECLARATIONS,
+  MANIFEST_DECLARATION_FIELDS,
+  manifestDeclarationForId,
+  type ManifestCategoryId,
+  type ManifestDeclarationInfo,
+} from "../../shared/manifest-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1466,6 +1474,39 @@ export type ExtensionPermissionCounts = {
   declaredCount: number;
 };
 
+/**
+ * 💡 マニフェスト宣言1項目の情報。形式と上限に、この拡張で値が
+ * 💡 入っているかと現在の件数を付けて返す。参照のみで変更はできない。
+ */
+export type ExtensionManifestDeclarationInfo = ManifestDeclarationInfo & {
+  declared: boolean;
+  currentCount: number;
+};
+
+/** 💡 マニフェスト宣言項目の一覧。 */
+export type ExtensionManifestListResult = {
+  declarations: ExtensionManifestDeclarationInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 マニフェスト宣言の形式の情報。分類の説明と上限つき。 */
+export type ExtensionManifestFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: ManifestCategoryId; description: string }[];
+  maxDeclarationsReturned: number;
+  maxDeclarationIdChars: number;
+};
+
+/** 💡 マニフェスト宣言の件数集計。分類別・必須別とこの拡張の宣言件数。 */
+export type ExtensionManifestCounts = {
+  total: number;
+  byCategory: Record<ManifestCategoryId, number>;
+  requiredCount: number;
+  declaredCount: number;
+  totalLimits: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1893,6 +1934,9 @@ const MAX_WORKBENCH_TEXT_CHARS = 512;
 const MAX_PERMISSIONS_RETURNED = 100;
 const MAX_PERMISSION_ID_CHARS = 64;
 const MAX_PERMISSION_TEXT_CHARS = 512;
+const MAX_MANIFEST_DECLARATIONS_RETURNED = 100;
+const MAX_MANIFEST_DECLARATION_ID_CHARS = 64;
+const MAX_MANIFEST_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -8135,6 +8179,197 @@ function getPermissionCounts(
   return counts;
 }
 
+/** 💡 この拡張のマニフェストで宣言項目に値が入っている件数を返す。 */
+function manifestCurrentCount(
+  entry: RunningExtension,
+  id: string,
+): number {
+  switch (id) {
+    case "name":
+    case "version":
+      return 1;
+    case "publisher":
+      return entry.info.publisher === "" ? 0 : 1;
+    case "displayName":
+      return entry.info.displayName === entry.info.name ? 0 : 1;
+    case "description":
+      return entry.info.description === "" ? 0 : 1;
+    case "main":
+      return entry.info.main === null || entry.info.main.trim() === ""
+        ? 0
+        : 1;
+    case "activationEvents":
+      return entry.info.activationEvents.length;
+    case "contributes.commands":
+      return entry.info.commands.length;
+    case "capabilities":
+      return entry.info.capabilities.length;
+    case "engines.touwa":
+      return entry.info.engineRequirement === null ? 0 : 1;
+    case "apiVersion":
+      return entry.info.apiVersionRequirement === null ? 0 : 1;
+    default:
+      return 0;
+  }
+}
+
+/** 💡 マニフェスト宣言項目の公開情報を複製し、宣言状況を付ける。 */
+function asManifestDeclarationInfo(
+  entry: RunningExtension,
+  declaration: ManifestDeclarationInfo,
+): ExtensionManifestDeclarationInfo {
+  const currentCount = manifestCurrentCount(entry, declaration.id);
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_MANIFEST_TEXT_CHARS).trim();
+  return {
+    id: declaration.id.slice(0, MAX_MANIFEST_DECLARATION_ID_CHARS),
+    title: clean(declaration.title),
+    description: clean(declaration.description),
+    category: declaration.category,
+    type: declaration.type,
+    required: declaration.required,
+    pattern:
+      declaration.pattern === null ? null : clean(declaration.pattern),
+    limits: declaration.limits.map((limit) => ({ ...limit })),
+    fields: declaration.fields.map((field) => ({ ...field })),
+    declared: currentCount > 0,
+    currentCount,
+  };
+}
+
+/** 💡 マニフェスト宣言項目の一覧上限を検証する。 */
+function manifestListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_MANIFEST_DECLARATIONS_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_MANIFEST_DECLARATIONS_RETURNED
+  ) {
+    throw new Error(
+      `マニフェスト宣言項目の上限は1〜${MAX_MANIFEST_DECLARATIONS_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 マニフェスト宣言項目の一覧を返す。分類・必須・宣言有無で絞り込める。
+ * 💡 参照のみで宣言は変更できない。
+ */
+function getManifestDeclarations(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionManifestListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestInfo");
+  const maxResults = manifestListLimit(args.maxResults);
+  let category: ManifestCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = MANIFEST_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as ManifestCategoryId)
+    ) {
+      throw new Error("マニフェスト宣言項目の分類が不正です。");
+    }
+    category = args.category as ManifestCategoryId;
+  }
+  let required: boolean | null = null;
+  if (args.required !== undefined && args.required !== null) {
+    if (typeof args.required !== "boolean") {
+      throw new Error("マニフェスト宣言項目の必須指定が不正です。");
+    }
+    required = args.required;
+  }
+  let declared: boolean | null = null;
+  if (args.declared !== undefined && args.declared !== null) {
+    if (typeof args.declared !== "boolean") {
+      throw new Error("マニフェスト宣言項目の宣言有無の指定が不正です。");
+    }
+    declared = args.declared;
+  }
+  const filtered = MANIFEST_DECLARATIONS.filter(
+    (declaration) =>
+      (category === null || declaration.category === category) &&
+      (required === null || declaration.required === required) &&
+      (declared === null ||
+        manifestCurrentCount(entry, declaration.id) > 0 === declared),
+  ).map((declaration) => asManifestDeclarationInfo(entry, declaration));
+  return {
+    declarations: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでマニフェスト宣言項目1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getManifestDeclaration(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionManifestDeclarationInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_MANIFEST_DECLARATION_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("マニフェスト宣言項目のIDが不正です。");
+  }
+  const declaration = manifestDeclarationForId(id.trim());
+  return declaration === null
+    ? null
+    : asManifestDeclarationInfo(entry, declaration);
+}
+
+/** 💡 マニフェスト宣言の形式と上限を返す。 */
+function getManifestFormat(
+  entry: RunningExtension,
+): ExtensionManifestFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestInfo");
+  return {
+    fields: MANIFEST_DECLARATION_FIELDS.map((field) => ({ ...field })),
+    categories: MANIFEST_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxDeclarationsReturned: MAX_MANIFEST_DECLARATIONS_RETURNED,
+    maxDeclarationIdChars: MAX_MANIFEST_DECLARATION_ID_CHARS,
+  };
+}
+
+/** 💡 マニフェスト宣言項目の件数を分類・必須で集計する。 */
+function getManifestCounts(
+  entry: RunningExtension,
+): ExtensionManifestCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestInfo");
+  const counts: ExtensionManifestCounts = {
+    total: MANIFEST_DECLARATIONS.length,
+    byCategory: {
+      identity: 0,
+      entry: 0,
+      contribution: 0,
+      capability: 0,
+      compatibility: 0,
+    },
+    requiredCount: 0,
+    declaredCount: 0,
+    totalLimits: 0,
+  };
+  for (const declaration of MANIFEST_DECLARATIONS) {
+    counts.byCategory[declaration.category] += 1;
+    if (declaration.required) counts.requiredCount += 1;
+    if (manifestCurrentCount(entry, declaration.id) > 0) {
+      counts.declaredCount += 1;
+    }
+    counts.totalLimits += declaration.limits.length;
+  }
+  return counts;
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -9608,6 +9843,18 @@ async function handleApiCall(
     }
     case "workbench.getPermissionCounts": {
       return getPermissionCounts(entry);
+    }
+    case "workbench.getManifestDeclarations": {
+      return getManifestDeclarations(entry, args);
+    }
+    case "workbench.getManifestDeclaration": {
+      return getManifestDeclaration(entry, args);
+    }
+    case "workbench.getManifestFormat": {
+      return getManifestFormat(entry);
+    }
+    case "workbench.getManifestCounts": {
+      return getManifestCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
