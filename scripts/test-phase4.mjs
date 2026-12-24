@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.21.0");
+  assert.equal(EXTENSION_API_VERSION, "1.22.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -206,6 +206,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.problems",
       "workbench.workspace",
       "workbench.extensions",
+      "workbench.languages",
     ],
   );
   assert.deepEqual(
@@ -334,6 +335,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.extensions"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.22.0",
+    ).map((capability) => capability.id),
+    ["workbench.languages"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -368,7 +375,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.21\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.22\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5357,9 +5364,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.28.0", extensionApiVersion: "1.21.0" },
+      { name: "Touwa Editor", version: "1.28.0", extensionApiVersion: "1.22.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.extensions");
+    assert.equal(app.capabilities.at(-1).id, "workbench.languages");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -5401,4 +5408,148 @@ test("extension info is capability gated and app info fail closed", async () => 
     assert.equal((await invokeExtensionCommand("user", "gatedinfo-ext", "noi.self")).id, "gatedinfo-ext");
     await assert.rejects(invokeExtensionCommand("user", "gatedinfo-ext", "noi.app"), /本体情報を参照できません/);
   } finally { stopExtension("user", "gatedinfo-ext"); }
+});
+
+
+// 🧩 言語とファイル種別の情報（拡張API 1.22.0）。ファイル名だけから判定し、
+// 💡 本文・実ファイル・絶対パスは読まない／返さない。
+test("language and file type info are read only and name based", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "language-info-ext",
+    version: "1.0.0",
+    apiVersion: "^1.22.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "lang.all", title: "All" },
+        { command: "lang.limited", title: "Limited" },
+        { command: "lang.get", title: "Get" },
+        { command: "lang.supported", title: "Supported" },
+        { command: "lang.fileTypes", title: "File Types" },
+        { command: "lang.fileType", title: "File Type" },
+        { command: "lang.detect", title: "Detect" },
+        { command: "lang.detectMany", title: "Detect Many" },
+        { command: "lang.badLimit", title: "Bad Limit" },
+        { command: "lang.badPath", title: "Bad Path" },
+        { command: "lang.badMany", title: "Bad Many" },
+      ],
+    },
+    capabilities: ["commands", "workbench.languages"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("lang.all", async () => touwa.languages.getAll());
+      touwa.commands.registerCommand("lang.limited", async () => touwa.languages.getAll({ maxResults: 2 }));
+      touwa.commands.registerCommand("lang.get", async () => touwa.languages.get("TS"));
+      touwa.commands.registerCommand("lang.supported", async () => [
+        await touwa.languages.isSupported("python"),
+        await touwa.languages.isSupported("cobol"),
+        await touwa.languages.get("cobol"),
+      ]);
+      touwa.commands.registerCommand("lang.fileTypes", async () => touwa.languages.getFileTypes());
+      touwa.commands.registerCommand("lang.fileType", async () => touwa.languages.getFileType("SOURCE"));
+      touwa.commands.registerCommand("lang.detect", async () => touwa.languages.detect("src/App.TSX"));
+      touwa.commands.registerCommand("lang.detectMany", async () => touwa.languages.detectMany([
+        "README.md", "notes.txt", "archive.tar.gz", ".gitignore", "dir.with/file", "C:\\\\work\\\\main.py",
+      ]));
+      touwa.commands.registerCommand("lang.badLimit", async () => touwa.languages.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("lang.badPath", async () => touwa.languages.detect(""));
+      touwa.commands.registerCommand("lang.badMany", async () => touwa.languages.detectMany([]));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.29.0"),
+    extensionDir: dir, workspaceRoot: null, ownerId: 98, onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "language-info-ext", "lang.all");
+    assert.equal(all.total, 14);
+    assert.equal(all.truncated, false);
+    assert.deepEqual(all.languages.map((language) => language.id), [
+      "typescript", "javascript", "json", "css", "html", "markdown",
+      "python", "rust", "go", "yaml", "xml", "shell", "sql", "plaintext",
+    ]);
+    const extensions = all.languages.flatMap((language) => language.extensions);
+    assert.equal(new Set(extensions).size, extensions.length);
+    const limited = await invokeExtensionCommand("user", "language-info-ext", "lang.limited");
+    assert.equal(limited.languages.length, 2);
+    assert.equal(limited.truncated, true);
+    const typescript = await invokeExtensionCommand("user", "language-info-ext", "lang.get");
+    assert.equal(typescript.id, "typescript");
+    assert.deepEqual(typescript.extensions, [".ts", ".mts", ".cts", ".tsx"]);
+    assert.deepEqual(typescript.languageServerLanguageIds, ["typescript", "typescriptreact"]);
+    assert.deepEqual(
+      await invokeExtensionCommand("user", "language-info-ext", "lang.supported"),
+      [true, false, null],
+    );
+    const fileTypes = await invokeExtensionCommand("user", "language-info-ext", "lang.fileTypes");
+    assert.equal(fileTypes.total, 9);
+    assert.deepEqual(fileTypes.fileTypes.map((fileType) => fileType.id), [
+      "source", "script", "markup", "style", "data", "documentation", "query", "text", "unknown",
+    ]);
+    const source = await invokeExtensionCommand("user", "language-info-ext", "lang.fileType");
+    assert.deepEqual(source.languageIds, ["typescript", "javascript", "python", "rust", "go"]);
+    assert.equal(source.extensions.includes(".tsx"), true);
+    assert.deepEqual(
+      await invokeExtensionCommand("user", "language-info-ext", "lang.detect"),
+      {
+        fileName: "App.TSX",
+        extension: ".tsx",
+        languageId: "typescript",
+        displayName: "TypeScript",
+        fileType: "source",
+        matchedBy: "extension",
+        known: true,
+        syntaxHighlighting: true,
+        languageServerLanguageId: "typescriptreact",
+        debuggable: false,
+      },
+    );
+    const detected = await invokeExtensionCommand("user", "language-info-ext", "lang.detectMany");
+    assert.deepEqual(detected.map((item) => [item.fileName, item.languageId, item.fileType, item.known]), [
+      ["README.md", "markdown", "documentation", true],
+      ["notes.txt", "plaintext", "text", true],
+      ["archive.tar.gz", "plaintext", "unknown", false],
+      [".gitignore", "plaintext", "unknown", false],
+      ["file", "plaintext", "unknown", false],
+      ["main.py", "python", "source", true],
+    ]);
+    assert.equal(JSON.stringify(detected).includes("C:"), false);
+    await assert.rejects(invokeExtensionCommand("user", "language-info-ext", "lang.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "language-info-ext", "lang.badPath"), /1024文字以内/);
+    await assert.rejects(invokeExtensionCommand("user", "language-info-ext", "lang.badMany"), /1〜100件/);
+  } finally {
+    stopExtension("user", "language-info-ext");
+  }
+});
+
+test("language info is capability gated separately from providers", async () => {
+  const base = tempDir();
+  const code = `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("nolang.all", async () => touwa.languages.getAll());
+      touwa.commands.registerCommand("nolang.detect", async () => touwa.languages.detect("main.ts"));
+      touwa.commands.registerCommand("nolang.ok", async () => "ok");
+    };`;
+  const manifest = {
+    name: "nolang-ext", version: "1.0.0", apiVersion: "^1.22.0", main: "main.js",
+    contributes: { commands: [
+      { command: "nolang.all", title: "All" },
+      { command: "nolang.detect", title: "Detect" },
+      { command: "nolang.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "languages"],
+  };
+  const dir = writeExtension(base, manifest, code);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.29.0"),
+    extensionDir: dir, workspaceRoot: null, ownerId: 99, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "nolang-ext", "nolang.all"), /workbench\.languages/);
+    await assert.rejects(invokeExtensionCommand("user", "nolang-ext", "nolang.detect"), /workbench\.languages/);
+    assert.equal(await invokeExtensionCommand("user", "nolang-ext", "nolang.ok"), "ok");
+  } finally {
+    stopExtension("user", "nolang-ext");
+  }
 });

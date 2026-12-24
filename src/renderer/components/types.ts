@@ -1,4 +1,5 @@
 // 📐 Renderer-side shared types and path helpers.
+import { detectLanguage } from "../../shared/language-info.ts";
 //
 // 🧩 The wire types themselves live in the preload bridge (the IPC
 // contract); this module re-exports them for the components and
@@ -66,41 +67,15 @@ export type {
   WorkspaceOpenResult,
 } from "../../preload/preload.ts";
 
-function extensionOf(relativePath: string): string {
-  const dot = relativePath.lastIndexOf(".");
-  return dot === -1 ? "" : relativePath.slice(dot).toLowerCase();
-}
-
 // 💡 Files the panel prefills: built-in Node.js/TypeScript plus the
 // auto-detected known adapters (Python, Go). Manual-adapter files
 // can still be typed in by hand.
-const DEBUGGABLE_EXTENSIONS = new Set([
-  ".js",
-  ".mjs",
-  ".cjs",
-  ".ts",
-  ".mts",
-  ".py",
-  ".go",
-]);
-
 export function isDebuggablePath(relativePath: string): boolean {
-  return DEBUGGABLE_EXTENSIONS.has(extensionOf(relativePath));
+  return detectLanguage(relativePath).debuggable;
 }
 
-const LSP_EXTENSIONS = new Set([
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-]);
-
 export function isLspLanguagePath(relativePath: string): boolean {
-  return LSP_EXTENSIONS.has(extensionOf(relativePath));
+  return detectLanguage(relativePath).languageServerLanguageId !== null;
 }
 
 // 💡 LSP CompletionItemKind (1-25) to Monaco CompletionItemKind.
@@ -172,30 +147,6 @@ export function extensionCompletionKind(kind: string): number {
   return EXTENSION_COMPLETION_KIND_MAP[kind] ?? 18;
 }
 
-const LANGUAGE_BY_EXTENSION: Record<string, string> = {
-  ".ts": "typescript",
-  ".mts": "typescript",
-  ".cts": "typescript",
-  ".tsx": "typescript",
-  ".js": "javascript",
-  ".mjs": "javascript",
-  ".cjs": "javascript",
-  ".jsx": "javascript",
-  ".json": "json",
-  ".css": "css",
-  ".html": "html",
-  ".md": "markdown",
-  ".markdown": "markdown",
-  ".py": "python",
-  ".rs": "rust",
-  ".go": "go",
-  ".yml": "yaml",
-  ".yaml": "yaml",
-  ".xml": "xml",
-  ".sh": "shell",
-  ".sql": "sql",
-};
-
 export function languageForPath(relativePath: string): string {
-  return LANGUAGE_BY_EXTENSION[extensionOf(relativePath)] ?? "plaintext";
+  return detectLanguage(relativePath).languageId;
 }

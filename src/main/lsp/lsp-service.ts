@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Diagnostic } from "../diagnostics/diagnostics-service.ts";
 import { SessionManager } from "../process/session-manager.ts";
+import { languageServerIdForPath } from "../../shared/language-info.ts";
 import { LspClient } from "./lsp-client.ts";
 
 export type LspRange = {
@@ -61,21 +62,9 @@ const SERVER_ENTRY = path.join(
   "cli.mjs",
 );
 
-const LANGUAGE_IDS = new Map<string, string>([
-  ["ts", "typescript"],
-  ["tsx", "typescriptreact"],
-  ["mts", "typescript"],
-  ["cts", "typescript"],
-  ["js", "javascript"],
-  ["jsx", "javascriptreact"],
-  ["mjs", "javascript"],
-  ["cjs", "javascript"],
-]);
-
 /** 💡 The LSP language id for a path, or null when unsupported. */
 export function languageIdForPath(relativePath: string): string | null {
-  const ext = relativePath.split(".").pop()?.toLowerCase() ?? "";
-  return LANGUAGE_IDS.get(ext) ?? null;
+  return languageServerIdForPath(relativePath);
 }
 
 /** 💡 Flattens LSP markup (string / MarkupContent / MarkedString) to text. */

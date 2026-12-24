@@ -1406,6 +1406,54 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         registerLanguageProvider("definition", selector, provider),
       registerSnippets: (selector, snippets) =>
         registerSnippets(selector, snippets),
+      getAll: (options) => {
+        requireCapability("workbench.languages");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getLanguages", {
+          maxResults: opts.maxResults,
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.languages");
+        return callApi("workbench.getLanguage", {
+          id: String(id ?? ""),
+        });
+      },
+      isSupported: (id) => {
+        requireCapability("workbench.languages");
+        return callApi("workbench.isLanguageSupported", {
+          id: String(id ?? ""),
+        });
+      },
+      getFileTypes: (options) => {
+        requireCapability("workbench.languages");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getFileTypes", {
+          maxResults: opts.maxResults,
+        });
+      },
+      getFileType: (id) => {
+        requireCapability("workbench.languages");
+        return callApi("workbench.getFileType", {
+          id: String(id ?? ""),
+        });
+      },
+      detect: (path) => {
+        requireCapability("workbench.languages");
+        return callApi("workbench.detectLanguage", {
+          path: String(path ?? ""),
+        });
+      },
+      detectMany: (paths) => {
+        requireCapability("workbench.languages");
+        return callApi("workbench.detectLanguages", {
+          paths: Array.isArray(paths)
+            ? paths.map((path) => String(path ?? ""))
+            : paths,
+        });
+      },
     }),
     tasks: Object.freeze({
       registerTaskProvider: (type, provider) =>

@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.29.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.22.0`）: `workbench.languages` 権限に対応する言語とファイル種別の情報APIを追加。`touwa.languages.getAll(options?)` は対応言語の一覧 `{ languages, truncated, total }`（各項目は `{ id, displayName, aliases, fileType, extensions, fileNames, syntaxHighlighting, languageServer, languageServerLanguageIds, debuggableExtensions, fallback }`、`maxResults` 最大100件）を返し、`touwa.languages.get(id)` / `isSupported(id)` は言語ID・別名から1件または対応有無を返す。`touwa.languages.getFileTypes(options?)` / `getFileType(id)` はファイル種別の一覧または1件を返し、`touwa.languages.detect(path)` / `detectMany(paths)` はファイル名またはパスから `{ fileName, extension, languageId, displayName, fileType, matchedBy, known, syntaxHighlighting, languageServerLanguageId, debuggable }` を判定する
+
+### Changed
+
+- 対応言語とファイル種別の対応表を `src/shared/language-info.ts` へ集約し、エディタ表示・言語サーバー判定・拡張APIが同じ表を使うようにした。判定はファイル名の拡張子だけに基づく参照のみで、本文・実ファイルは読まず、絶対パスはファイル名だけを返す。未知の拡張子は `plaintext` / `unknown`、`.tsx` / `.jsx` の言語サーバー用IDは `typescriptreact` / `javascriptreact` として分ける
+- 上限: 一覧は最大100件、言語ID・ファイル種別IDは64文字、判定するパスは1024文字、まとめて判定は1〜100件、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.28.0] - 2026-12-24
 
 ### Added

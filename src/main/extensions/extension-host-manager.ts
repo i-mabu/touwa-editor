@@ -43,6 +43,17 @@ import {
 } from "./extension-storage.ts";
 import type { ExtensionInfo } from "./extensions-service.ts";
 import {
+  LANGUAGE_INFOS,
+  detectLanguage,
+  fileNameOfPath,
+  fileTypeInfoForId,
+  fileTypeInfos,
+  languageInfoForId,
+  type FileTypeInfo,
+  type LanguageDetection,
+  type LanguageInfo,
+} from "../../shared/language-info.ts";
+import {
   WORKBENCH_COMMANDS,
   isWorkbenchCommandId,
   type WorkbenchCommandDefinition,
@@ -875,6 +886,20 @@ export type ExtensionAppInfo = {
   capabilities: { id: string; since: string; description: string }[];
 };
 
+/** 💡 対応言語の一覧。 */
+export type ExtensionLanguageListResult = {
+  languages: LanguageInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ファイル種別の一覧。 */
+export type ExtensionFileTypeListResult = {
+  fileTypes: FileTypeInfo[];
+  truncated: boolean;
+  total: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1262,6 +1287,10 @@ const MAX_WORKSPACE_TOP_DIRECTORIES = 50;
 const MAX_ENABLED_EXTENSIONS_RETURNED = 100;
 const MAX_EXTENSION_ID_CHARS = 256;
 const MAX_EXTENSION_TEXT_CHARS = 1024;
+const MAX_LANGUAGES_RETURNED = 100;
+const MAX_LANGUAGE_ID_CHARS = 64;
+const MAX_LANGUAGE_PATH_CHARS = 1024;
+const MAX_LANGUAGE_DETECTIONS = 100;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -5317,9 +5346,12 @@ async function getWorkbenchWorkspaceEntry(
   });
 }
 
-/** 💡 拡張情報参照の権限と頻度を検証する。ワークスペースは不要。 */
-function requireExtensionInfoOperation(entry: RunningExtension): void {
-  requireCapability(entry, "workbench.extensions");
+/** 💡 ワークスペース不要の情報参照の権限と頻度を検証する。 */
+function requireWorkbenchInfoOperation(
+  entry: RunningExtension,
+  capability: string,
+): void {
+  requireCapability(entry, capability);
   const now = Date.now();
   entry.workbenchOperationTimes = entry.workbenchOperationTimes.filter(
     (time) => now - time < WORKBENCH_OPERATION_WINDOW_MS,
@@ -5374,13 +5406,13 @@ function asExtensionPublicInfo(
 
 /** 💡 拡張自身の公開情報を返す。 */
 function getSelfExtension(entry: RunningExtension): ExtensionPublicInfo {
-  requireExtensionInfoOperation(entry);
+  requireWorkbenchInfoOperation(entry, "workbench.extensions");
   return asExtensionPublicInfo(entry, entry);
 }
 
 /** 💡 本体の版と権限カタログを返す。未注入なら使えない。 */
 function getAppInfo(entry: RunningExtension): ExtensionAppInfo {
-  requireExtensionInfoOperation(entry);
+  requireWorkbenchInfoOperation(entry, "workbench.extensions");
   const services = entry.services;
   if (services === null || services.getAppVersion === undefined) {
     throw new Error("この環境では本体情報を参照できません。");
@@ -5411,7 +5443,7 @@ function getEnabledExtensions(
   entry: RunningExtension,
   args: Record<string, unknown>,
 ): ExtensionEnabledResult {
-  requireExtensionInfoOperation(entry);
+  requireWorkbenchInfoOperation(entry, "workbench.extensions");
   let maxResults = MAX_ENABLED_EXTENSIONS_RETURNED;
   if (args.maxResults !== undefined && args.maxResults !== null) {
     if (
@@ -5447,7 +5479,7 @@ function getExtensionInfo(
   entry: RunningExtension,
   args: Record<string, unknown>,
 ): ExtensionPublicInfo | null {
-  requireExtensionInfoOperation(entry);
+  requireWorkbenchInfoOperation(entry, "workbench.extensions");
   if (
     typeof args.id !== "string" ||
     args.id === "" ||
@@ -5470,6 +5502,165 @@ function getExtensionInfo(
   );
   if (matches.length !== 1) return null;
   return asExtensionPublicInfo(entry, matches[0]);
+}
+
+/** 💡 一覧取得の上限を検証する。 */
+function languageListLimit(value: unknown, label: string): number {
+  if (value === undefined || value === null) return MAX_LANGUAGES_RETURNED;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_LANGUAGES_RETURNED
+  ) {
+    throw new Error(
+      `${label}の上限は1〜${MAX_LANGUAGES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/** 💡 対応言語の公開情報を複製して返す。 */
+function asLanguageInfo(language: LanguageInfo): LanguageInfo {
+  return {
+    ...language,
+    aliases: [...language.aliases],
+    extensions: [...language.extensions],
+    fileNames: [...language.fileNames],
+    languageServerLanguageIds: [...language.languageServerLanguageIds],
+    debuggableExtensions: [...language.debuggableExtensions],
+  };
+}
+
+/** 💡 対応言語の一覧を返す。参照のみ。 */
+function getLanguages(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionLanguageListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.languages");
+  const maxResults = languageListLimit(args.maxResults, "対応言語");
+  return {
+    languages: LANGUAGE_INFOS.slice(0, maxResults).map(asLanguageInfo),
+    truncated: LANGUAGE_INFOS.length > maxResults,
+    total: LANGUAGE_INFOS.length,
+  };
+}
+
+/** 💡 言語IDまたは別名を検証し、対応言語1件を返す。 */
+function getLanguage(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): LanguageInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.languages");
+  if (
+    typeof args.id !== "string" ||
+    args.id.trim() === "" ||
+    args.id.length > MAX_LANGUAGE_ID_CHARS ||
+    !LANGUAGE_ID_PATTERN.test(args.id.trim())
+  ) {
+    throw new Error("言語IDが不正です。");
+  }
+  const language = languageInfoForId(args.id);
+  return language === null ? null : asLanguageInfo(language);
+}
+
+/** 💡 言語IDまたは別名が対応表にあるかを返す。 */
+function isLanguageSupported(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): boolean {
+  return getLanguage(entry, args) !== null;
+}
+
+/** 💡 ファイル種別の一覧を返す。参照のみ。 */
+function getFileTypes(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionFileTypeListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.languages");
+  const maxResults = languageListLimit(args.maxResults, "ファイル種別");
+  const fileTypes = fileTypeInfos();
+  return {
+    fileTypes: fileTypes.slice(0, maxResults).map((fileType) => ({
+      ...fileType,
+      languageIds: [...fileType.languageIds],
+      extensions: [...fileType.extensions],
+    })),
+    truncated: fileTypes.length > maxResults,
+    total: fileTypes.length,
+  };
+}
+
+/** 💡 ファイル種別IDを検証し、1件を返す。 */
+function getFileType(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): FileTypeInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.languages");
+  if (
+    typeof args.id !== "string" ||
+    args.id.trim() === "" ||
+    args.id.length > MAX_LANGUAGE_ID_CHARS ||
+    !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(args.id.trim())
+  ) {
+    throw new Error("ファイル種別IDが不正です。");
+  }
+  const fileType = fileTypeInfoForId(args.id);
+  return fileType === null
+    ? null
+    : {
+        ...fileType,
+        languageIds: [...fileType.languageIds],
+        extensions: [...fileType.extensions],
+      };
+}
+
+/** 💡 判定対象のファイル名またはパスを検証する。本文や実ファイルは読まない。 */
+function validatedLanguagePath(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.trim() === "" ||
+    value.length > MAX_LANGUAGE_PATH_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new Error(
+      `判定するファイル名またはパスは${MAX_LANGUAGE_PATH_CHARS}文字以内で指定してください。`,
+    );
+  }
+  const fileName = fileNameOfPath(value.trim());
+  if (fileName === "" || fileName === "." || fileName === "..") {
+    throw new Error("判定するファイル名が不正です。");
+  }
+  return value.trim();
+}
+
+/** 💡 ファイル名またはパスから言語とファイル種別を判定する。 */
+function detectExtensionLanguage(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): LanguageDetection {
+  requireWorkbenchInfoOperation(entry, "workbench.languages");
+  return detectLanguage(validatedLanguagePath(args.path));
+}
+
+/** 💡 複数のファイル名またはパスをまとめて判定する。 */
+function detectExtensionLanguages(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): LanguageDetection[] {
+  requireWorkbenchInfoOperation(entry, "workbench.languages");
+  if (
+    !Array.isArray(args.paths) ||
+    args.paths.length < 1 ||
+    args.paths.length > MAX_LANGUAGE_DETECTIONS
+  ) {
+    throw new Error(
+      `まとめて判定できる件数は1〜${MAX_LANGUAGE_DETECTIONS}件です。`,
+    );
+  }
+  return args.paths.map((pathValue) =>
+    detectLanguage(validatedLanguagePath(pathValue)),
+  );
 }
 
 async function handleApiCall(
@@ -6786,6 +6977,27 @@ async function handleApiCall(
     }
     case "workbench.getExtension": {
       return getExtensionInfo(entry, args);
+    }
+    case "workbench.getLanguages": {
+      return getLanguages(entry, args);
+    }
+    case "workbench.getLanguage": {
+      return getLanguage(entry, args);
+    }
+    case "workbench.isLanguageSupported": {
+      return isLanguageSupported(entry, args);
+    }
+    case "workbench.getFileTypes": {
+      return getFileTypes(entry, args);
+    }
+    case "workbench.getFileType": {
+      return getFileType(entry, args);
+    }
+    case "workbench.detectLanguage": {
+      return detectExtensionLanguage(entry, args);
+    }
+    case "workbench.detectLanguages": {
+      return detectExtensionLanguages(entry, args);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
