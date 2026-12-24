@@ -5,6 +5,11 @@ on:
     tags:
       - "v*.*.*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "添付先の既存タグ（例: v1.53.0）"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -16,6 +21,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # 💡 手動実行時は指定タグのコードをビルドし、既存リリースへ添付する
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -29,14 +37,43 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # 💡 失敗時は失敗テスト名を注釈にも出し、ログを開かずに特定できるようにする
       - name: Test
-        run: npm test
+        shell: bash
+        run: |
+          set +e
+          npm test > test-output.log 2>&1
+          code=$?
+          cat test-output.log
+          if [ "$code" -ne 0 ]; then
+            { grep -E "^not ok" test-output.log; \
+              grep -A3 "error: |-" test-output.log; } \
+              | head -10 \
+              | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$code"
 
       - name: Verify
         run: npm run verify:all
 
+      # 💡 electron-builderはout/を同梱するため、パッケージ前に必ずビルドする
+      - name: Build
+        run: npm run build
+
+      # 💡 失敗時は末尾のエラーを注釈にも出し、ログを開かずに特定できるようにする
       - name: Package (Windows NSIS)
-        run: npm run package
+        shell: bash
+        run: |
+          set +e
+          npm run package > package-output.log 2>&1
+          code=$?
+          cat package-output.log
+          if [ "$code" -ne 0 ]; then
+            grep -E "⨯|Error" package-output.log \
+              | head -10 \
+              | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$code"
 
       - name: Write checksums
         shell: pwsh
@@ -50,6 +87,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: |
             release/*.exe
             release/SHA256SUMS
