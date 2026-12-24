@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.5.0");
+  assert.equal(EXTENSION_API_VERSION, "1.6.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -180,6 +180,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "progress",
       "output",
       "treeview",
+      "webview",
     ],
   );
   assert.deepEqual(
@@ -211,6 +212,12 @@ test("extension API version is independent and capabilities are catalogued", () 
       (capability) => capability.since === "1.5.0",
     ).map((capability) => capability.id),
     ["treeview"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.6.0",
+    ).map((capability) => capability.id),
+    ["webview"],
   );
 });
 
@@ -246,7 +253,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.5\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.6\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -444,6 +451,7 @@ test("colorTheme setting validates ids and migrates legacy names", async () => {
 // 🧩 Extension Host: 明示的に有効化された拡張だけを子プロセスで実行する。
 import {
   cancelProgress,
+  deliverWebviewMessage,
   emitExtensionEvent,
   extensionStartBlocker,
   invokeExtensionCommand,
@@ -1786,5 +1794,211 @@ test("tree view is capability gated", async () => {
     );
   } finally {
     stopExtension("user", "notree-ext");
+  }
+});
+
+test("webview panel exchanges validated messages only", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "webview-ext",
+    version: "1.0.0",
+    apiVersion: "^1.6.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "webview.build", title: "Build" },
+        { command: "webview.received", title: "Received" },
+        { command: "webview.tooBig", title: "TooBig" },
+        { command: "webview.badMessage", title: "BadMessage" },
+      ],
+    },
+    capabilities: ["commands", "webview"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let received = null;
+     let disposed = false;
+     exports.activate = () => {
+       touwa.commands.registerCommand("webview.build", async () => {
+         const panel = await touwa.window.createWebviewPanel({
+           title: "パネル",
+           html: "<h1>hi</h1><script>touwaWebview.postMessage({n:1})</" +
+             "script>",
+         });
+         panel.onDidReceiveMessage((message) => { received = message; });
+         panel.onDidDispose(() => { disposed = true; });
+         await panel.postMessage({ kind: "hello", values: [1, "x", null] });
+         panel.title = "更新済み";
+         await panel.setHtml("<p>updated</p>");
+         const other = await touwa.window.createWebviewPanel({
+           title: "別",
+           html: "",
+         });
+         await other.hide();
+         let hiddenError = "";
+         try {
+           await other.postMessage({ kind: "hidden" });
+         } catch (error) {
+           hiddenError = String(error);
+         }
+         await other.dispose();
+         return panel.id + ":" + hiddenError;
+       });
+       touwa.commands.registerCommand("webview.received", async () => {
+         return JSON.stringify(received) + ":" + disposed;
+       });
+       touwa.commands.registerCommand("webview.tooBig", async () => {
+         await touwa.window.createWebviewPanel({
+           title: "big",
+           html: "x".repeat(262145),
+         });
+         return "shown";
+       });
+       touwa.commands.registerCommand("webview.badMessage", async () => {
+         const panel = await touwa.window.createWebviewPanel({
+           title: "bad",
+           html: "",
+         });
+         await panel.postMessage({ ["__proto__"]: { polluted: true } });
+         return "sent";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "webview-ext",
+    "1.13.0",
+  );
+  const snapshots = [];
+  const outgoing = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 41,
+    onNotification: () => {},
+    onWebviewChange: (change) => snapshots.push(change),
+    onWebviewMessage: (message) => outgoing.push(message),
+  });
+  try {
+    const built = await invokeExtensionCommand(
+      "user",
+      "webview-ext",
+      "webview.build",
+    );
+    assert.match(built, /^webview-1:.*非表示/);
+    const panels = snapshots.at(-1).panels;
+    assert.equal(panels.length, 1);
+    assert.equal(panels[0].title, "更新済み");
+    // 💡 文書には CSP とブリッジが組み込まれ、外部接続は遮断される。
+    assert.match(panels[0].document, /Content-Security-Policy/);
+    assert.match(panels[0].document, /default-src 'none'/);
+    assert.match(panels[0].document, /connect-src 'none'/);
+    assert.match(panels[0].document, /touwaWebview/);
+    assert.match(panels[0].document, /<p>updated<\/p>/);
+    assert.deepEqual(outgoing, [
+      {
+        extensionId: "webview-ext",
+        scope: "user",
+        panelId: "webview-1",
+        message: { kind: "hello", values: [1, "x", null] },
+      },
+    ]);
+
+    // 💡 所有ウィンドウ以外・不正な形のメッセージは届かない。
+    assert.equal(
+      deliverWebviewMessage(99, "user", "webview-ext", "webview-1", {
+        kind: "forged",
+      }),
+      false,
+    );
+    assert.equal(
+      deliverWebviewMessage(41, "user", "webview-ext", "webview-1", {
+        ["__proto__"]: { polluted: true },
+      }),
+      false,
+    );
+    assert.equal(
+      deliverWebviewMessage(41, "user", "webview-ext", "webview-9", {
+        kind: "missing",
+      }),
+      false,
+    );
+    assert.equal(
+      deliverWebviewMessage(41, "user", "webview-ext", "webview-1", {
+        kind: "from-webview",
+        count: 2,
+      }),
+      true,
+    );
+    // 💡 ホストへの配送は非同期なので少し待ってから確認する。
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(
+      await invokeExtensionCommand("user", "webview-ext", "webview.received"),
+      '{"kind":"from-webview","count":2}:false',
+    );
+
+    // 💡 HTML 上限超過と汚染キーのメッセージは拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "webview-ext", "webview.tooBig"),
+      /html は最大/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "webview-ext", "webview.badMessage"),
+      /メッセージが不正/,
+    );
+  } finally {
+    stopExtension("user", "webview-ext");
+  }
+  // 💡 無効化で Webview パネルは消える。
+  assert.deepEqual(snapshots.at(-1).panels, []);
+});
+
+test("webview panel is capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nowebview-ext",
+    version: "1.0.0",
+    apiVersion: "^1.6.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "nowebview.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nowebview.build", async () => {
+         await touwa.window.createWebviewPanel({ title: "x", html: "" });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nowebview-ext",
+    "1.13.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 42,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nowebview-ext", "nowebview.build"),
+      /webview/,
+    );
+  } finally {
+    stopExtension("user", "nowebview-ext");
   }
 });

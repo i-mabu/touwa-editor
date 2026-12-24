@@ -34,6 +34,7 @@ import {
   invokeExtensionCommand,
   invokeStatusBarItem,
   invokeTreeItem,
+  deliverWebviewMessage,
   cancelProgress,
   resolveInputBox,
   resolveNotification,
@@ -53,6 +54,8 @@ import {
   type ExtensionQuickPickRequest,
   type ExtensionStatusBarChange,
   type ExtensionTreeViewChange,
+  type ExtensionWebviewChange,
+  type ExtensionWebviewMessage,
 } from "../extensions/extension-host-manager.ts";
 import {
   scanExtensions,
@@ -594,6 +597,16 @@ export function registerIpc(options: { userDataPath: string }): void {
           sender.send("extensions:treeView", change);
         }
       },
+      onWebviewChange: (change: ExtensionWebviewChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:webview", change);
+        }
+      },
+      onWebviewMessage: (message: ExtensionWebviewMessage) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:webviewMessageOut", message);
+        }
+      },
       services: extensionServices(sender),
     };
   }
@@ -739,6 +752,30 @@ export function registerIpc(options: { userDataPath: string }): void {
         ref.id,
         viewId,
         itemId,
+      );
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:webviewMessage",
+    async (
+      event,
+      scope: unknown,
+      id: unknown,
+      panelId: unknown,
+      message: unknown,
+    ) => {
+      const ref = asExtensionRef(scope, id);
+      if (typeof panelId !== "string" || panelId.length > 64) {
+        throw new Error("Invalid webview panel.");
+      }
+      // 💡 形・所有・頻度の検証は Main の deliverWebviewMessage が行う。
+      return deliverWebviewMessage(
+        event.sender.id,
+        ref.scope,
+        ref.id,
+        panelId,
+        message,
       );
     },
   );

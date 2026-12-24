@@ -159,6 +159,7 @@ export type ExtensionHostState = {
   progressItems: ExtensionProgressItem[];
   outputChannels: ExtensionOutputChannel[];
   treeViews: ExtensionTreeView[];
+  webviewPanels: ExtensionWebviewPanel[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -242,6 +243,26 @@ export type ExtensionTreeViewChange = {
   extensionId: string;
   scope: "user" | "workspace";
   views: ExtensionTreeView[];
+};
+
+export type ExtensionWebviewPanel = {
+  id: string;
+  title: string;
+  visible: boolean;
+  document: string;
+};
+
+export type ExtensionWebviewChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  panels: ExtensionWebviewPanel[];
+};
+
+export type ExtensionWebviewMessage = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  panelId: string;
+  message: unknown;
 };
 
 export type ExtensionNotification = {
@@ -513,6 +534,25 @@ const api = {
         id,
         viewId,
         itemId,
+      ),
+    onWebviewChange: (
+      callback: (event: ExtensionWebviewChange) => void,
+    ): (() => void) => subscribe("extensions:webview", callback),
+    onWebviewMessage: (
+      callback: (event: ExtensionWebviewMessage) => void,
+    ): (() => void) => subscribe("extensions:webviewMessageOut", callback),
+    webviewMessage: (
+      scope: "user" | "workspace",
+      id: string,
+      panelId: string,
+      message: unknown,
+    ): Promise<boolean> =>
+      ipcRenderer.invoke(
+        "extensions:webviewMessage",
+        scope,
+        id,
+        panelId,
+        message,
       ),
     notificationResult: (
       notificationId: number,

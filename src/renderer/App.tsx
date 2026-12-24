@@ -1383,6 +1383,20 @@ export default function App() {
                     itemId,
                   )
                 }
+                onWebviewChange={(callback) =>
+                  window.touwa.extensions.onWebviewChange(callback)
+                }
+                onWebviewMessage={(callback) =>
+                  window.touwa.extensions.onWebviewMessage(callback)
+                }
+                onWebviewMessageFromPanel={(scope, id, panelId, message) =>
+                  window.touwa.extensions.webviewMessage(
+                    scope,
+                    id,
+                    panelId,
+                    message,
+                  )
+                }
               />
             )}
             {pane === "settings" && (

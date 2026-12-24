@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.5.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.6.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -55,6 +55,7 @@ extensions/
 - `progress` 権限（拡張API 1.3.0）では `touwa.window.withProgress({ title, cancellable }, async (progress, token) => { ... })` で進捗を表示できます。`progress.report({ message, increment })` で更新し、キャンセルは `token.isCancellationRequested` で確認できます
 - `output` 権限（拡張API 1.4.0）では `touwa.window.createOutputChannel(name)` で出力チャンネルを作成し、`appendLine(text)` / `show()` / `clear()` などで使えます。出力は拡張ごとに分離され、保持上限を超えると古い行から落ちます
 - `treeview` 権限（拡張API 1.5.0）では `touwa.window.createTreeView({ title, items })` でツリービューを表示できます。項目は `children` で入れ子にでき（合計500件・深さ8段まで）、`update(items)` で差し替えます。項目の `command` にはマニフェスト宣言済みコマンドだけを指定でき（`commands` 権限も必要）、`commandArgs` はクリック時にそのコマンドへ渡ります
+- `webview` 権限（拡張API 1.6.0）では `touwa.window.createWebviewPanel({ title, html })` で Webview パネルを表示できます。`html` は本文断片で、外部リソース読み込みと Node アクセスは禁止されます（CSP とサンドボックス iframe）。パネル内では `touwaWebview.postMessage(message)` / `touwaWebview.onMessage(handler)`、拡張側では `panel.postMessage(message)` / `panel.onDidReceiveMessage(handler)` で、単純な JSON 値だけを交換できます
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

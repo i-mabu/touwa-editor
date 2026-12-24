@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.5.0";
+export const EXTENSION_API_VERSION = "1.6.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -79,6 +79,11 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       id: "treeview",
       since: "1.5.0",
       description: "ツリービューを表示する",
+    },
+    {
+      id: "webview",
+      since: "1.6.0",
+      description: "サンドボックス化した Webview パネルを表示する",
     },
   ];
 

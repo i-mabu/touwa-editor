@@ -184,6 +184,36 @@ export type ExtensionTreeViewChange = {
   views: ExtensionTreeView[];
 };
 
+/**
+ * 💡 拡張ごとの Webview パネル。所有ウィンドウへ渡すのは Main が
+ * 💡 CSP とブリッジを組み込んだ文書だけで、拡張が渡した HTML は
+ * 💡 本文断片としてその中へ入る。外部リソースは CSP で遮断する。
+ */
+export type ExtensionWebviewPanel = {
+  id: string;
+  title: string;
+  visible: boolean;
+  document: string;
+};
+
+/** 💡 Webview パネルの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionWebviewChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  panels: ExtensionWebviewPanel[];
+};
+
+/**
+ * 💡 拡張から Webview へのメッセージ。検証済みの単純な JSON 値だけを
+ * 💡 所有ウィンドウへ渡し、表示中の iframe へ転送させる。
+ */
+export type ExtensionWebviewMessage = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  panelId: string;
+  message: unknown;
+};
+
 /** 💡 通知のボタン。実行できるのはマニフェスト宣言済みコマンドだけ。 */
 export type ExtensionNotificationAction = {
   title: string;
@@ -201,6 +231,7 @@ export type ExtensionHostState = {
   progressItems: ExtensionProgressItem[];
   outputChannels: ExtensionOutputChannel[];
   treeViews: ExtensionTreeView[];
+  webviewPanels: ExtensionWebviewPanel[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -233,6 +264,9 @@ type RunningExtension = {
   nextOutputId: number;
   treeViews: Map<string, StoredExtensionTreeView>;
   nextTreeViewId: number;
+  webviewPanels: Map<string, ExtensionWebviewPanel>;
+  nextWebviewId: number;
+  webviewMessageTimes: Map<string, number[]>;
   services: ExtensionHostServices | null;
   logs: string[];
   error: string | null;
@@ -253,6 +287,8 @@ type RunningExtension = {
   onProgress: ((items: ExtensionProgressItem[]) => void) | null;
   onOutputChange: (change: ExtensionOutputChange) => void;
   onTreeViewChange: (change: ExtensionTreeViewChange) => void;
+  onWebviewChange: (change: ExtensionWebviewChange) => void;
+  onWebviewMessage: (message: ExtensionWebviewMessage) => void;
   pendingNotifications: Map<
     number,
     {
@@ -328,6 +364,14 @@ const MAX_TREE_DESCRIPTION_CHARS = 256;
 const MAX_TREE_TOOLTIP_CHARS = 256;
 const MAX_TREE_COMMAND_ARGS = 8;
 const MAX_TREE_COMMAND_ARG_CHARS = 1024;
+const MAX_WEBVIEW_PANELS_PER_EXTENSION = 4;
+const MAX_WEBVIEW_TITLE_CHARS = 64;
+const MAX_WEBVIEW_HTML_CHARS = 262_144;
+const MAX_WEBVIEW_MESSAGE_CHARS = 65_536;
+const MAX_WEBVIEW_MESSAGE_DEPTH = 8;
+const MAX_WEBVIEW_MESSAGE_KEYS = 256;
+const MAX_WEBVIEW_MESSAGES_PER_WINDOW = 100;
+const WEBVIEW_MESSAGE_WINDOW_MS = 10_000;
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
@@ -768,6 +812,192 @@ function findTreeItem(
   return null;
 }
 
+/** 💡 自分が作成した Webview パネルだけを操作できるようにする。 */
+function requireOwnedWebviewPanel(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionWebviewPanel {
+  const panel =
+    typeof id === "string" ? entry.webviewPanels.get(id) : undefined;
+  if (panel === undefined) {
+    throw new Error("この拡張が作成した Webview パネルではありません。");
+  }
+  return panel;
+}
+
+/** 💡 Webview パネルの現在形を所有ウィンドウへ知らせる。 */
+function notifyWebviewChange(entry: RunningExtension): void {
+  try {
+    entry.onWebviewChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      panels: [...entry.webviewPanels.values()].map((panel) => ({
+        ...panel,
+      })),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+// 💡 Webview へ組み込む CSP。外部リソース・接続・フォーム送信・
+// 💡 フレーム埋め込みをすべて遮断し、インラインのスクリプトと
+// 💡 スタイル、data: の画像・フォントだけを許可する。
+const WEBVIEW_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; " +
+  "style-src 'unsafe-inline'; img-src data:; font-src data:; " +
+  "media-src data:; connect-src 'none'; form-action 'none'; " +
+  "base-uri 'none'; frame-src 'none'; object-src 'none'";
+
+// 💡 Webview 内へ組み込むブリッジ。親ウィンドウとのメッセージ交換は
+// 💡 印つきの形だけを通し、リンク遷移とフォーム送信は止める。
+// 💡 Node アクセスや親 DOM への経路は一切渡さない。
+const WEBVIEW_BRIDGE = `<script>
+"use strict";
+(() => {
+  const listeners = new Set();
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const data = event.data;
+    if (!data || data.__touwaWebview !== true) return;
+    for (const listener of [...listeners]) {
+      try { listener(data.message); } catch {}
+    }
+  });
+  document.addEventListener("click", (event) => {
+    const anchor = event.target && event.target.closest
+      ? event.target.closest("a") : null;
+    if (anchor) event.preventDefault();
+  }, true);
+  document.addEventListener("submit", (event) => {
+    event.preventDefault();
+  }, true);
+  Object.defineProperty(window, "touwaWebview", {
+    value: Object.freeze({
+      postMessage: (message) => {
+        window.parent.postMessage(
+          { __touwaWebview: true, message }, "*");
+      },
+      onMessage: (listener) => {
+        if (typeof listener !== "function") {
+          throw new Error("onMessage の受け手は関数で指定してください。");
+        }
+        listeners.add(listener);
+        return Object.freeze({
+          dispose: () => { listeners.delete(listener); },
+        });
+      },
+    }),
+  });
+})();
+</script>`;
+
+function escapeWebviewTitle(title: string): string {
+  return title
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * 💡 拡張が渡した本文断片を、CSP とブリッジつきの文書へ組み立てる。
+ * 💡 HTML の上限はここで検証し、超えたら拒否する（fail-closed）。
+ */
+function asWebviewDocument(title: string, value: unknown): string {
+  if (typeof value !== "string") {
+    throw new Error("Webview パネルの html は文字列で指定してください。");
+  }
+  if (value.length > MAX_WEBVIEW_HTML_CHARS) {
+    throw new Error(
+      `Webview パネルの html は最大 ${MAX_WEBVIEW_HTML_CHARS} 文字までです。`,
+    );
+  }
+  return (
+    "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
+    `<meta http-equiv="Content-Security-Policy" content="${WEBVIEW_CSP}">` +
+    '<meta name="referrer" content="no-referrer">' +
+    `<title>${escapeWebviewTitle(title)}</title></head><body>` +
+    value +
+    WEBVIEW_BRIDGE +
+    "</body></html>"
+  );
+}
+
+/**
+ * 💡 Webview とのメッセージを検証する。通すのは単純な JSON 値だけで、
+ * 💡 深さ・キー数・全体の大きさに上限を設ける。検証済みの複製を返す。
+ */
+function asWebviewMessage(value: unknown): unknown {
+  let keys = 0;
+  const convert = (input: unknown, depth: number): unknown => {
+    if (depth > MAX_WEBVIEW_MESSAGE_DEPTH) {
+      throw new Error("Webview のメッセージが深すぎます。");
+    }
+    if (
+      input === null ||
+      typeof input === "boolean" ||
+      typeof input === "string"
+    ) {
+      return input;
+    }
+    if (typeof input === "number") {
+      if (!Number.isFinite(input)) {
+        throw new Error("Webview のメッセージが不正です。");
+      }
+      return input;
+    }
+    if (Array.isArray(input)) {
+      return input.map((item) => convert(item, depth + 1));
+    }
+    if (typeof input === "object") {
+      const record = input as Record<string, unknown>;
+      const result: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(record)) {
+        keys += 1;
+        if (keys > MAX_WEBVIEW_MESSAGE_KEYS || key.length > 256) {
+          throw new Error("Webview のメッセージが大きすぎます。");
+        }
+        // 💡 プロトタイプ汚染につながるキーは通さない。
+        if (
+          key === "__proto__" ||
+          key === "constructor" ||
+          key === "prototype"
+        ) {
+          throw new Error("Webview のメッセージが不正です。");
+        }
+        result[key] = convert(item, depth + 1);
+      }
+      return result;
+    }
+    throw new Error(
+      "Webview のメッセージは単純な JSON 値だけを指定できます。",
+    );
+  };
+  const converted = convert(value, 0);
+  if (JSON.stringify(converted).length > MAX_WEBVIEW_MESSAGE_CHARS) {
+    throw new Error("Webview のメッセージが大きすぎます。");
+  }
+  return converted;
+}
+
+/** 💡 Webview からのメッセージ頻度をパネルごとに制限する。 */
+function checkWebviewMessageRate(
+  entry: RunningExtension,
+  panelId: string,
+): boolean {
+  const now = Date.now();
+  const times = (entry.webviewMessageTimes.get(panelId) ?? []).filter(
+    (time) => now - time < WEBVIEW_MESSAGE_WINDOW_MS,
+  );
+  if (times.length >= MAX_WEBVIEW_MESSAGES_PER_WINDOW) {
+    entry.webviewMessageTimes.set(panelId, times);
+    return false;
+  }
+  times.push(now);
+  entry.webviewMessageTimes.set(panelId, times);
+  return true;
+}
+
 /** 💡 クイックピック候補を検証する。value は単純な値だけ受け付ける。 */
 function asQuickPickItems(
   value: unknown,
@@ -981,6 +1211,11 @@ function cleanupEntryResources(entry: RunningExtension): void {
   if (entry.treeViews.size > 0) {
     entry.treeViews.clear();
     notifyTreeViewChange(entry);
+  }
+  if (entry.webviewPanels.size > 0) {
+    entry.webviewPanels.clear();
+    entry.webviewMessageTimes.clear();
+    notifyWebviewChange(entry);
   }
   if (entry.progressItems.size > 0) {
     entry.progressItems.clear();
@@ -1207,6 +1442,78 @@ async function handleApiCall(
       const view = requireOwnedTreeView(entry, args.id);
       entry.treeViews.delete(view.id);
       notifyTreeViewChange(entry);
+      return true;
+    }
+    case "webview.create": {
+      requireCapability(entry, "webview");
+      if (
+        entry.webviewPanels.size >= MAX_WEBVIEW_PANELS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `Webview パネルは拡張ごとに最大 ${MAX_WEBVIEW_PANELS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const requested = sanitizeStatusBarText(
+        args.title,
+        MAX_WEBVIEW_TITLE_CHARS,
+      ).trim();
+      const title = requested === "" ? entry.info.id : requested;
+      const panel: ExtensionWebviewPanel = {
+        id: `webview-${entry.nextWebviewId}`,
+        title,
+        visible: true,
+        document: asWebviewDocument(title, args.html ?? ""),
+      };
+      entry.nextWebviewId += 1;
+      entry.webviewPanels.set(panel.id, panel);
+      notifyWebviewChange(entry);
+      return { id: panel.id, title: panel.title };
+    }
+    case "webview.update": {
+      requireCapability(entry, "webview");
+      const panel = requireOwnedWebviewPanel(entry, args.id);
+      if (args.title !== undefined) {
+        const requested = sanitizeStatusBarText(
+          args.title,
+          MAX_WEBVIEW_TITLE_CHARS,
+        ).trim();
+        panel.title = requested === "" ? entry.info.id : requested;
+      }
+      if (args.html !== undefined) {
+        panel.document = asWebviewDocument(panel.title, args.html);
+      }
+      notifyWebviewChange(entry);
+      return { id: panel.id, title: panel.title };
+    }
+    case "webview.show":
+    case "webview.hide": {
+      requireCapability(entry, "webview");
+      const panel = requireOwnedWebviewPanel(entry, args.id);
+      panel.visible = method === "webview.show";
+      notifyWebviewChange(entry);
+      return true;
+    }
+    case "webview.postMessage": {
+      requireCapability(entry, "webview");
+      const panel = requireOwnedWebviewPanel(entry, args.id);
+      if (!panel.visible) {
+        throw new Error("非表示の Webview パネルへは送信できません。");
+      }
+      const message = asWebviewMessage(args.message ?? null);
+      entry.onWebviewMessage({
+        extensionId: entry.info.id,
+        scope: entry.info.scope,
+        panelId: panel.id,
+        message,
+      });
+      return true;
+    }
+    case "webview.dispose": {
+      requireCapability(entry, "webview");
+      const panel = requireOwnedWebviewPanel(entry, args.id);
+      entry.webviewPanels.delete(panel.id);
+      entry.webviewMessageTimes.delete(panel.id);
+      notifyWebviewChange(entry);
       return true;
     }
     case "workspace.readFile": {
@@ -1642,6 +1949,8 @@ export async function startExtension(options: {
   onProgress?: (items: ExtensionProgressItem[]) => void;
   onOutputChange?: (change: ExtensionOutputChange) => void;
   onTreeViewChange?: (change: ExtensionTreeViewChange) => void;
+  onWebviewChange?: (change: ExtensionWebviewChange) => void;
+  onWebviewMessage?: (message: ExtensionWebviewMessage) => void;
   services?: ExtensionHostServices;
 }): Promise<ExtensionHostState> {
   const { info } = options;
@@ -1675,6 +1984,9 @@ export async function startExtension(options: {
     nextOutputId: 1,
     treeViews: new Map(),
     nextTreeViewId: 1,
+    webviewPanels: new Map(),
+    nextWebviewId: 1,
+    webviewMessageTimes: new Map(),
     services: options.services ?? null,
     logs: [],
     error: null,
@@ -1688,6 +2000,8 @@ export async function startExtension(options: {
     onProgress: options.onProgress ?? null,
     onOutputChange: options.onOutputChange ?? (() => {}),
     onTreeViewChange: options.onTreeViewChange ?? (() => {}),
+    onWebviewChange: options.onWebviewChange ?? (() => {}),
+    onWebviewMessage: options.onWebviewMessage ?? (() => {}),
     pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
@@ -1939,6 +2253,41 @@ export async function invokeTreeItem(
 }
 
 /**
+ * 💡 Webview からのメッセージを拡張へ届ける。所有ウィンドウからだけ
+ * 💡 受け付け、権限・所有パネル・表示状態・形・頻度を Main で検証する。
+ */
+export function deliverWebviewMessage(
+  ownerId: number,
+  scope: "user" | "workspace",
+  id: string,
+  panelId: string,
+  message: unknown,
+): boolean {
+  const entry = running.get(extensionKey(scope, id));
+  if (!entry || !entry.ready || entry.ownerId !== ownerId) return false;
+  if (!entry.info.capabilities.includes("webview")) return false;
+  const panel = entry.webviewPanels.get(panelId);
+  if (panel === undefined || !panel.visible) return false;
+  let validated: unknown;
+  try {
+    validated = asWebviewMessage(message);
+  } catch {
+    return false;
+  }
+  if (!checkWebviewMessageRate(entry, panelId)) return false;
+  try {
+    entry.child.send({
+      type: "webviewMessage",
+      panelId,
+      messageJson: JSON.stringify(validated),
+    });
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/**
  * 💡 クイックピックの選択結果を受け取る。所有ウィンドウからの
  * 💡 添字だけを受け付け、value は Main 側の保持分から返す。
  * 💡 indices が null ならキャンセル。
@@ -2089,6 +2438,9 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
       : [],
     treeViews: entry
       ? [...entry.treeViews.values()].map(publicTreeView)
+      : [],
+    webviewPanels: entry
+      ? [...entry.webviewPanels.values()].map((panel) => ({ ...panel }))
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],
     error: entry?.error ?? lastErrors.get(key) ?? null,

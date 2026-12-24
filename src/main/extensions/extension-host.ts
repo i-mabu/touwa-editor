@@ -27,6 +27,7 @@ type HostMessage =
   | { type: "invoke"; requestId: number; command: string; argsJson: string }
   | { type: "event"; eventType: string; payloadJson: string }
   | { type: "progressCancel"; progressId: number }
+  | { type: "webviewMessage"; panelId: string; messageJson: string }
   | { type: "deactivate" }
   | {
       type: "apiResponse";
@@ -50,6 +51,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
   const eventHandlers = new Map();
   const pendingRegistrations = [];
   const progressTasks = new Map();
+  const webviewHandlers = new Map();
   const timers = new Map();
   let nextTimerId = 1;
 
@@ -446,6 +448,135 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     return Object.freeze(view);
   };
 
+  const checkWebviewMessage = (message) => {
+    let json;
+    try {
+      json = JSON.stringify(message ?? null);
+    } catch {
+      throw new Error(
+        "Webview のメッセージは単純な JSON 値だけを指定できます。",
+      );
+    }
+    if (json === undefined || json.length > 65536) {
+      throw new Error("Webview のメッセージが大きすぎます。");
+    }
+    return JSON.parse(json);
+  };
+
+  const createWebviewPanel = async (options) => {
+    requireCapability("webview");
+    const opts =
+      options && typeof options === "object" ? options : {};
+    const info = await callApi("webview.create", {
+      title: opts.title === undefined ? "" : String(opts.title),
+      html: opts.html === undefined ? "" : String(opts.html),
+    });
+    let title = info.title;
+    let html = opts.html === undefined ? "" : String(opts.html);
+    let disposed = false;
+    const listeners = new Set();
+    const disposeListeners = new Set();
+    webviewHandlers.set(info.id, listeners);
+    const requireAlive = () => {
+      requireCapability("webview");
+      if (disposed) {
+        throw new Error("破棄済みの Webview パネルは使えません。");
+      }
+    };
+    const panel = {
+      id: info.id,
+      setHtml: (value) => {
+        requireAlive();
+        html = String(value);
+        return callApi("webview.update", { id: info.id, html });
+      },
+      postMessage: (message) => {
+        requireAlive();
+        return callApi("webview.postMessage", {
+          id: info.id,
+          message: checkWebviewMessage(message),
+        });
+      },
+      onDidReceiveMessage: (handler) => {
+        requireAlive();
+        if (typeof handler !== "function") {
+          throw new Error(
+            "Webview メッセージの受け手は関数で指定してください。",
+          );
+        }
+        listeners.add(handler);
+        return Object.freeze({
+          dispose: () => {
+            listeners.delete(handler);
+          },
+        });
+      },
+      onDidDispose: (handler) => {
+        if (typeof handler !== "function") {
+          throw new Error(
+            "Webview 破棄通知の受け手は関数で指定してください。",
+          );
+        }
+        if (disposed) {
+          Promise.resolve().then(() => handler());
+        } else {
+          disposeListeners.add(handler);
+        }
+        return Object.freeze({
+          dispose: () => {
+            disposeListeners.delete(handler);
+          },
+        });
+      },
+      show: () => {
+        requireAlive();
+        return callApi("webview.show", { id: info.id });
+      },
+      hide: () => {
+        requireAlive();
+        return callApi("webview.hide", { id: info.id });
+      },
+      dispose: async () => {
+        requireCapability("webview");
+        if (disposed) return false;
+        disposed = true;
+        webviewHandlers.delete(info.id);
+        listeners.clear();
+        try {
+          return await callApi("webview.dispose", { id: info.id });
+        } finally {
+          for (const listener of [...disposeListeners]) {
+            try {
+              listener();
+            } catch {}
+          }
+          disposeListeners.clear();
+        }
+      },
+    };
+    Object.defineProperties(panel, {
+      title: {
+        enumerable: true,
+        get: () => title,
+        set: (value) => {
+          requireAlive();
+          title = String(value);
+          callApi("webview.update", { id: info.id, title }).catch(
+            () => {},
+          );
+        },
+      },
+      html: {
+        enumerable: true,
+        get: () => html,
+        set: (value) => {
+          panel.setHtml(value).catch(() => {});
+        },
+      },
+    });
+    return Object.freeze(panel);
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -487,6 +618,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       createOutputChannel: (nameOrOptions) =>
         createOutputChannel(nameOrOptions),
       createTreeView: (options) => createTreeView(options),
+      createWebviewPanel: (options) => createWebviewPanel(options),
       createStatusBarItem: (options) => createStatusBarItem(options),
       showQuickPick: (items, options) => {
         requireCapability("quickpick");
@@ -745,6 +877,34 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       }
       state.listeners.clear();
     },
+    dispatchWebviewMessage: (panelId, messageJson) => {
+      const set = webviewHandlers.get(panelId);
+      if (!set || set.size === 0) return;
+      let message = null;
+      try {
+        message = JSON.parse(messageJson);
+      } catch {
+        message = null;
+      }
+      for (const handler of [...set]) {
+        try {
+          const result = handler(message);
+          if (result && typeof result.catch === "function") {
+            result.catch((error) => {
+              bridge(
+                "log",
+                JSON.stringify({ level: "error", text: String(error) }),
+              ).catch(() => {});
+            });
+          }
+        } catch (error) {
+          bridge(
+            "log",
+            JSON.stringify({ level: "error", text: String(error) }),
+          ).catch(() => {});
+        }
+      }
+    },
     deactivate: async () => {
       const exported = moduleObject.exports;
       const deactivate =
@@ -757,6 +917,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       handlers.clear();
       eventHandlers.clear();
       progressTasks.clear();
+      webviewHandlers.clear();
     },
     invoke: async (command, argsJson) => {
       const handler = handlers.get(command);
@@ -777,6 +938,7 @@ type BootstrapResult = {
   deactivate: () => Promise<void>;
   dispatchEvent: (eventType: string, payloadJson: string) => void;
   dispatchProgressCancel: (progressId: number) => void;
+  dispatchWebviewMessage: (panelId: string, messageJson: string) => void;
   invoke: (command: string, argsJson: string) => Promise<string>;
 };
 
@@ -877,6 +1039,10 @@ process.on("message", (message: HostMessage) => {
   }
   if (message.type === "progressCancel") {
     bootstrap?.dispatchProgressCancel(message.progressId);
+    return;
+  }
+  if (message.type === "webviewMessage") {
+    bootstrap?.dispatchWebviewMessage(message.panelId, message.messageJson);
     return;
   }
   if (message.type === "invoke") {

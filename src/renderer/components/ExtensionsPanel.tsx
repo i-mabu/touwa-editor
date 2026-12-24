@@ -13,6 +13,9 @@ import type {
   ExtensionTreeItem,
   ExtensionTreeView,
   ExtensionTreeViewChange,
+  ExtensionWebviewChange,
+  ExtensionWebviewMessage,
+  ExtensionWebviewPanel,
   ExtensionsListResult,
 } from "./types.ts";
 
@@ -47,6 +50,18 @@ type ExtensionsPanelProps = {
     viewId: string,
     itemId: string,
   ) => Promise<unknown>;
+  onWebviewChange: (
+    callback: (event: ExtensionWebviewChange) => void,
+  ) => () => void;
+  onWebviewMessage: (
+    callback: (event: ExtensionWebviewMessage) => void,
+  ) => () => void;
+  onWebviewMessageFromPanel: (
+    scope: "user" | "workspace",
+    id: string,
+    panelId: string,
+    message: unknown,
+  ) => Promise<boolean>;
 };
 
 // 💡 ツリー項目を再帰表示する。開閉は画面側だけの状態で、
@@ -148,6 +163,9 @@ export function ExtensionsPanel({
   onOutputChange,
   onTreeViewChange,
   onRunTreeItem,
+  onWebviewChange,
+  onWebviewMessage,
+  onWebviewMessageFromPanel,
 }: ExtensionsPanelProps) {
   const [result, setResult] = useState<ExtensionsListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +180,22 @@ export function ExtensionsPanel({
   >({});
   const [treeToggledKeys, setTreeToggledKeys] = useState<
     Record<string, ReadonlySet<string>>
+  >({});
+  const [webviewByExtension, setWebviewByExtension] = useState<
+    Record<string, ExtensionWebviewPanel[]>
+  >({});
+  // 💡 iframe の実体はキー（scope:id:panelId）で引けるように保持し、
+  // 💡 拡張からのメッセージ転送と送信元の照合に使う。
+  const webviewFramesRef = useRef<
+    Record<
+      string,
+      {
+        element: HTMLIFrameElement | null;
+        scope: "user" | "workspace";
+        id: string;
+        panelId: string;
+      }
+    >
   >({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const startedRef = useRef(false);
@@ -211,6 +245,67 @@ export function ExtensionsPanel({
       }),
     [onTreeViewChange],
   );
+
+  useEffect(
+    () =>
+      onWebviewChange((event) => {
+        setWebviewByExtension((current) => ({
+          ...current,
+          [`${event.scope}:${event.extensionId}`]: event.panels,
+        }));
+      }),
+    [onWebviewChange],
+  );
+
+  // 💡 拡張からのメッセージは、対象パネルの iframe へだけ転送する。
+  useEffect(
+    () =>
+      onWebviewMessage((event) => {
+        const frame =
+          webviewFramesRef.current[
+            `${event.scope}:${event.extensionId}:${event.panelId}`
+          ]?.element;
+        frame?.contentWindow?.postMessage(
+          { __touwaWebview: true, message: event.message },
+          "*",
+        );
+      }),
+    [onWebviewMessage],
+  );
+
+  // 💡 Webview からのメッセージは、送信元 iframe が登録済みのものと
+  // 💡 一致し、印つきの形である場合だけ Main へ渡す（検証は Main 側）。
+  useEffect(() => {
+    const listener = (event: MessageEvent): void => {
+      const data = event.data as
+        | { __touwaWebview?: unknown; message?: unknown }
+        | null;
+      if (
+        data === null ||
+        typeof data !== "object" ||
+        data.__touwaWebview !== true
+      ) {
+        return;
+      }
+      for (const frame of Object.values(webviewFramesRef.current)) {
+        if (
+          frame.element === null ||
+          frame.element.contentWindow !== event.source
+        ) {
+          continue;
+        }
+        void onWebviewMessageFromPanel(
+          frame.scope,
+          frame.id,
+          frame.panelId,
+          data.message ?? null,
+        ).catch(() => {});
+        return;
+      }
+    };
+    window.addEventListener("message", listener);
+    return () => window.removeEventListener("message", listener);
+  }, [onWebviewMessageFromPanel]);
 
   // 💡 ツリー項目のクリックは Main 側で宣言済みコマンドだけを実行する。
   const runTreeItem = async (
@@ -497,6 +592,37 @@ export function ExtensionsPanel({
                       }
                     />
                   )}
+                </div>
+              );
+            })}
+          {(
+            webviewByExtension[`${extension.scope}:${extension.id}`] ??
+            extension.host.webviewPanels
+          )
+            .filter((panel) => panel.visible)
+            .map((panel) => {
+              const frameKey = `${extension.scope}:${extension.id}:${panel.id}`;
+              return (
+                <div key={panel.id} className="extension-webview">
+                  <p className="muted">Webview: {panel.title}</p>
+                  {/* 💡 allow-scripts のみ。不透明オリジンで親 DOM・
+                      localStorage・Node へは触れず、外部リソースは
+                      Main が組み込んだ CSP で遮断される。 */}
+                  <iframe
+                    ref={(element) => {
+                      webviewFramesRef.current[frameKey] = {
+                        element,
+                        scope: extension.scope,
+                        id: extension.id,
+                        panelId: panel.id,
+                      };
+                    }}
+                    className="extension-webview-frame"
+                    title={panel.title}
+                    sandbox="allow-scripts"
+                    referrerPolicy="no-referrer"
+                    srcDoc={panel.document}
+                  />
                 </div>
               );
             })}

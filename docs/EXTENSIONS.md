@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.5.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.6.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の13個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0 で導入されました。
+既知の権限は以下の14個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -89,6 +89,7 @@
 - `progress`
 - `output`
 - `treeview`
+- `webview`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -126,6 +127,7 @@ exports.deactivate = () => {};
 | `touwa.window.showInformationMessage(message, ...actions)` / `showWarningMessage` / `showErrorMessage` | `notifications`（ボタン指定時は `commands` も） | 拡張パネルへ重要度つき通知を表示。ボタンは `{ title, command }` で最大4個、選ぶと `{ title, command }`、閉じると `null` を返す。実行できるのはマニフェスト宣言済みコマンドだけで、実行直前にも Main 側で再検証する。ボタン付き通知は拡張ごとに最大4件で、無効化・ホスト終了・120秒経過で閉じたものとして扱う |
 | `touwa.window.createOutputChannel(name)` | `output` | 出力チャンネルを作成（拡張ごとに最大4個、名前64文字まで）。戻り値の `append(text)` / `appendLine(text)`（1回1万文字まで）/ `clear()` / `show()` / `hide()` / `dispose()` は自分が作成したチャンネルにだけ使える。保持は5万文字までで超過分は古い行から落ち、拡張ごとに分離して拡張パネルへ表示され、無効化で消える |
 | `touwa.window.createTreeView({ title, items })` | `treeview`（項目の `command` 指定時は `commands` も） | ツリービューを作成（拡張ごとに最大4個、タイトル64文字まで）。項目は `{ label, description, tooltip, expanded, command, commandArgs, children }` の入れ子で、合計500件・深さ8段まで、表示文字列は制御文字を除去して上限で切る。戻り値の `update(items)` / `refresh(items)` / `title` 代入 / `show()` / `hide()` / `dispose()` は自分が作成したツリーにだけ使える。クリックで実行できるのはマニフェスト宣言済みコマンドだけで、実行直前にも Main 側で再検証する。`commandArgs`（文字列・数値・真偽値・null の最大8件）は Main 側だけに保持され、所有ウィンドウへは渡らない。拡張パネルへ開閉つきで表示され、無効化で消える |
+| `touwa.window.createWebviewPanel({ title, html })` | `webview` | Webview パネルを作成（拡張ごとに最大4個、タイトル64文字・html 262144文字まで）。`html` は本文断片で、Main が CSP（外部リソース・接続・フォーム送信・フレーム埋め込みを遮断）とブリッジつき文書へ組み立て、`sandbox="allow-scripts"` の iframe（不透明オリジン、親 DOM・localStorage・Node アクセスなし）で拡張パネルへ表示する。戻り値の `title` / `html` 代入、`setHtml(html)`、`show()` / `hide()` / `dispose()`、`onDidDispose(handler)` は自分が作成したパネルにだけ使える。`postMessage(message)` と `onDidReceiveMessage(handler)`、Webview 内の `touwaWebview.postMessage(message)` / `touwaWebview.onMessage(handler)` で双方向にメッセージを交換でき、通るのは検証済みの単純な JSON 値（深さ8段・65536文字まで、Webview からは10秒に100件まで）だけ。非表示パネルへの送信は拒否され、無効化で消える |
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |

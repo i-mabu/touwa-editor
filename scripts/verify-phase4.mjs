@@ -52,6 +52,7 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "showInputBox",
   "withProgress",
   "createOutputChannel",
+  "createWebviewPanel",
   "showWarningMessage",
   "showErrorMessage",
   "onDidSaveTextDocument",
@@ -78,6 +79,8 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "output",
   "treeview",
   "invokeTreeItem",
+  "webview",
+  "deliverWebviewMessage",
   "resolveNotification",
   "emitExtensionEvent",
   "ExtensionHostServices",
@@ -99,6 +102,8 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:output",
   "extensions:treeView",
   "extensions:runTreeItem",
+  "extensions:webview",
+  "extensions:webviewMessage",
   "extensions:notificationResult",
   "settings:get",
   "settings:set",
@@ -108,6 +113,7 @@ requireTokens("src/preload/preload.ts", ["extensions", "settings"]);
 
 requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
   "ExtensionsPanel",
+  'sandbox="allow-scripts"',
   "extensionApiVersion",
   "apiVersionRequirement",
   "compatibilityIssues",

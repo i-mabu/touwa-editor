@@ -65,6 +65,9 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | `extensions:output`（イベント） | `ExtensionOutputChange` | — | 出力チャンネルの現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:treeView`（イベント） | `ExtensionTreeViewChange` | — | ツリービューの現在形を所有ウィンドウへ配信（`commandArgs` は含まない）。無効化・ホスト終了時は空 |
 | `extensions:runTreeItem` | `scope, id, viewId, itemId` | コマンドの戻り値 | ツリー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを Main 側保持の `commandArgs` で実行し、所有ウィンドウ以外・非表示ツリーは拒否 |
+| `extensions:webview`（イベント） | `ExtensionWebviewChange` | — | Webview パネルの現在形（Main が CSP とブリッジを組み込んだ文書）を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
+| `extensions:webviewMessageOut`（イベント） | `ExtensionWebviewMessage` | — | 拡張から Webview への検証済みメッセージを所有ウィンドウへ配信し、対象 iframe へ転送させる |
+| `extensions:webviewMessage` | `scope, id, panelId, message` | `boolean` | Webview からのメッセージを拡張へ届ける。所有ウィンドウ以外・非表示パネル・不正な形・頻度超過は受け付けない |
 | `extensions:statusBar`（イベント） | `ExtensionStatusBarChange` | — | 拡張のステータスバー項目の現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:runStatusBarItem` | `scope, id, itemId` | コマンドの戻り値 | ステータスバー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを実行し、所有ウィンドウ以外は拒否 |
 | `extensions:quickPick`（イベント） | `ExtensionQuickPickRequest \| null` | — | クイックピックの表示要求を所有ウィンドウへ配信（候補の表示文字列のみ、`value` は含まない）。`null` で閉じる |

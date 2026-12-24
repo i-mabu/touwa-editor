@@ -2,6 +2,20 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.13.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.6.0`）: `webview` 権限に対応する `touwa.window.createWebviewPanel({ title, html })` を追加。戻り値の `title` / `html` 代入、`setHtml(html)`、`show()` / `hide()` / `dispose()`、`onDidDispose(handler)` は自分が作成したパネルにだけ使える（拡張ごとに最大4個）
+- 双方向メッセージを追加: 拡張側の `panel.postMessage(message)` / `panel.onDidReceiveMessage(handler)` と、Webview 内の `touwaWebview.postMessage(message)` / `touwaWebview.onMessage(handler)`
+- 拡張パネルへ Webview パネルの表示（拡張ごとに分離）を追加
+
+### Changed
+
+- `html` は本文断片として受け取り、Main が CSP（外部リソース・接続・フォーム送信・フレーム埋め込みを遮断）とブリッジつき文書へ組み立てる。表示は `sandbox="allow-scripts"` の iframe（不透明オリジン）で、親 DOM・localStorage・Node へは触れず、リンク遷移とフォーム送信も止める。タイトル64文字・html 262144文字まで
+- メッセージは検証済みの単純な JSON 値だけを通す（深さ8段・キー256件・65536文字まで、`__proto__` 等のキーは拒否、Webview からは10秒に100件まで）。所有ウィンドウ以外・非表示パネルからの送信は拒否し、無効化・ホスト終了でパネルは消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.12.0] - 2026-12-24
 
 ### Added

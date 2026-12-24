@@ -806,6 +806,18 @@ button.extension-tree-label {
   text-align: left;
 }
 
+.extension-webview {
+  margin: 6px 0;
+}
+
+.extension-webview-frame {
+  width: 100%;
+  min-height: 240px;
+  border: 1px solid var(--touwa-border);
+  border-radius: 6px;
+  background: #fff;
+}
+
 .extension-notification {
   border: 1px solid var(--touwa-border);
   border-radius: 6px;
