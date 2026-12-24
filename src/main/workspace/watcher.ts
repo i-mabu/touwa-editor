@@ -2,24 +2,53 @@
 //
 // 💡 Reports external changes to files inside the workspace so open
 // tabs can be flagged. On Windows and macOS fs.watch is recursive;
-// on Linux it is not, so the root and its immediate subdirectories
-// are watched individually (deeper changes are still caught by the
-// renderer's periodic stat polling).
+// on Linux it is not, so every directory is watched individually,
+// walking the tree at startup and following directories as they are
+// created, renamed or removed. The walk is capped (depth and count)
+// and never descends into heavy or hidden directories or through
+// symlinks, so node_modules-sized trees cannot exhaust file
+// descriptors; anything beyond the caps is still caught by the
+// renderer's periodic stat polling.
 
 import { watch, type FSWatcher } from "node:fs";
-import { readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 export type WorkspaceChange = { relativePath: string };
 
+export type WorkspaceWatcherOptions = {
+  /** 💡 Force the per-directory walk even where recursive watch exists. */
+  manualRecursive?: boolean;
+  maxWatchedDirs?: number;
+  maxDepth?: number;
+  debounceMs?: number;
+};
+
 const DEBOUNCE_MS = 250;
+/** 💡 Same depth limit as the workspace file walk. */
+export const MAX_WATCH_DEPTH = 12;
+/** 💡 Hard cap on per-directory watchers on non-recursive platforms. */
+export const MAX_WATCHED_DIRS = 2048;
+
+/** 💡 Directories the watcher never descends into. */
+const SKIPPED_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "out",
+  "dist",
+  "release",
+  ".touwa",
+]);
+
+function isSkippedName(name: string): boolean {
+  return name.startsWith(".") || SKIPPED_DIRS.has(name);
+}
 
 function isWatchedRelative(relativePath: string): boolean {
   const segments = relativePath.split("/");
   for (const segment of segments) {
-    if (segment.startsWith(".")) return false;
+    if (isSkippedName(segment)) return false;
     if (segment.includes(".touwa-tmp-")) return false;
-    if (segment === "node_modules" || segment === ".git") return false;
   }
   return true;
 }
@@ -27,9 +56,14 @@ function isWatchedRelative(relativePath: string): boolean {
 export function createWorkspaceWatcher(
   root: string,
   onChange: (change: WorkspaceChange) => void,
+  options: WorkspaceWatcherOptions = {},
 ): { close: () => void } {
-  const watchers: FSWatcher[] = [];
+  const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
+  const maxDepth = options.maxDepth ?? MAX_WATCH_DEPTH;
+  const maxWatchedDirs = options.maxWatchedDirs ?? MAX_WATCHED_DIRS;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  // 💡 Per-directory watchers keyed by posix relative dir ("" = root).
+  const dirWatchers = new Map<string, FSWatcher>();
   let closed = false;
 
   function report(relativePath: string): void {
@@ -43,50 +77,121 @@ export function createWorkspaceWatcher(
       setTimeout(() => {
         timers.delete(relativePath);
         if (!closed) onChange({ relativePath });
-      }, DEBOUNCE_MS),
+      }, debounceMs),
     );
   }
 
-  function addWatch(absoluteDir: string, relativeDir: string): void {
+  function closeWatcher(relativeDir: string): void {
+    const watcher = dirWatchers.get(relativeDir);
+    if (!watcher) return;
+    dirWatchers.delete(relativeDir);
+    try {
+      watcher.close();
+    } catch {
+      // 💡 Already closed.
+    }
+  }
+
+  // 💡 Drop the watcher for a removed directory and everything below it.
+  function removeWatchTree(relativeDir: string): void {
+    for (const key of [...dirWatchers.keys()]) {
+      if (key === relativeDir || key.startsWith(`${relativeDir}/`)) {
+        closeWatcher(key);
+      }
+    }
+  }
+
+  function depthOf(relativeDir: string): number {
+    return relativeDir === "" ? 0 : relativeDir.split("/").length;
+  }
+
+  function addWatch(absoluteDir: string, relativeDir: string): boolean {
+    if (closed || dirWatchers.has(relativeDir)) return false;
+    if (dirWatchers.size >= maxWatchedDirs) return false;
     try {
       const watcher = watch(absoluteDir, (_event, filename) => {
         if (filename === null) return;
         const name = filename.toString();
         const relative = relativeDir === "" ? name : `${relativeDir}/${name}`;
-        report(relative.split(path.sep).join("/"));
+        const posix = relative.split(path.sep).join("/");
+        report(posix);
+        syncChild(path.join(absoluteDir, name), posix);
       });
-      watcher.on("error", () => undefined);
-      watchers.push(watcher);
+      watcher.on("error", () => closeWatcher(relativeDir));
+      dirWatchers.set(relativeDir, watcher);
+      return true;
     } catch {
       // 💡 A directory that disappears mid-setup is not fatal.
+      return false;
+    }
+  }
+
+  // 💡 Watch a directory and, recursively, the directories below it.
+  // With reportExisting, files already inside (a directory that was
+  // created or moved in with content) are reported as changes.
+  function addWatchTree(
+    absoluteDir: string,
+    relativeDir: string,
+    reportExisting: boolean,
+  ): void {
+    if (depthOf(relativeDir) > maxDepth) return;
+    if (!addWatch(absoluteDir, relativeDir)) return;
+    let entries;
+    try {
+      entries = readdirSync(absoluteDir, { withFileTypes: true });
+    } catch {
+      return; // 💡 Vanished or unreadable; the parent watch still reports.
+    }
+    for (const entry of entries) {
+      if (isSkippedName(entry.name)) continue;
+      const relative =
+        relativeDir === "" ? entry.name : `${relativeDir}/${entry.name}`;
+      // 💡 Dirent.isDirectory() is false for symlinks, so a linked
+      // directory is never followed outside the workspace.
+      if (entry.isDirectory()) {
+        addWatchTree(path.join(absoluteDir, entry.name), relative, reportExisting);
+      } else if (reportExisting && entry.isFile()) {
+        report(relative);
+      }
+    }
+  }
+
+  // 💡 Follow directory creation/removal seen by a parent watcher.
+  function syncChild(absolutePath: string, relativePath: string): void {
+    if (closed || !isWatchedRelative(relativePath)) return;
+    let info;
+    try {
+      info = lstatSync(absolutePath);
+    } catch {
+      removeWatchTree(relativePath);
+      return;
+    }
+    if (info.isDirectory()) {
+      if (!dirWatchers.has(relativePath)) {
+        addWatchTree(absolutePath, relativePath, true);
+      }
+    } else {
+      // 💡 Replaced by a file or symlink: stop watching the old tree.
+      removeWatchTree(relativePath);
     }
   }
 
   const recursive =
-    process.platform === "win32" || process.platform === "darwin";
+    !options.manualRecursive &&
+    (process.platform === "win32" || process.platform === "darwin");
   if (recursive) {
     try {
       const watcher = watch(root, { recursive: true }, (_event, filename) => {
         if (filename === null) return;
         report(filename.toString().split(path.sep).join("/"));
       });
-      watcher.on("error", () => undefined);
-      watchers.push(watcher);
+      watcher.on("error", () => closeWatcher(""));
+      dirWatchers.set("", watcher);
     } catch {
-      addWatch(root, "");
+      addWatchTree(root, "", false);
     }
   } else {
-    addWatch(root, "");
-    try {
-      for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        if (entry.name.startsWith(".")) continue;
-        if (entry.name === "node_modules") continue;
-        addWatch(path.join(root, entry.name), entry.name);
-      }
-    } catch {
-      // 💡 Root listing failed; the root watch alone still reports.
-    }
+    addWatchTree(root, "", false);
   }
 
   return {
@@ -94,13 +199,7 @@ export function createWorkspaceWatcher(
       closed = true;
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
-      for (const watcher of watchers) {
-        try {
-          watcher.close();
-        } catch {
-          // 💡 Already closed.
-        }
-      }
+      for (const key of [...dirWatchers.keys()]) closeWatcher(key);
     },
   };
 }

@@ -6,14 +6,14 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 
 | 項目       | 内容                                                         |
 | ---------- | ------------------------------------------------------------ |
-| バージョン | 1.3.0                                                        |
+| バージョン | 1.4.0                                                        |
 | 状態       | 開発中（Phase 1〜3 完了、Phase 4 部分完了）                  |
 | 稼働先     | ローカル（Windows デスクトップアプリ）                       |
 | 実装       | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.52 |
 
 ## 特徴
 
-- **編集**: タブ、最大2つのエディタグループ（左右分割）、外部変更の検出と競合バナー、コマンドパレット（F1）、クイックオープン（Ctrl+P）、行へ移動（Ctrl+G）
+- **編集**: タブ、最大2つのエディタグループ（左右分割）、外部変更の検出（Linuxでも深い階層まで再帰監視）と競合バナー、コマンドパレット（F1）、クイックオープン（Ctrl+P）、行へ移動（Ctrl+G）
 - **検索**: ワークスペース全体の全文検索・置換（大文字小文字区別／正規表現対応、上限つき）
 - **Git**: ステータス表示、ステージ／アンステージ／破棄、コミット、フェッチ／プル（fast-forward のみ）／プッシュ、履歴表示
 - **診断**: ワークスペースの TypeScript による `tsc` チェックと、言語サーバーの常駐診断を Problems パネルに統合
@@ -40,7 +40,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 npm install
 npm run dev        # 開発モードで起動
 npm run typecheck  # 型チェック
-npm test           # テスト（79件）
+npm test           # テスト（82件）
 npm run verify:all # 構造・セキュリティ検証
 npm run build      # out/ へビルド
 npm run package    # Windows 向け NSIS インストーラー（release/）

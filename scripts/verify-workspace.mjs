@@ -48,6 +48,9 @@ requireTokens("src/main/workspace/watcher.ts", [
   "createWorkspaceWatcher",
   "fs.watch",
   "DEBOUNCE_MS",
+  "MAX_WATCHED_DIRS",
+  "MAX_WATCH_DEPTH",
+  "addWatchTree",
 ]);
 
 requireTokens("src/main/ipc/register-ipc.ts", [

@@ -286,3 +286,127 @@ test("watcher reports nested changes with posix relative paths", async () => {
     watcher.close();
   }
 });
+
+// 👁️ Linux-style per-directory watching (forced on every platform).
+
+async function waitForEvent(events, relativePath, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!events.includes(relativePath) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return events.includes(relativePath);
+}
+
+test("manual watcher reports deep changes and follows new directories", async () => {
+  const root = tempWorkspace();
+  write(root, "a/b/c/d/deep.ts", "one\n");
+  const events = [];
+  const watcher = createWorkspaceWatcher(
+    root,
+    (change) => events.push(change.relativePath),
+    { manualRecursive: true, debounceMs: 10 },
+  );
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    fs.appendFileSync(path.join(root, "a/b/c/d/deep.ts"), "two\n");
+    assert.ok(
+      await waitForEvent(events, "a/b/c/d/deep.ts"),
+      `expected deep change in ${JSON.stringify(events)}`,
+    );
+    // 💡 A directory created after startup is picked up, including
+    // files that arrive with it and later edits inside it.
+    write(root, "fresh/nested/new.ts", "new\n");
+    assert.ok(
+      await waitForEvent(events, "fresh/nested/new.ts"),
+      `expected new directory content in ${JSON.stringify(events)}`,
+    );
+    events.length = 0;
+    fs.appendFileSync(path.join(root, "fresh/nested/new.ts"), "more\n");
+    assert.ok(
+      await waitForEvent(events, "fresh/nested/new.ts"),
+      `expected edit in new directory in ${JSON.stringify(events)}`,
+    );
+    // 💡 Removing the tree and recreating it re-arms the watchers.
+    fs.rmSync(path.join(root, "fresh"), { recursive: true, force: true });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    events.length = 0;
+    write(root, "fresh/again.ts", "again\n");
+    assert.ok(
+      await waitForEvent(events, "fresh/again.ts"),
+      `expected recreated directory in ${JSON.stringify(events)}`,
+    );
+  } finally {
+    watcher.close();
+  }
+});
+
+test("manual watcher skips heavy dirs and never follows symlinks", async () => {
+  const root = tempWorkspace();
+  const outside = tempWorkspace();
+  write(root, "src/keep.ts", "keep\n");
+  write(root, "node_modules/pkg/index.js", "x\n");
+  write(root, "dist/bundle.js", "x\n");
+  write(outside, "secret.txt", "secret\n");
+  fs.symlinkSync(outside, path.join(root, "linked"), "junction");
+  const events = [];
+  const watcher = createWorkspaceWatcher(
+    root,
+    (change) => events.push(change.relativePath),
+    { manualRecursive: true, debounceMs: 10 },
+  );
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    fs.appendFileSync(path.join(root, "node_modules/pkg/index.js"), "y\n");
+    fs.appendFileSync(path.join(root, "dist/bundle.js"), "y\n");
+    fs.appendFileSync(path.join(outside, "secret.txt"), "more\n");
+    fs.appendFileSync(path.join(root, "src/keep.ts"), "more\n");
+    assert.ok(await waitForEvent(events, "src/keep.ts"));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.ok(
+      !events.some((event) => event.startsWith("node_modules/")),
+      `node_modules must not be reported: ${JSON.stringify(events)}`,
+    );
+    assert.ok(
+      !events.some((event) => event.startsWith("dist/")),
+      `dist must not be reported: ${JSON.stringify(events)}`,
+    );
+    assert.ok(
+      !events.some((event) => event.startsWith("linked/")),
+      `symlinked dir must not be followed: ${JSON.stringify(events)}`,
+    );
+  } finally {
+    watcher.close();
+  }
+});
+
+test("manual watcher honors the watched-directory cap", async () => {
+  const root = tempWorkspace();
+  write(root, "one/a.ts", "a\n");
+  write(root, "two/b.ts", "b\n");
+  write(root, "three/c.ts", "c\n");
+  const events = [];
+  // 💡 Root + one subdirectory fit; the rest stay unwatched (the
+  // renderer's polling remains the fallback for them).
+  const watcher = createWorkspaceWatcher(
+    root,
+    (change) => events.push(change.relativePath),
+    { manualRecursive: true, debounceMs: 10, maxWatchedDirs: 2 },
+  );
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    fs.appendFileSync(path.join(root, "one/a.ts"), "more\n");
+    fs.appendFileSync(path.join(root, "two/b.ts"), "more\n");
+    fs.appendFileSync(path.join(root, "three/c.ts"), "more\n");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const reported = ["one/a.ts", "two/b.ts", "three/c.ts"].filter((rel) =>
+      events.includes(rel),
+    );
+    assert.equal(
+      reported.length,
+      1,
+      `exactly one subdir fits the cap: ${JSON.stringify(events)}`,
+    );
+  } finally {
+    watcher.close();
+  }
+});
