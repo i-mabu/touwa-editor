@@ -89,6 +89,20 @@ import {
   validateSettingValue,
   type SettingValue,
 } from "../settings/settings-schema.ts";
+import {
+  COLOR_THEMES,
+  DEFAULT_COLOR_THEME_ID,
+  DEFAULT_ICON_THEME_ID,
+  isColorThemeSettingId,
+  isIconThemeSettingId,
+} from "../../shared/color-themes.ts";
+import {
+  COLOR_SCHEME_VALUES,
+  COLOR_THEME_REGISTRATION_FIELDS,
+  ICON_THEME_REGISTRATION_FIELDS,
+  MONACO_BASE_VALUES,
+  builtinIconThemeInfos,
+} from "../../shared/theme-icon-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1114,6 +1128,130 @@ export type ExtensionSnippetCounts = {
   byLanguage: { language: string; count: number }[];
 };
 
+/**
+ * 💡 カラーテーマ1件の公開情報。id は設定へ保存する形（拡張分は
+ * 💡 名前空間化済み）で、色の値は一覧では件数だけを返す。
+ */
+export type ExtensionColorThemeInfo = {
+  source: "builtin" | "extension";
+  id: string;
+  localId: string;
+  label: string;
+  colorScheme: "dark" | "light";
+  monacoBase: "vs" | "vs-dark" | "hc-black";
+  extensionId: string | null;
+  scope: "user" | "workspace" | null;
+  isDefault: boolean;
+  colorCount: number;
+  editorColorCount: number;
+  tokenColorCount: number;
+};
+
+/** 💡 カラーテーマ1件の詳細。検証済みの16進色だけを含む。 */
+export type ExtensionColorThemeDetail = ExtensionColorThemeInfo & {
+  colors: Record<string, string>;
+  editorColors: Record<string, string>;
+  tokenColors: ExtensionTokenColor[];
+};
+
+/** 💡 カラーテーマの一覧。拡張分は所有ウィンドウの登録済み分だけ。 */
+export type ExtensionColorThemeListResult = {
+  themes: ExtensionColorThemeInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 カラーテーマの登録形式の情報。許可キーと上限つき。 */
+export type ExtensionColorThemeFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  colorSchemes: { id: "dark" | "light"; description: string }[];
+  monacoBases: {
+    id: "vs" | "vs-dark" | "hc-black";
+    description: string;
+  }[];
+  colorKeys: string[];
+  requiredColorKeys: string[];
+  editorColorKeys: string[];
+  maxRegistrationsPerExtension: number;
+  maxThemesPerRegistration: number;
+  maxThemesPerExtension: number;
+  maxTokenColorsPerTheme: number;
+};
+
+/** 💡 カラーテーマの件数集計。 */
+export type ExtensionColorThemeCounts = {
+  total: number;
+  bySource: { builtin: number; extension: number };
+  byColorScheme: { dark: number; light: number };
+  registrations: number;
+};
+
+/** 💡 現在選択中のカラーテーマ。利用できない場合は theme が null。 */
+export type ExtensionCurrentColorTheme = {
+  id: string;
+  available: boolean;
+  theme: ExtensionColorThemeInfo | null;
+};
+
+/**
+ * 💡 ファイルアイコンテーマ1件の公開情報。id は設定へ保存する形
+ * 💡 （拡張分は名前空間化済み）で、一覧では件数だけを返す。
+ */
+export type ExtensionIconThemeInfo = {
+  source: "builtin" | "extension";
+  id: string;
+  localId: string;
+  label: string;
+  extensionId: string | null;
+  scope: "user" | "workspace" | null;
+  isDefault: boolean;
+  iconCount: number;
+  extensionAssociationCount: number;
+  fileNameAssociationCount: number;
+  languageAssociationCount: number;
+  folderIconCount: number;
+  hasDefaultFile: boolean;
+  hasDefaultFolder: boolean;
+};
+
+/** 💡 ファイルアイコンテーマ1件の詳細。アイコンは上限で切る。 */
+export type ExtensionIconThemeDetail = ExtensionIconThemeInfo & {
+  icons: ExtensionFileIcon[];
+  iconsTruncated: boolean;
+};
+
+/** 💡 アイコンテーマの一覧。拡張分は所有ウィンドウの登録済み分だけ。 */
+export type ExtensionIconThemeListResult = {
+  themes: ExtensionIconThemeInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 アイコンテーマの登録形式の情報。上限つき。 */
+export type ExtensionIconThemeFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  maxRegistrationsPerExtension: number;
+  maxThemesPerRegistration: number;
+  maxThemesPerExtension: number;
+  maxIconsPerTheme: number;
+  maxAssociationsPerIcon: number;
+  maxGlyphCodePoints: number;
+};
+
+/** 💡 アイコンテーマの件数集計。 */
+export type ExtensionIconThemeCounts = {
+  total: number;
+  bySource: { builtin: number; extension: number };
+  registrations: number;
+};
+
+/** 💡 現在選択中のアイコンテーマ。利用できない場合は theme が null。 */
+export type ExtensionCurrentIconTheme = {
+  id: string;
+  available: boolean;
+  theme: ExtensionIconThemeInfo | null;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1509,6 +1647,9 @@ const MAX_RUN_CONFIGURATION_RETURNED = 100;
 const MAX_DEBUG_ADAPTER_ID_CHARS = 64;
 const MAX_KEYBINDING_SNIPPET_RETURNED = 100;
 const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
+const MAX_THEME_INFO_RETURNED = 100;
+const MAX_THEME_INFO_ID_CHARS = 256;
+const MAX_ICON_INFO_RETURNED = 100;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -6560,6 +6701,431 @@ function getSnippetCounts(entry: RunningExtension): ExtensionSnippetCounts {
   };
 }
 
+/** 💡 テーマ情報の一覧上限を検証する。 */
+function themeInfoListLimit(value: unknown, label: string): number {
+  if (value === undefined || value === null) {
+    return MAX_THEME_INFO_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_THEME_INFO_RETURNED
+  ) {
+    throw new Error(
+      `${label}の上限は1〜${MAX_THEME_INFO_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/** 💡 テーマの識別子（設定保存形または拡張内の名前）を検証する。 */
+function asThemeInfoId(value: unknown, label: string): string {
+  if (
+    typeof value !== "string" ||
+    value.trim() === "" ||
+    value.length > MAX_THEME_INFO_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new Error(`${label}の id が不正です。`);
+  }
+  return value.trim();
+}
+
+/** 💡 名前空間化したテーマ id から拡張内の名前を取り出す。 */
+function themeLocalId(id: string): string {
+  return id.split(":").pop() ?? id;
+}
+
+type CollectedColorTheme = {
+  info: ExtensionColorThemeInfo;
+  colors: Record<string, string>;
+  editorColors: Record<string, string>;
+  tokenColors: ExtensionTokenColor[];
+};
+
+/**
+ * 💡 カラーテーマの公開情報を集める。組み込み分は共有カタログ、
+ * 💡 拡張分は所有ウィンドウで登録済みの分だけ。
+ */
+function collectColorThemes(
+  entry: RunningExtension,
+): CollectedColorTheme[] {
+  const collected: CollectedColorTheme[] = COLOR_THEMES.map((theme) => ({
+    info: {
+      source: "builtin",
+      id: theme.id,
+      localId: theme.id,
+      label: theme.label,
+      colorScheme: theme.colorScheme,
+      monacoBase: theme.monacoBase,
+      extensionId: null,
+      scope: null,
+      isDefault: theme.id === DEFAULT_COLOR_THEME_ID,
+      colorCount: 0,
+      editorColorCount: Object.keys(theme.monacoColors).length,
+      tokenColorCount: 0,
+    },
+    colors: {},
+    editorColors: { ...theme.monacoColors },
+    tokenColors: [],
+  }));
+  const provided: CollectedColorTheme[] = [];
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    for (const registration of target.colorThemeRegistrations.values()) {
+      for (const theme of registration.themes) {
+        provided.push({
+          info: {
+            source: "extension",
+            id: theme.id,
+            localId: themeLocalId(theme.id),
+            label: sanitizeStatusBarText(theme.label, MAX_THEME_LABEL_CHARS),
+            colorScheme: theme.colorScheme,
+            monacoBase: theme.monacoBase,
+            extensionId: target.info.id,
+            scope: target.info.scope,
+            isDefault: false,
+            colorCount: Object.keys(theme.colors).length,
+            editorColorCount: Object.keys(theme.editorColors).length,
+            tokenColorCount: theme.tokenColors.length,
+          },
+          colors: { ...theme.colors },
+          editorColors: { ...theme.editorColors },
+          tokenColors: theme.tokenColors.map((token) => ({ ...token })),
+        });
+      }
+    }
+  }
+  provided.sort(
+    (a, b) =>
+      (a.info.extensionId ?? "").localeCompare(b.info.extensionId ?? "") ||
+      a.info.localId.localeCompare(b.info.localId),
+  );
+  return [...collected, ...provided];
+}
+
+/** 💡 カラーテーマの一覧を返す。参照のみで変更はできない。 */
+function getColorThemes(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionColorThemeListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.colorThemes");
+  const maxResults = themeInfoListLimit(args.maxResults, "カラーテーマ");
+  const source = runConfigurationSource(
+    args.source,
+    ["builtin", "extension"] as const,
+    "カラーテーマ",
+  );
+  const collected = collectColorThemes(entry).map((item) => item.info);
+  const filtered =
+    source === null
+      ? collected
+      : collected.filter((item) => item.source === source);
+  return {
+    themes: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 id でカラーテーマ1件の詳細を返す。設定保存形と拡張内の名前の
+ * 💡 どちらでも引ける。無い・複数ある場合は null。
+ */
+function getColorTheme(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionColorThemeDetail | null {
+  requireWorkbenchInfoOperation(entry, "workbench.colorThemes");
+  const id = asThemeInfoId(args.id, "カラーテーマ");
+  const source = runConfigurationSource(
+    args.source,
+    ["builtin", "extension"] as const,
+    "カラーテーマ",
+  );
+  const matches = collectColorThemes(entry).filter(
+    (item) =>
+      (item.info.id === id || item.info.localId === id) &&
+      (source === null || item.info.source === source),
+  );
+  if (matches.length !== 1) return null;
+  const match = matches[0];
+  return {
+    ...match.info,
+    colors: match.colors,
+    editorColors: match.editorColors,
+    tokenColors: match.tokenColors,
+  };
+}
+
+/** 💡 カラーテーマの登録形式と許可キー・上限を返す。 */
+function getColorThemeFormat(
+  entry: RunningExtension,
+): ExtensionColorThemeFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.colorThemes");
+  return {
+    fields: COLOR_THEME_REGISTRATION_FIELDS.map((field) => ({ ...field })),
+    colorSchemes: COLOR_SCHEME_VALUES.map((value) => ({ ...value })),
+    monacoBases: MONACO_BASE_VALUES.map((value) => ({ ...value })),
+    colorKeys: [...THEME_COLOR_KEYS],
+    requiredColorKeys: [...REQUIRED_THEME_COLOR_KEYS],
+    editorColorKeys: [...EDITOR_COLOR_KEYS],
+    maxRegistrationsPerExtension: MAX_THEME_REGISTRATIONS_PER_EXTENSION,
+    maxThemesPerRegistration: MAX_THEMES_PER_REGISTRATION,
+    maxThemesPerExtension: MAX_THEMES_PER_EXTENSION,
+    maxTokenColorsPerTheme: MAX_TOKEN_COLORS_PER_THEME,
+  };
+}
+
+/** 💡 カラーテーマの件数を由来・配色の向きで集計する。 */
+function getColorThemeCounts(
+  entry: RunningExtension,
+): ExtensionColorThemeCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.colorThemes");
+  const collected = collectColorThemes(entry);
+  const counts: ExtensionColorThemeCounts = {
+    total: collected.length,
+    bySource: { builtin: 0, extension: 0 },
+    byColorScheme: { dark: 0, light: 0 },
+    registrations: 0,
+  };
+  for (const item of collected) {
+    counts.bySource[item.info.source] += 1;
+    counts.byColorScheme[item.info.colorScheme] += 1;
+  }
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    counts.registrations += target.colorThemeRegistrations.size;
+  }
+  return counts;
+}
+
+/**
+ * 💡 現在選択中のテーマ id を本体設定から読む。設定経路が無い環境
+ * 💡 では参照できない（fail-closed）。変更経路は提供しない。
+ */
+async function readSelectedThemeId(
+  entry: RunningExtension,
+  key: "workbench.colorTheme" | "workbench.iconTheme",
+): Promise<string> {
+  const services = entry.services;
+  if (services === null || services.getAppSettings === undefined) {
+    throw new Error("この環境では選択中のテーマを参照できません。");
+  }
+  const values = await services.getAppSettings({
+    workspaceRoot: entry.workspaceRoot,
+  });
+  const def = settingDef(key);
+  const value = values[key];
+  const resolved =
+    def === undefined
+      ? value
+      : value === undefined
+        ? def.default
+        : validateSettingValue(def, value);
+  return typeof resolved === "string" ? resolved : "";
+}
+
+/** 💡 現在選択中のカラーテーマを返す。 */
+async function getCurrentColorTheme(
+  entry: RunningExtension,
+): Promise<ExtensionCurrentColorTheme> {
+  requireWorkbenchInfoOperation(entry, "workbench.colorThemes");
+  const id = await readSelectedThemeId(entry, "workbench.colorTheme");
+  const theme = isColorThemeSettingId(id)
+    ? (collectColorThemes(entry).find((item) => item.info.id === id)
+        ?.info ?? null)
+    : null;
+  return { id, available: theme !== null, theme };
+}
+
+type CollectedIconTheme = {
+  info: ExtensionIconThemeInfo;
+  icons: ExtensionFileIcon[];
+};
+
+/**
+ * 💡 ファイルアイコンテーマの公開情報を集める。組み込み分は共有
+ * 💡 カタログ、拡張分は所有ウィンドウで登録済みの分だけ。
+ */
+function collectIconThemes(entry: RunningExtension): CollectedIconTheme[] {
+  const collected: CollectedIconTheme[] = builtinIconThemeInfos().map(
+    (theme) => ({
+      info: {
+        source: "builtin",
+        id: theme.id,
+        localId: theme.id,
+        label: theme.label,
+        extensionId: null,
+        scope: null,
+        isDefault: theme.id === DEFAULT_ICON_THEME_ID,
+        iconCount: 0,
+        extensionAssociationCount: 0,
+        fileNameAssociationCount: 0,
+        languageAssociationCount: 0,
+        folderIconCount: 0,
+        hasDefaultFile: true,
+        hasDefaultFolder: true,
+      },
+      icons: [],
+    }),
+  );
+  const provided: CollectedIconTheme[] = [];
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    for (const registration of target.iconThemeRegistrations.values()) {
+      for (const theme of registration.themes) {
+        provided.push({
+          info: {
+            source: "extension",
+            id: theme.id,
+            localId: themeLocalId(theme.id),
+            label: sanitizeStatusBarText(theme.label, MAX_THEME_LABEL_CHARS),
+            extensionId: target.info.id,
+            scope: target.info.scope,
+            isDefault: false,
+            iconCount: theme.icons.length,
+            extensionAssociationCount: theme.icons.reduce(
+              (sum, icon) => sum + icon.extensions.length,
+              0,
+            ),
+            fileNameAssociationCount: theme.icons.reduce(
+              (sum, icon) => sum + icon.fileNames.length,
+              0,
+            ),
+            languageAssociationCount: theme.icons.reduce(
+              (sum, icon) => sum + icon.languages.length,
+              0,
+            ),
+            folderIconCount: theme.icons.filter((icon) => icon.folder)
+              .length,
+            hasDefaultFile: theme.icons.some((icon) => icon.defaultFile),
+            hasDefaultFolder: theme.icons.some(
+              (icon) => icon.defaultFolder,
+            ),
+          },
+          icons: theme.icons.map((icon) => ({
+            ...icon,
+            extensions: [...icon.extensions],
+            fileNames: [...icon.fileNames],
+            languages: [...icon.languages],
+          })),
+        });
+      }
+    }
+  }
+  provided.sort(
+    (a, b) =>
+      (a.info.extensionId ?? "").localeCompare(b.info.extensionId ?? "") ||
+      a.info.localId.localeCompare(b.info.localId),
+  );
+  return [...collected, ...provided];
+}
+
+/** 💡 アイコンテーマの一覧を返す。参照のみで変更はできない。 */
+function getIconThemes(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionIconThemeListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.iconThemes");
+  const maxResults = themeInfoListLimit(args.maxResults, "アイコンテーマ");
+  const source = runConfigurationSource(
+    args.source,
+    ["builtin", "extension"] as const,
+    "アイコンテーマ",
+  );
+  const collected = collectIconThemes(entry).map((item) => item.info);
+  const filtered =
+    source === null
+      ? collected
+      : collected.filter((item) => item.source === source);
+  return {
+    themes: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 id でアイコンテーマ1件の詳細を返す。設定保存形と拡張内の名前の
+ * 💡 どちらでも引ける。無い・複数ある場合は null。
+ */
+function getIconTheme(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionIconThemeDetail | null {
+  requireWorkbenchInfoOperation(entry, "workbench.iconThemes");
+  const id = asThemeInfoId(args.id, "アイコンテーマ");
+  const source = runConfigurationSource(
+    args.source,
+    ["builtin", "extension"] as const,
+    "アイコンテーマ",
+  );
+  const matches = collectIconThemes(entry).filter(
+    (item) =>
+      (item.info.id === id || item.info.localId === id) &&
+      (source === null || item.info.source === source),
+  );
+  if (matches.length !== 1) return null;
+  const match = matches[0];
+  return {
+    ...match.info,
+    icons: match.icons.slice(0, MAX_ICON_INFO_RETURNED),
+    iconsTruncated: match.icons.length > MAX_ICON_INFO_RETURNED,
+  };
+}
+
+/** 💡 アイコンテーマの登録形式と上限を返す。 */
+function getIconThemeFormat(
+  entry: RunningExtension,
+): ExtensionIconThemeFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.iconThemes");
+  return {
+    fields: ICON_THEME_REGISTRATION_FIELDS.map((field) => ({ ...field })),
+    maxRegistrationsPerExtension: MAX_ICON_THEME_REGISTRATIONS_PER_EXTENSION,
+    maxThemesPerRegistration: MAX_ICON_THEMES_PER_REGISTRATION,
+    maxThemesPerExtension: MAX_ICON_THEMES_PER_EXTENSION,
+    maxIconsPerTheme: MAX_ICONS_PER_THEME,
+    maxAssociationsPerIcon: MAX_ICON_ASSOCIATIONS,
+    maxGlyphCodePoints: MAX_ICON_GLYPH_CODE_POINTS,
+  };
+}
+
+/** 💡 アイコンテーマの件数を由来で集計する。 */
+function getIconThemeCounts(
+  entry: RunningExtension,
+): ExtensionIconThemeCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.iconThemes");
+  const collected = collectIconThemes(entry);
+  const counts: ExtensionIconThemeCounts = {
+    total: collected.length,
+    bySource: { builtin: 0, extension: 0 },
+    registrations: 0,
+  };
+  for (const item of collected) {
+    counts.bySource[item.info.source] += 1;
+  }
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    counts.registrations += target.iconThemeRegistrations.size;
+  }
+  return counts;
+}
+
+/** 💡 現在選択中のアイコンテーマを返す。 */
+async function getCurrentIconTheme(
+  entry: RunningExtension,
+): Promise<ExtensionCurrentIconTheme> {
+  requireWorkbenchInfoOperation(entry, "workbench.iconThemes");
+  const id = await readSelectedThemeId(entry, "workbench.iconTheme");
+  const theme = isIconThemeSettingId(id)
+    ? (collectIconThemes(entry).find((item) => item.info.id === id)?.info ??
+      null)
+    : null;
+  return { id, available: theme !== null, theme };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -7943,6 +8509,36 @@ async function handleApiCall(
     }
     case "workbench.getSnippetCounts": {
       return getSnippetCounts(entry);
+    }
+    case "workbench.getColorThemes": {
+      return getColorThemes(entry, args);
+    }
+    case "workbench.getColorTheme": {
+      return getColorTheme(entry, args);
+    }
+    case "workbench.getColorThemeFormat": {
+      return getColorThemeFormat(entry);
+    }
+    case "workbench.getColorThemeCounts": {
+      return getColorThemeCounts(entry);
+    }
+    case "workbench.getCurrentColorTheme": {
+      return getCurrentColorTheme(entry);
+    }
+    case "workbench.getIconThemes": {
+      return getIconThemes(entry, args);
+    }
+    case "workbench.getIconTheme": {
+      return getIconTheme(entry, args);
+    }
+    case "workbench.getIconThemeFormat": {
+      return getIconThemeFormat(entry);
+    }
+    case "workbench.getIconThemeCounts": {
+      return getIconThemeCounts(entry);
+    }
+    case "workbench.getCurrentIconTheme": {
+      return getCurrentIconTheme(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

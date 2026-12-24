@@ -1619,6 +1619,74 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getSnippetCounts", {});
       },
     }),
+    themes: Object.freeze({
+      getColorThemes: (options) => {
+        requireCapability("workbench.colorThemes");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getColorThemes", {
+          maxResults: opts.maxResults,
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getColorTheme: (id, options) => {
+        requireCapability("workbench.colorThemes");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getColorTheme", {
+          id: String(id ?? ""),
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getColorThemeFormat: () => {
+        requireCapability("workbench.colorThemes");
+        return callApi("workbench.getColorThemeFormat", {});
+      },
+      getColorThemeCounts: () => {
+        requireCapability("workbench.colorThemes");
+        return callApi("workbench.getColorThemeCounts", {});
+      },
+      getCurrentColorTheme: () => {
+        requireCapability("workbench.colorThemes");
+        return callApi("workbench.getCurrentColorTheme", {});
+      },
+    }),
+    icons: Object.freeze({
+      getIconThemes: (options) => {
+        requireCapability("workbench.iconThemes");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getIconThemes", {
+          maxResults: opts.maxResults,
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getIconTheme: (id, options) => {
+        requireCapability("workbench.iconThemes");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getIconTheme", {
+          id: String(id ?? ""),
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getIconThemeFormat: () => {
+        requireCapability("workbench.iconThemes");
+        return callApi("workbench.getIconThemeFormat", {});
+      },
+      getIconThemeCounts: () => {
+        requireCapability("workbench.iconThemes");
+        return callApi("workbench.getIconThemeCounts", {});
+      },
+      getCurrentIconTheme: () => {
+        requireCapability("workbench.iconThemes");
+        return callApi("workbench.getCurrentIconTheme", {});
+      },
+    }),
     extensions: Object.freeze({
       getSelf: () => {
         requireCapability("workbench.extensions");

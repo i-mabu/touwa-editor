@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.24.0";
+export const EXTENSION_API_VERSION = "1.25.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -229,6 +229,17 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       id: "workbench.snippets",
       since: "1.24.0",
       description: "登録済みスニペットの情報の参照（本文は含まない）",
+    },
+    {
+      id: "workbench.colorThemes",
+      since: "1.25.0",
+      description: "利用できるカラーテーマの情報の参照（変更はできない）",
+    },
+    {
+      id: "workbench.iconThemes",
+      since: "1.25.0",
+      description:
+        "利用できるファイルアイコンテーマの情報の参照（変更はできない）",
     },
   ];
 

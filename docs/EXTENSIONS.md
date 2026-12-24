@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.24.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.25.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の43個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0、`tabs` は拡張API 1.15.0、`workbench.commands` と `workbench.settings` は拡張API 1.16.0、`workbench.terminals` と `workbench.tasks` は拡張API 1.17.0、`workbench.debug` と `workbench.git` は拡張API 1.18.0、`workbench.search` と `workbench.problems` は拡張API 1.19.0、`workbench.workspace` は拡張API 1.20.0、`workbench.extensions` は拡張API 1.21.0、`workbench.languages` は拡張API 1.22.0、`workbench.taskDefinitions` と `workbench.debugConfigurations` は拡張API 1.23.0、`workbench.keybindings` と `workbench.snippets` は拡張API 1.24.0 で導入されました。
+既知の権限は以下の45個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0、`tabs` は拡張API 1.15.0、`workbench.commands` と `workbench.settings` は拡張API 1.16.0、`workbench.terminals` と `workbench.tasks` は拡張API 1.17.0、`workbench.debug` と `workbench.git` は拡張API 1.18.0、`workbench.search` と `workbench.problems` は拡張API 1.19.0、`workbench.workspace` は拡張API 1.20.0、`workbench.extensions` は拡張API 1.21.0、`workbench.languages` は拡張API 1.22.0、`workbench.taskDefinitions` と `workbench.debugConfigurations` は拡張API 1.23.0、`workbench.keybindings` と `workbench.snippets` は拡張API 1.24.0、`workbench.colorThemes` と `workbench.iconThemes` は拡張API 1.25.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -119,6 +119,8 @@
 - `workbench.debugConfigurations`
 - `workbench.keybindings`
 - `workbench.snippets`
+- `workbench.colorThemes`
+- `workbench.iconThemes`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -208,6 +210,14 @@ exports.deactivate = () => {};
 | `touwa.debug.getConfigurations(options?)` / `getConfigurationCounts()` | `workbench.debugConfigurations` | デバッグ構成の一覧 `{ configurations, truncated, total }` または件数集計 `{ total, byType, adapters, error }` を返す。各項目は `{ source, extensionId, scope, type, name, detail, hasAdapter }` で、対象ファイルとアダプター id は含めない。所有ウィンドウで取得済みの拡張提供分だけ。options は `maxResults`（最大100件）/ `type`。操作は拡張ごとに10秒100回まで |
 | `touwa.keybindings.getAll(options?)` / `get(key, options?)` / `getFormat()` / `getCounts()` | `workbench.keybindings` | キー割り当ての一覧 `{ bindings, truncated, total }` またはキーで1件、登録形式（修飾キー・`when` の値・項目説明・組み込み一覧）、件数集計 `{ total, bySource, byWhen, registrations }` を返す。各項目は `{ source, key, displayKey, command, title, when, extensionId, scope, argCount, reserved }` で、組み込み17件と所有ウィンドウで登録済みの拡張分だけ。拡張分の `args` の値は含めない。options は `maxResults`（最大100件）/ `source`（`builtin` / `extension`）。同じキーが複数ある場合は `null`。実行はできない |
 | `touwa.snippets.getAll(options?)` / `getFormat()` / `getCounts()` | `workbench.snippets` | 登録済みスニペットの一覧 `{ snippets, truncated, total }` または登録形式（項目説明と上限）、件数集計 `{ total, registrations, byLanguage }` を返す。各項目は `{ source, extensionId, scope, languages, label, prefix, description, detail, bodyLength, hasTabstops }` で、本文は含めない。所有ウィンドウで登録済みの分だけ。options は `maxResults`（最大100件）/ `language`。操作は拡張ごとに10秒100回まで |
+| `touwa.themes.getColorThemes(options?)` | `workbench.colorThemes` | 利用できるカラーテーマ（組み込み3件と所有ウィンドウで登録済みの拡張分）の一覧 `{ themes, truncated, total }` を返す。各項目は `{ source, id, localId, label, colorScheme, monacoBase, extensionId, scope, isDefault, colorCount, editorColorCount, tokenColorCount }` で、色の値は含めない。options は `maxResults`（最大100件）/ `source`（`builtin` / `extension`）。参照のみで選択変更はできない |
+| `touwa.themes.getColorTheme(id, options?)` | `workbench.colorThemes` | id（設定保存形・拡張内の名前のどちらでも可）でカラーテーマ1件の詳細（一覧の項目に検証済みの16進色 `colors` / `editorColors` / `tokenColors` を追加）を返す。無い・複数ある場合は `null`（`options.source` で絞り込み可） |
+| `touwa.themes.getColorThemeFormat()` / `getColorThemeCounts()` | `workbench.colorThemes` | 登録形式 `{ fields, colorSchemes, monacoBases, colorKeys, requiredColorKeys, editorColorKeys, maxRegistrationsPerExtension, maxThemesPerRegistration, maxThemesPerExtension, maxTokenColorsPerTheme }` または件数集計 `{ total, bySource, byColorScheme, registrations }` を返す |
+| `touwa.themes.getCurrentColorTheme()` | `workbench.colorThemes` | 現在選択中のカラーテーマ `{ id, available, theme }` を返す。本体設定の実効値から読み、選択中のテーマが利用できない場合は `available: false` で `theme: null`。設定経路が無い環境では参照できない。操作は拡張ごとに10秒100回まで |
+| `touwa.icons.getIconThemes(options?)` | `workbench.iconThemes` | 利用できるファイルアイコンテーマ（組み込み1件と所有ウィンドウで登録済みの拡張分）の一覧 `{ themes, truncated, total }` を返す。各項目は `{ source, id, localId, label, extensionId, scope, isDefault, iconCount, extensionAssociationCount, fileNameAssociationCount, languageAssociationCount, folderIconCount, hasDefaultFile, hasDefaultFolder }`。options は `maxResults`（最大100件）/ `source`。参照のみで選択変更はできない |
+| `touwa.icons.getIconTheme(id, options?)` | `workbench.iconThemes` | id（設定保存形・拡張内の名前のどちらでも可）でアイコンテーマ1件の詳細（一覧の項目に `icons`（最大100件、超過時は `iconsTruncated: true`）を追加）を返す。無い・複数ある場合は `null` |
+| `touwa.icons.getIconThemeFormat()` / `getIconThemeCounts()` | `workbench.iconThemes` | 登録形式 `{ fields, maxRegistrationsPerExtension, maxThemesPerRegistration, maxThemesPerExtension, maxIconsPerTheme, maxAssociationsPerIcon, maxGlyphCodePoints }` または件数集計 `{ total, bySource, registrations }` を返す |
+| `touwa.icons.getCurrentIconTheme()` | `workbench.iconThemes` | 現在選択中のアイコンテーマ `{ id, available, theme }` を返す。選択中のテーマが利用できない場合は `available: false` で `theme: null`。設定経路が無い環境では参照できない。操作は拡張ごとに10秒100回まで |
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |

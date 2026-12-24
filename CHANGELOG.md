@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.32.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.25.0`）: `workbench.colorThemes` / `workbench.iconThemes` 権限に対応するテーマとアイコンの情報APIを追加。`touwa.themes.getColorThemes(options?)` は組み込み3件と所有ウィンドウで登録済みの拡張分のカラーテーマ一覧 `{ themes, truncated, total }` を返し、`touwa.themes.getColorTheme(id, options?)` / `getColorThemeFormat()` / `getColorThemeCounts()` / `getCurrentColorTheme()` は id（設定保存形・拡張内の名前）で1件の詳細（検証済みの16進色つき）・登録形式（項目説明・配色の向き・Monaco の土台・許可色キーと必須キー・上限）・件数集計・現在選択中のテーマを返す。`touwa.icons.getIconThemes(options?)` は組み込み1件と登録済みの拡張分のファイルアイコンテーマ一覧を返し、`touwa.icons.getIconTheme(id, options?)` / `getIconThemeFormat()` / `getIconThemeCounts()` / `getCurrentIconTheme()` は1件の詳細（アイコンは最大100件）・登録形式と上限・件数集計・現在選択中のテーマを返す
+
+### Changed
+
+- テーマとアイコンの登録形式を `src/shared/theme-icon-info.ts` へ集約した。参照のみで、テーマの選択変更はできず、拡張分は所有ウィンドウで登録済みの分だけを返し、他のウィンドウの分は見せない。現在選択中のテーマは本体設定の実効値から読み、設定経路が無い環境では参照できない（fail-closed）。選択中のテーマが利用できない場合は `available: false` で返す
+- 上限: 一覧は最大100件、id は256文字、詳細のアイコンは最大100件、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計45個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.31.0] - 2026-12-24
 
 ### Added
