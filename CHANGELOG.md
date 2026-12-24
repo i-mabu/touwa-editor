@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.27.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.20.0`）: `workbench.workspace` 権限に対応するワークスペース参照APIを追加。`touwa.workspace.getInfo(options?)` は `{ name, rootEntries, rootEntriesTruncated, rootFileCount, rootDirectoryCount, fileCount, filesTruncated, maxDepth, extensions, topLevelDirectories }`（`rootEntries` の各項目は `{ name, relativePath, kind, size, mtimeMs }`、`extensions` は拡張子なしを空文字として件数順、`maxDepth` はルート直下を0）を返し、`maxEntries` でルート項目の上限を指定できる。`touwa.workspace.getEntry(relativePath)` は項目1件を返し、存在しない・ワークスペース外を指す場合は区別せず `null` を返す
+
+### Changed
+
+- ワークスペースの参照は既存の一覧経路（ワークスペース境界検証・除外規則・件数上限）を通し、絶対パスと本文は返さない。隠しファイルは含めず、ファイル集計は `node_modules` 等の除外フォルダーを除く。参照のみで、作成・変更・削除は拡張からできない。ワークスペースが切り替わっていたら参照しない
+- 上限: フォルダー名・項目名は256文字、ルート項目は既定100件・最大200件、拡張子と最上位フォルダーの集計は各最大50件、ファイル集計は走査上限2000件で `filesTruncated` が立つ。操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.26.0] - 2026-12-24
 
 ### Added

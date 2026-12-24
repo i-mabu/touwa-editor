@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.19.0");
+  assert.equal(EXTENSION_API_VERSION, "1.20.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -204,6 +204,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.git",
       "workbench.search",
       "workbench.problems",
+      "workbench.workspace",
     ],
   );
   assert.deepEqual(
@@ -320,6 +321,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.search", "workbench.problems"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.20.0",
+    ).map((capability) => capability.id),
+    ["workbench.workspace"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -354,7 +361,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.19\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.20\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5050,5 +5057,235 @@ test("workbench search and problems are capability gated and fail closed", async
     );
   } finally {
     stopExtension("user", "gatedsearchproblems-ext");
+  }
+});
+
+// 🧩 ワークスペースの参照（拡張API 1.20.0）。概要と項目情報だけで、
+// 💡 絶対パス・本文・ワークスペース外の有無は返さない。
+test("workbench workspace info and entry are read only and sanitized", async () => {
+  const base = tempDir();
+  const workspace = path.join(base, "workspace");
+  fs.mkdirSync(path.join(workspace, "src", "deep"), { recursive: true });
+  fs.mkdirSync(path.join(workspace, "docs"), { recursive: true });
+  fs.mkdirSync(path.join(workspace, "node_modules"), { recursive: true });
+  fs.writeFileSync(path.join(workspace, "src", "a.ts"), "const a = 1;\n");
+  fs.writeFileSync(path.join(workspace, "src", "deep", "b.ts"), "x\n");
+  fs.writeFileSync(path.join(workspace, "docs", "readme.md"), "doc\n");
+  fs.writeFileSync(path.join(workspace, "README"), "readme\n");
+  fs.writeFileSync(path.join(workspace, ".hidden"), "hidden\n");
+  fs.writeFileSync(
+    path.join(workspace, "node_modules", "x.js"),
+    "ignored\n",
+  );
+  fs.writeFileSync(path.join(base, "outside.txt"), "outside\n");
+  fs.symlinkSync(
+    path.join(base, "outside.txt"),
+    path.join(workspace, "link.txt"),
+  );
+  const manifest = {
+    name: "workspace-info-ext",
+    version: "1.0.0",
+    apiVersion: "^1.20.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "ws.info", title: "Info" },
+        { command: "ws.limited", title: "Limited" },
+        { command: "ws.entry", title: "Entry" },
+        { command: "ws.dir", title: "Dir" },
+        { command: "ws.missing", title: "Missing" },
+        { command: "ws.link", title: "Link" },
+        { command: "ws.outside", title: "Outside" },
+        { command: "ws.badLimit", title: "Bad limit" },
+      ],
+    },
+    capabilities: ["commands", "workbench.workspace"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("ws.info", async () =>
+         touwa.workspace.getInfo());
+       touwa.commands.registerCommand("ws.limited", async () =>
+         touwa.workspace.getInfo({ maxEntries: 1 }));
+       touwa.commands.registerCommand("ws.entry", async () =>
+         touwa.workspace.getEntry("src/a.ts"));
+       touwa.commands.registerCommand("ws.dir", async () =>
+         touwa.workspace.getEntry("src"));
+       touwa.commands.registerCommand("ws.missing", async () =>
+         touwa.workspace.getEntry("src/missing.ts"));
+       touwa.commands.registerCommand("ws.link", async () =>
+         touwa.workspace.getEntry("link.txt"));
+       touwa.commands.registerCommand("ws.outside", async () =>
+         touwa.workspace.getEntry("../outside.txt"));
+       touwa.commands.registerCommand("ws.badLimit", async () =>
+         touwa.workspace.getInfo({ maxEntries: 0 }));
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "workspace-info-ext",
+    "1.27.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: workspace,
+    ownerId: 91,
+    onNotification: () => {},
+    services: {
+      assertWorkspaceCurrent: ({ workspaceRoot }) => {
+        assert.equal(workspaceRoot, workspace);
+      },
+    },
+  });
+  try {
+    const overview = await invokeExtensionCommand(
+      "user",
+      "workspace-info-ext",
+      "ws.info",
+    );
+    assert.equal(overview.name, "workspace");
+    assert.equal(overview.rootFileCount, 2);
+    // 💡 node_modules はルート項目には出るが、ファイル集計からは除く。
+    assert.equal(overview.rootDirectoryCount, 3);
+    assert.equal(overview.fileCount, 5);
+    assert.equal(overview.filesTruncated, false);
+    assert.equal(overview.maxDepth, 2);
+    assert.deepEqual(overview.extensions[0], {
+      extension: "ts",
+      count: 2,
+    });
+    assert.deepEqual(overview.topLevelDirectories[0], {
+      name: "src",
+      fileCount: 2,
+    });
+    assert.equal(
+      overview.rootEntries.some((item) => item.name === ".hidden"),
+      false,
+    );
+    assert.equal(JSON.stringify(overview).includes(workspace), false);
+    const limited = await invokeExtensionCommand(
+      "user",
+      "workspace-info-ext",
+      "ws.limited",
+    );
+    assert.equal(limited.rootEntries.length, 1);
+    assert.equal(limited.rootEntriesTruncated, true);
+    const entry = await invokeExtensionCommand(
+      "user",
+      "workspace-info-ext",
+      "ws.entry",
+    );
+    assert.equal(entry.kind, "file");
+    assert.equal(entry.relativePath, "src/a.ts");
+    assert.equal(entry.size, 13);
+    assert.equal(typeof entry.mtimeMs, "number");
+    const directory = await invokeExtensionCommand(
+      "user",
+      "workspace-info-ext",
+      "ws.dir",
+    );
+    assert.equal(directory.kind, "directory");
+    assert.equal(directory.size, null);
+    assert.equal(
+      await invokeExtensionCommand("user", "workspace-info-ext", "ws.missing"),
+      null,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "workspace-info-ext", "ws.link"),
+      null,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "workspace-info-ext", "ws.outside"),
+      /相対パス/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "workspace-info-ext", "ws.badLimit"),
+      /上限は1〜200件/,
+    );
+  } finally {
+    stopExtension("user", "workspace-info-ext");
+  }
+});
+
+test("workbench workspace is capability gated and fail closed", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noworkspace-ext",
+    version: "1.0.0",
+    apiVersion: "^1.20.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nows.info", title: "Info" },
+        { command: "nows.ok", title: "OK" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const code = `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nows.info", async () =>
+         touwa.workspace.getInfo());
+       touwa.commands.registerCommand("nows.ok", async () => "ok");
+     };`;
+  const dir = writeExtension(base, manifest, code);
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "noworkspace-ext",
+    "1.27.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 92,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "noworkspace-ext", "nows.info"),
+      /workbench\.workspace/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "noworkspace-ext", "nows.ok"),
+      "ok",
+    );
+  } finally {
+    stopExtension("user", "noworkspace-ext");
+  }
+
+  // 💡 権限があっても所有ウィンドウへの経路が無ければ使えない。
+  const gated = {
+    ...manifest,
+    name: "gatedworkspace-ext",
+    capabilities: ["commands", "workbench.workspace"],
+  };
+  const gatedDir = writeExtension(base, gated, code);
+  const gatedInfo = parseExtensionManifest(
+    JSON.stringify(gated),
+    "user",
+    "gatedworkspace-ext",
+    "1.27.0",
+  );
+  await startExtension({
+    info: gatedInfo,
+    extensionDir: gatedDir,
+    workspaceRoot: base,
+    ownerId: 93,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "gatedworkspace-ext", "nows.info"),
+      /利用できません/,
+    );
+  } finally {
+    stopExtension("user", "gatedworkspace-ext");
   }
 });

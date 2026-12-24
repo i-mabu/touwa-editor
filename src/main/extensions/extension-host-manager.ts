@@ -20,7 +20,9 @@ import {
   assertWorkspacePath,
 } from "../workspace/path-security.ts";
 import {
+  listWorkspace,
   listWorkspaceFiles,
+  listWorkspaceFilesWithTruncation,
   readWorkspaceFile,
   searchWorkspace,
   writeWorkspaceFile,
@@ -808,6 +810,32 @@ export type ExtensionProblemCounts = {
   bySource: { source: string; count: number }[];
 };
 
+/** 💡 ワークスペース内の項目1件。本文と絶対パスは含めない。 */
+export type ExtensionWorkspaceEntry = {
+  name: string;
+  relativePath: string;
+  kind: "file" | "directory";
+  size: number | null;
+  mtimeMs: number | null;
+};
+
+/**
+ * 💡 ワークスペースの概要。フォルダー名と相対パスだけを返し、
+ * 💡 絶対パス・本文・隠しファイルは含めない。参照のみ。
+ */
+export type ExtensionWorkspaceInfo = {
+  name: string;
+  rootEntries: ExtensionWorkspaceEntry[];
+  rootEntriesTruncated: boolean;
+  rootFileCount: number;
+  rootDirectoryCount: number;
+  fileCount: number;
+  filesTruncated: boolean;
+  maxDepth: number;
+  extensions: { extension: string; count: number }[];
+  topLevelDirectories: { name: string; fileCount: number }[];
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1187,6 +1215,11 @@ const MAX_PROBLEMS_RETURNED = 500;
 const MAX_PROBLEM_MESSAGE_CHARS = 512;
 const MAX_PROBLEM_SOURCE_CHARS = 64;
 const MAX_PROBLEM_CODE_CHARS = 64;
+const MAX_WORKSPACE_NAME_CHARS = 256;
+const MAX_WORKSPACE_ROOT_ENTRIES = 200;
+const DEFAULT_WORKSPACE_ROOT_ENTRIES = 100;
+const MAX_WORKSPACE_EXTENSIONS = 50;
+const MAX_WORKSPACE_TOP_DIRECTORIES = 50;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -4353,7 +4386,8 @@ function requireWorkbenchOperation(
     | "workbench.debug"
     | "workbench.git"
     | "workbench.search"
-    | "workbench.problems",
+    | "workbench.problems"
+    | "workbench.workspace",
 ): string {
   requireCapability(entry, capability);
   const workspaceRoot = requireWorkspaceRoot(entry);
@@ -5071,6 +5105,174 @@ async function getWorkbenchProblemCounts(
       .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source))
       .slice(0, 50),
   };
+}
+
+/** 💡 ワークスペース項目の大きさ・更新時刻を返せる形へ整える。 */
+function asWorkspaceEntry(raw: {
+  name: string;
+  relativePath: string;
+  kind: "file" | "directory";
+  size?: number;
+  mtimeMs?: number;
+}): ExtensionWorkspaceEntry | null {
+  if (!isWorkspaceRelativePath(raw.relativePath)) return null;
+  const name = sanitizeStatusBarText(
+    raw.name,
+    MAX_WORKSPACE_NAME_CHARS,
+  ).trim();
+  if (name === "") return null;
+  const numberOrNull = (value: number | undefined): number | null =>
+    value !== undefined && Number.isFinite(value) && value >= 0
+      ? Math.floor(value)
+      : null;
+  return {
+    name,
+    relativePath: raw.relativePath,
+    kind: raw.kind,
+    size: raw.kind === "file" ? numberOrNull(raw.size) : null,
+    mtimeMs: numberOrNull(raw.mtimeMs),
+  };
+}
+
+/**
+ * 💡 ワークスペースの概要を参照する。既存の一覧経路（境界検証・
+ * 💡 除外規則・件数上限）を通し、絶対パスと本文は返さない。
+ * 💡 深さはルート直下のファイルを0として数える。
+ */
+async function getWorkbenchWorkspaceInfo(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionWorkspaceInfo> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.workspace",
+  );
+  let maxEntries = DEFAULT_WORKSPACE_ROOT_ENTRIES;
+  if (args.maxEntries !== undefined && args.maxEntries !== null) {
+    if (
+      typeof args.maxEntries !== "number" ||
+      !Number.isInteger(args.maxEntries) ||
+      args.maxEntries < 1 ||
+      args.maxEntries > MAX_WORKSPACE_ROOT_ENTRIES
+    ) {
+      throw new Error(
+        `ルート項目の上限は1〜${MAX_WORKSPACE_ROOT_ENTRIES}件で指定してください。`,
+      );
+    }
+    maxEntries = args.maxEntries;
+  }
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const rootEntriesAll = (await listWorkspace(workspaceRoot))
+    .map((item) => asWorkspaceEntry(item))
+    .filter((item): item is ExtensionWorkspaceEntry => item !== null);
+  const { files, truncated } =
+    await listWorkspaceFilesWithTruncation(workspaceRoot);
+  const extensionCounts = new Map<string, number>();
+  const directoryCounts = new Map<string, number>();
+  let maxDepth = 0;
+  for (const file of files) {
+    if (!isWorkspaceRelativePath(file)) continue;
+    const segments = file.split("/");
+    maxDepth = Math.max(maxDepth, segments.length - 1);
+    if (segments.length > 1) {
+      const top = sanitizeStatusBarText(
+        segments[0],
+        MAX_WORKSPACE_NAME_CHARS,
+      ).trim();
+      if (top !== "") {
+        directoryCounts.set(top, (directoryCounts.get(top) ?? 0) + 1);
+      }
+    }
+    const base = segments[segments.length - 1];
+    const dot = base.lastIndexOf(".");
+    const rawExtension =
+      dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+    const extension = /^[a-z0-9][a-z0-9._+-]{0,63}$/.test(rawExtension)
+      ? rawExtension
+      : "";
+    extensionCounts.set(
+      extension,
+      (extensionCounts.get(extension) ?? 0) + 1,
+    );
+  }
+  const byCountThenName = (
+    a: { count: number },
+    b: { count: number },
+  ): number => b.count - a.count;
+  return {
+    name: sanitizeStatusBarText(
+      path.basename(path.resolve(workspaceRoot)),
+      MAX_WORKSPACE_NAME_CHARS,
+    ).trim(),
+    rootEntries: rootEntriesAll.slice(0, maxEntries),
+    rootEntriesTruncated: rootEntriesAll.length > maxEntries,
+    rootFileCount: rootEntriesAll.filter((item) => item.kind === "file")
+      .length,
+    rootDirectoryCount: rootEntriesAll.filter(
+      (item) => item.kind === "directory",
+    ).length,
+    fileCount: files.length,
+    filesTruncated: truncated,
+    maxDepth,
+    extensions: [...extensionCounts.entries()]
+      .map(([extension, count]) => ({ extension, count }))
+      .sort(
+        (a, b) =>
+          byCountThenName(a, b) || a.extension.localeCompare(b.extension),
+      )
+      .slice(0, MAX_WORKSPACE_EXTENSIONS),
+    topLevelDirectories: [...directoryCounts.entries()]
+      .map(([name, fileCount]) => ({ name, fileCount }))
+      .sort(
+        (a, b) =>
+          b.fileCount - a.fileCount || a.name.localeCompare(b.name),
+      )
+      .slice(0, MAX_WORKSPACE_TOP_DIRECTORIES),
+  };
+}
+
+/**
+ * 💡 ワークスペース内の項目1件を参照する。存在しない・ワークスペース
+ * 💡 外を指す場合は区別せず null を返し、外の有無を漏らさない。
+ */
+async function getWorkbenchWorkspaceEntry(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionWorkspaceEntry | null> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.workspace",
+  );
+  if (!isWorkspaceRelativePath(args.relativePath)) {
+    throw new Error(
+      "項目のパスはワークスペース内の相対パスで指定してください。",
+    );
+  }
+  const relativePath = args.relativePath;
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  let absolute: string;
+  try {
+    absolute = await assertExistingWorkspacePath(
+      workspaceRoot,
+      relativePath,
+    );
+  } catch {
+    return null;
+  }
+  let info;
+  try {
+    info = await stat(absolute);
+  } catch {
+    return null;
+  }
+  if (!info.isFile() && !info.isDirectory()) return null;
+  return asWorkspaceEntry({
+    name: relativePath.split("/").pop() ?? "",
+    relativePath,
+    kind: info.isDirectory() ? "directory" : "file",
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+  });
 }
 
 async function handleApiCall(
@@ -6369,6 +6571,12 @@ async function handleApiCall(
     }
     case "workbench.getProblemCounts": {
       return getWorkbenchProblemCounts(entry);
+    }
+    case "workbench.getWorkspaceInfo": {
+      return getWorkbenchWorkspaceInfo(entry, args);
+    }
+    case "workbench.getWorkspaceEntry": {
+      return getWorkbenchWorkspaceEntry(entry, args);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

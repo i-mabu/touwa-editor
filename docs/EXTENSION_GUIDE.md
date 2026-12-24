@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.19.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.20.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -78,6 +78,7 @@ extensions/
 - `workbench.git` 権限（拡張API 1.18.0）では `const status = await touwa.git.getStatus()` でブランチと変更一覧（最大200件）を、`const { commits } = await touwa.git.getLog(20)` で履歴（最大50件）を取得できます。参照のみで、ステージ・コミット・プッシュなどはできません
 - `workbench.search` 権限（拡張API 1.19.0）では `const { matches } = await touwa.search.search("needle", { wholeWord: true, excludePattern: "**/*.log" })` でワークスペース検索を実行し、`await touwa.search.findFiles("src/**/*.ts")` でファイル名検索ができます。置換はできません
 - `workbench.problems` 権限（拡張API 1.19.0）では `const { problems } = await touwa.problems.getAll({ severity: "error" })` で所有ウィンドウの問題一覧を、`await touwa.problems.getCounts()` で重要度別・発生元別の件数を取得できます。参照のみで、変更はできません
+- `workbench.workspace` 権限（拡張API 1.20.0）では `const info = await touwa.workspace.getInfo()` でワークスペースの概要（フォルダー名、ルート項目、ファイル数、最大の深さ、拡張子別・最上位フォルダー別の件数）を、`await touwa.workspace.getEntry("src/main.ts")` で項目1件の情報（種類・大きさ・更新時刻）を取得できます。絶対パスと本文は返らず、参照のみです
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

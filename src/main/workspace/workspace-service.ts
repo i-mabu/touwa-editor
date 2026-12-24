@@ -226,6 +226,16 @@ export async function listWorkspaceFiles(root: string): Promise<string[]> {
   return files;
 }
 
+/**
+ * 💡 ワークスペース内のファイル一覧と、上限で切れたかどうかを返す。
+ * 💡 除外規則（隠しファイル・依存フォルダー等）は一覧・検索と共通。
+ */
+export async function listWorkspaceFilesWithTruncation(
+  root: string,
+): Promise<{ files: string[]; truncated: boolean }> {
+  return walkFiles(root, MAX_SEARCH_FILES);
+}
+
 // 📖 Reading and writing
 
 export async function readWorkspaceFile(

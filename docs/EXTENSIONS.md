@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.19.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.20.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -74,7 +74,7 @@
 
 ## 権限（capabilities）
 
-既知の権限は以下の36個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0、`tabs` は拡張API 1.15.0、`workbench.commands` と `workbench.settings` は拡張API 1.16.0、`workbench.terminals` と `workbench.tasks` は拡張API 1.17.0、`workbench.debug` と `workbench.git` は拡張API 1.18.0、`workbench.search` と `workbench.problems` は拡張API 1.19.0 で導入されました。
+既知の権限は以下の37個です。最初の6つは拡張API 1.0.0、`workspace.events` と `statusbar` は拡張API 1.1.0、`quickpick` は拡張API 1.2.0、`inputbox` と `progress` は拡張API 1.3.0、`output` は拡張API 1.4.0、`treeview` は拡張API 1.5.0、`webview` は拡張API 1.6.0、`configuration` と `secrets` は拡張API 1.7.0、`diagnostics` は拡張API 1.8.0、`workspace.watch` と `workspace.search` は拡張API 1.9.0、`languages` は拡張API 1.10.0、`tasks` と `debug.configurations` は拡張API 1.11.0、`snippets` と `keybindings` は拡張API 1.12.0、`themes` と `icons` は拡張API 1.13.0、`editor` は拡張API 1.14.0、`tabs` は拡張API 1.15.0、`workbench.commands` と `workbench.settings` は拡張API 1.16.0、`workbench.terminals` と `workbench.tasks` は拡張API 1.17.0、`workbench.debug` と `workbench.git` は拡張API 1.18.0、`workbench.search` と `workbench.problems` は拡張API 1.19.0、`workbench.workspace` は拡張API 1.20.0 で導入されました。
 
 - `commands`
 - `workspace.read`
@@ -112,6 +112,7 @@
 - `workbench.git`
 - `workbench.search`
 - `workbench.problems`
+- `workbench.workspace`
 
 既知のものは「権限:」として、未知のものは「未知の権限」として警告表示されます。宣言順は保持されます。未知の権限を宣言する拡張は有効化できません。宣言した権限の範囲内でのみAPIが使え、判定はホスト側と Main 側の両方で行います。
 
@@ -184,6 +185,8 @@ exports.deactivate = () => {};
 | `touwa.search.findFiles(pattern, maxResults?)` | `workbench.search` | ファイル名を glob（`*` / `**` / `?` のみ）で検索し `{ files, truncated }` を返す。最大500件 |
 | `touwa.problems.getAll(options?)` | `workbench.problems` | 所有ウィンドウの問題（tsc・言語サーバー・同じ所有ウィンドウの拡張の診断）`{ problems, truncated, total }` を重要度順に返す。各項目は `{ relativePath, line, column, endLine, endColumn, severity, message, source, code }`。options は `severity` / `source` / `relativePath` / `maxResults`（最大500件）。参照のみで、絶対パス・不正な位置は落とす |
 | `touwa.problems.getCounts()` | `workbench.problems` | 問題の件数 `{ total, bySeverity, bySource }` を返す。操作は拡張ごとに10秒100回まで |
+| `touwa.workspace.getInfo(options?)` | `workbench.workspace` | ワークスペースの概要 `{ name, rootEntries, rootEntriesTruncated, rootFileCount, rootDirectoryCount, fileCount, filesTruncated, maxDepth, extensions, topLevelDirectories }` を返す。`rootEntries` の各項目は `{ name, relativePath, kind, size, mtimeMs }` で既定100件・最大200件（`maxEntries`）。`extensions` は拡張子なしを空文字として件数順に最大50件、`topLevelDirectories` は最大50件、`maxDepth` はルート直下を0とする。絶対パス・本文・隠しファイルは含めず、ファイル集計は除外フォルダーを除き走査上限2000件で `filesTruncated` が立つ。参照のみ |
+| `touwa.workspace.getEntry(relativePath)` | `workbench.workspace` | ワークスペース内の項目1件 `{ name, relativePath, kind, size, mtimeMs }` を返す。存在しない・ワークスペース外（シンボリックリンク経由を含む）を指す場合は区別せず `null`。操作は拡張ごとに10秒100回まで |
 | `touwa.workspace.readFile(relativePath)` | `workspace.read` | ワークスペース内のファイルを読む（境界検証つき） |
 | `touwa.workspace.listFiles()` | `workspace.read` | ワークスペース内のファイル一覧 |
 | `touwa.workspace.writeFile(relativePath, content)` | `workspace.write` | ワークスペース内のファイルへ書く（境界検証つき、200万文字まで） |

@@ -1527,6 +1527,20 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         requireCapability("workspace.read");
         return callApi("workspace.listFiles", {});
       },
+      getInfo: (options) => {
+        requireCapability("workbench.workspace");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getWorkspaceInfo", {
+          maxEntries: opts.maxEntries,
+        });
+      },
+      getEntry: (relativePath) => {
+        requireCapability("workbench.workspace");
+        return callApi("workbench.getWorkspaceEntry", {
+          relativePath: String(relativePath ?? ""),
+        });
+      },
       onDidSaveTextDocument: (handler) =>
         subscribeEvent("didSaveTextDocument", handler),
       onDidChangeFiles: (handler) =>
