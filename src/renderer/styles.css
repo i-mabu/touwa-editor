@@ -774,6 +774,38 @@ button.problem-row:hover:not(:disabled) {
   margin: 6px 0;
 }
 
+.extension-tree {
+  margin: 6px 0;
+}
+
+.extension-tree-items {
+  list-style: none;
+  margin: 0;
+  padding-left: 14px;
+}
+
+.extension-tree > .extension-tree-items {
+  padding-left: 0;
+}
+
+.extension-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.extension-tree-toggle {
+  display: inline-block;
+  width: 16px;
+  padding: 0;
+  text-align: center;
+}
+
+button.extension-tree-label {
+  padding: 0;
+  text-align: left;
+}
+
 .extension-notification {
   border: 1px solid var(--touwa-border);
   border-radius: 6px;

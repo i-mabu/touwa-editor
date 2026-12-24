@@ -10,6 +10,9 @@ import type {
   ExtensionNotification,
   ExtensionOutputChange,
   ExtensionOutputChannel,
+  ExtensionTreeItem,
+  ExtensionTreeView,
+  ExtensionTreeViewChange,
   ExtensionsListResult,
 } from "./types.ts";
 
@@ -35,7 +38,88 @@ type ExtensionsPanelProps = {
   onOutputChange: (
     callback: (event: ExtensionOutputChange) => void,
   ) => () => void;
+  onTreeViewChange: (
+    callback: (event: ExtensionTreeViewChange) => void,
+  ) => () => void;
+  onRunTreeItem: (
+    scope: "user" | "workspace",
+    id: string,
+    viewId: string,
+    itemId: string,
+  ) => Promise<unknown>;
 };
+
+// 💡 ツリー項目を再帰表示する。開閉は画面側だけの状態で、
+// 💡 クリックで実行できるのは項目に結び付いた宣言済みコマンドだけ。
+function ExtensionTreeItems({
+  items,
+  depth,
+  expandedKeys,
+  onToggle,
+  onRun,
+}: {
+  items: ExtensionTreeItem[];
+  depth: number;
+  expandedKeys: ReadonlySet<string>;
+  onToggle: (key: string, expanded: boolean) => void;
+  onRun: (item: ExtensionTreeItem) => void;
+}) {
+  return (
+    <ul className="extension-tree-items">
+      {items.map((item) => {
+        const key = `${depth}:${item.id}`;
+        const expanded = expandedKeys.has(key)
+          ? !item.expanded
+          : item.expanded;
+        return (
+          <li key={item.id} className="extension-tree-item">
+            <span className="extension-tree-row">
+              {item.children.length > 0 ? (
+                <button
+                  className="extension-tree-toggle"
+                  aria-expanded={expanded}
+                  onClick={() => onToggle(key, expanded)}
+                >
+                  {expanded ? "▾" : "▸"}
+                </button>
+              ) : (
+                <span className="extension-tree-toggle" />
+              )}
+              {item.command !== null ? (
+                <button
+                  className="extension-tree-label"
+                  title={item.tooltip || item.command}
+                  onClick={() => onRun(item)}
+                >
+                  {item.label}
+                </button>
+              ) : (
+                <span
+                  className="extension-tree-label"
+                  title={item.tooltip || undefined}
+                >
+                  {item.label}
+                </span>
+              )}
+              {item.description && (
+                <span className="muted">{item.description}</span>
+              )}
+            </span>
+            {expanded && item.children.length > 0 && (
+              <ExtensionTreeItems
+                items={item.children}
+                depth={depth + 1}
+                expandedKeys={expandedKeys}
+                onToggle={onToggle}
+                onRun={onRun}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -62,6 +146,8 @@ export function ExtensionsPanel({
   onNotification,
   onNotificationResult,
   onOutputChange,
+  onTreeViewChange,
+  onRunTreeItem,
 }: ExtensionsPanelProps) {
   const [result, setResult] = useState<ExtensionsListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +156,12 @@ export function ExtensionsPanel({
   >([]);
   const [outputByExtension, setOutputByExtension] = useState<
     Record<string, ExtensionOutputChannel[]>
+  >({});
+  const [treeViewsByExtension, setTreeViewsByExtension] = useState<
+    Record<string, ExtensionTreeView[]>
+  >({});
+  const [treeToggledKeys, setTreeToggledKeys] = useState<
+    Record<string, ReadonlySet<string>>
   >({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const startedRef = useRef(false);
@@ -108,6 +200,47 @@ export function ExtensionsPanel({
       }),
     [onOutputChange],
   );
+
+  useEffect(
+    () =>
+      onTreeViewChange((event) => {
+        setTreeViewsByExtension((current) => ({
+          ...current,
+          [`${event.scope}:${event.extensionId}`]: event.views,
+        }));
+      }),
+    [onTreeViewChange],
+  );
+
+  // 💡 ツリー項目のクリックは Main 側で宣言済みコマンドだけを実行する。
+  const runTreeItem = async (
+    scope: "user" | "workspace",
+    id: string,
+    viewId: string,
+    item: ExtensionTreeItem,
+  ): Promise<void> => {
+    setError(null);
+    try {
+      const value = await onRunTreeItem(scope, id, viewId, item.id);
+      if (value !== null && value !== undefined) {
+        setNotifications((current) =>
+          [
+            {
+              id: 0,
+              extensionId: id,
+              scope,
+              severity: "information" as const,
+              message: String(value),
+              actions: [],
+            },
+            ...current,
+          ].slice(0, 20),
+        );
+      }
+    } catch (runError) {
+      setError(errorMessage(runError));
+    }
+  };
 
   // 💡 通知ボタンは Main 側で宣言済みコマンドだけを実行する。
   const answerNotification = async (
@@ -327,6 +460,46 @@ export function ExtensionsPanel({
                 <pre className="extension-logs">{channel.text}</pre>
               </div>
             ))}
+          {(
+            treeViewsByExtension[`${extension.scope}:${extension.id}`] ??
+            extension.host.treeViews
+          )
+            .filter((view) => view.visible)
+            .map((view) => {
+              const viewKey = `${extension.scope}:${extension.id}:${view.id}`;
+              return (
+                <div key={view.id} className="extension-tree">
+                  <p className="muted">ツリー: {view.title}</p>
+                  {view.items.length === 0 ? (
+                    <p className="empty-note">項目はありません</p>
+                  ) : (
+                    <ExtensionTreeItems
+                      items={view.items}
+                      depth={0}
+                      expandedKeys={
+                        treeToggledKeys[viewKey] ?? new Set<string>()
+                      }
+                      onToggle={(key) =>
+                        setTreeToggledKeys((current) => {
+                          const next = new Set(current[viewKey] ?? []);
+                          if (next.has(key)) next.delete(key);
+                          else next.add(key);
+                          return { ...current, [viewKey]: next };
+                        })
+                      }
+                      onRun={(item) =>
+                        void runTreeItem(
+                          extension.scope,
+                          extension.id,
+                          view.id,
+                          item,
+                        )
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}

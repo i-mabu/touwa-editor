@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.4.0");
+  assert.equal(EXTENSION_API_VERSION, "1.5.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -179,6 +179,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "inputbox",
       "progress",
       "output",
+      "treeview",
     ],
   );
   assert.deepEqual(
@@ -204,6 +205,12 @@ test("extension API version is independent and capabilities are catalogued", () 
       (capability) => capability.since === "1.4.0",
     ).map((capability) => capability.id),
     ["output"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.5.0",
+    ).map((capability) => capability.id),
+    ["treeview"],
   );
 });
 
@@ -239,7 +246,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.4\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.5\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -441,6 +448,7 @@ import {
   extensionStartBlocker,
   invokeExtensionCommand,
   invokeStatusBarItem,
+  invokeTreeItem,
   loadEnabledExtensions,
   resolveInputBox,
   resolveNotification,
@@ -1582,5 +1590,201 @@ test("output channel and notification actions are capability gated", async () =>
     );
   } finally {
     stopExtension("user", "nooutput-ext");
+  }
+});
+
+test("tree view items run declared commands with stored args", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "tree-ext",
+    version: "1.0.0",
+    apiVersion: "^1.5.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "tree.open", title: "Open" },
+        { command: "tree.build", title: "Build" },
+        { command: "tree.bad", title: "Bad" },
+        { command: "tree.tooDeep", title: "Deep" },
+        { command: "tree.tooMany", title: "Many" },
+      ],
+    },
+    capabilities: ["commands", "treeview"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = async () => {
+       touwa.commands.registerCommand("tree.open", async (value) => {
+         return "opened:" + value;
+       });
+       touwa.commands.registerCommand("tree.build", async () => {
+         const view = await touwa.window.createTreeView({
+           title: "項目",
+           items: [
+             {
+               label: "親",
+               description: "説明",
+               expanded: true,
+               children: [
+                 {
+                   label: "子",
+                   tooltip: "開く",
+                   command: "tree.open",
+                   commandArgs: ["note.txt"],
+                 },
+                 { label: "表示だけ" },
+               ],
+             },
+           ],
+         });
+         await view.update([
+           { label: "更新後", command: "tree.open", commandArgs: [42] },
+         ]);
+         view.title = "更新済み";
+         const other = await touwa.window.createTreeView({
+           title: "別",
+           items: [],
+         });
+         await other.hide();
+         await other.dispose();
+         let disposedError = "";
+         try {
+           await other.update([]);
+         } catch (error) {
+           disposedError = String(error);
+         }
+         return view.title + ":" + disposedError;
+       });
+       touwa.commands.registerCommand("tree.bad", async () => {
+         await touwa.window.createTreeView({
+           title: "悪意",
+           items: [{ label: "x", command: "tree.undeclared" }],
+         });
+         return "shown";
+       });
+       touwa.commands.registerCommand("tree.tooDeep", async () => {
+         let item = { label: "leaf" };
+         for (let depth = 0; depth < 9; depth += 1) {
+           item = { label: "node", children: [item] };
+         }
+         await touwa.window.createTreeView({ items: [item] });
+         return "shown";
+       });
+       touwa.commands.registerCommand("tree.tooMany", async () => {
+         await touwa.window.createTreeView({
+           items: Array.from({ length: 501 }, (_, index) => ({
+             label: "item" + index,
+           })),
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "tree-ext",
+    "1.12.0",
+  );
+  const snapshots = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 31,
+    onNotification: () => {},
+    onTreeViewChange: (change) => snapshots.push(change),
+  });
+  try {
+    const built = await invokeExtensionCommand(
+      "user",
+      "tree-ext",
+      "tree.build",
+    );
+    assert.match(built, /^更新済み:.*破棄済み/);
+    const views = snapshots.at(-1).views;
+    assert.equal(views.length, 1);
+    assert.equal(views[0].title, "更新済み");
+    assert.equal(views[0].items[0].label, "更新後");
+    assert.equal(views[0].items[0].command, "tree.open");
+    // 💡 commandArgs は所有ウィンドウへ渡さない。
+    assert.equal("commandArgs" in views[0].items[0], false);
+
+    const viewId = views[0].id;
+    const itemId = views[0].items[0].id;
+    await assert.rejects(
+      invokeTreeItem(99, "user", "tree-ext", viewId, itemId),
+      /起動していません/,
+    );
+    assert.equal(
+      await invokeTreeItem(31, "user", "tree-ext", viewId, itemId),
+      "opened:42",
+    );
+
+    // 💡 宣言外コマンド・深さ超過・項目数超過は拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "tree-ext", "tree.bad"),
+      /宣言済み/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "tree-ext", "tree.tooDeep"),
+      /深さ/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "tree-ext", "tree.tooMany"),
+      /項目は最大/,
+    );
+  } finally {
+    stopExtension("user", "tree-ext");
+  }
+  // 💡 無効化でツリービューは消える。
+  assert.deepEqual(snapshots.at(-1).views, []);
+});
+
+test("tree view is capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "notree-ext",
+    version: "1.0.0",
+    apiVersion: "^1.5.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "notree.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("notree.build", async () => {
+         await touwa.window.createTreeView({ items: [{ label: "x" }] });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "notree-ext",
+    "1.12.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 32,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "notree-ext", "notree.build"),
+      /treeview/,
+    );
+  } finally {
+    stopExtension("user", "notree-ext");
   }
 });

@@ -33,6 +33,7 @@ import {
   extensionKey,
   invokeExtensionCommand,
   invokeStatusBarItem,
+  invokeTreeItem,
   cancelProgress,
   resolveInputBox,
   resolveNotification,
@@ -51,6 +52,7 @@ import {
   type ExtensionProgressItem,
   type ExtensionQuickPickRequest,
   type ExtensionStatusBarChange,
+  type ExtensionTreeViewChange,
 } from "../extensions/extension-host-manager.ts";
 import {
   scanExtensions,
@@ -587,6 +589,11 @@ export function registerIpc(options: { userDataPath: string }): void {
           sender.send("extensions:output", change);
         }
       },
+      onTreeViewChange: (change: ExtensionTreeViewChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:treeView", change);
+        }
+      },
       services: extensionServices(sender),
     };
   }
@@ -704,6 +711,35 @@ export function registerIpc(options: { userDataPath: string }): void {
       }
       // 💡 実行できるのは項目に結び付いた宣言済みコマンドだけ。
       return invokeStatusBarItem(event.sender.id, ref.scope, ref.id, itemId);
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:runTreeItem",
+    async (
+      event,
+      scope: unknown,
+      id: unknown,
+      viewId: unknown,
+      itemId: unknown,
+    ) => {
+      const ref = asExtensionRef(scope, id);
+      if (
+        typeof viewId !== "string" ||
+        viewId.length > 64 ||
+        typeof itemId !== "string" ||
+        itemId.length > 64
+      ) {
+        throw new Error("Invalid tree view item.");
+      }
+      // 💡 実行できるのは項目に結び付いた宣言済みコマンドだけ。
+      return invokeTreeItem(
+        event.sender.id,
+        ref.scope,
+        ref.id,
+        viewId,
+        itemId,
+      );
     },
   );
 

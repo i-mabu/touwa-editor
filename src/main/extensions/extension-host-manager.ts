@@ -148,6 +148,42 @@ export type ExtensionOutputChange = {
   channels: ExtensionOutputChannel[];
 };
 
+/** 💡 ツリービューの項目。commandArgs は Main 側だけに保持する。 */
+export type ExtensionTreeItem = {
+  id: string;
+  label: string;
+  description: string;
+  tooltip: string;
+  expanded: boolean;
+  // 💡 クリックで実行するコマンド。マニフェスト宣言済みのものだけ。
+  command: string | null;
+  children: ExtensionTreeItem[];
+};
+
+type StoredExtensionTreeItem = ExtensionTreeItem & {
+  commandArgs: (string | number | boolean | null)[];
+  children: StoredExtensionTreeItem[];
+};
+
+/** 💡 拡張ごとのツリービュー。項目は上限内で検証済みのものだけ。 */
+export type ExtensionTreeView = {
+  id: string;
+  title: string;
+  visible: boolean;
+  items: ExtensionTreeItem[];
+};
+
+type StoredExtensionTreeView = Omit<ExtensionTreeView, "items"> & {
+  items: StoredExtensionTreeItem[];
+};
+
+/** 💡 ツリービューの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionTreeViewChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  views: ExtensionTreeView[];
+};
+
 /** 💡 通知のボタン。実行できるのはマニフェスト宣言済みコマンドだけ。 */
 export type ExtensionNotificationAction = {
   title: string;
@@ -164,6 +200,7 @@ export type ExtensionHostState = {
   statusBarItems: ExtensionStatusBarItem[];
   progressItems: ExtensionProgressItem[];
   outputChannels: ExtensionOutputChannel[];
+  treeViews: ExtensionTreeView[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -194,6 +231,8 @@ type RunningExtension = {
   nextStatusBarId: number;
   outputChannels: Map<string, ExtensionOutputChannel>;
   nextOutputId: number;
+  treeViews: Map<string, StoredExtensionTreeView>;
+  nextTreeViewId: number;
   services: ExtensionHostServices | null;
   logs: string[];
   error: string | null;
@@ -213,6 +252,7 @@ type RunningExtension = {
   onInputBox: ((request: ExtensionInputBoxRequest | null) => void) | null;
   onProgress: ((items: ExtensionProgressItem[]) => void) | null;
   onOutputChange: (change: ExtensionOutputChange) => void;
+  onTreeViewChange: (change: ExtensionTreeViewChange) => void;
   pendingNotifications: Map<
     number,
     {
@@ -279,6 +319,15 @@ const MAX_NOTIFICATION_ACTIONS = 4;
 const MAX_NOTIFICATION_ACTION_TITLE_CHARS = 64;
 const MAX_PENDING_NOTIFICATIONS_PER_EXTENSION = 4;
 const NOTIFICATION_TIMEOUT_MS = 120_000;
+const MAX_TREE_VIEWS_PER_EXTENSION = 4;
+const MAX_TREE_TITLE_CHARS = 64;
+const MAX_TREE_ITEMS = 500;
+const MAX_TREE_DEPTH = 8;
+const MAX_TREE_LABEL_CHARS = 128;
+const MAX_TREE_DESCRIPTION_CHARS = 256;
+const MAX_TREE_TOOLTIP_CHARS = 256;
+const MAX_TREE_COMMAND_ARGS = 8;
+const MAX_TREE_COMMAND_ARG_CHARS = 1024;
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
@@ -556,6 +605,169 @@ function trimOutputText(text: string): string {
   return newline === -1 ? cut : cut.slice(newline + 1);
 }
 
+
+/** 💡 自分が作成したツリービューだけを操作できるようにする。 */
+function requireOwnedTreeView(
+  entry: RunningExtension,
+  id: unknown,
+): StoredExtensionTreeView {
+  const view = typeof id === "string" ? entry.treeViews.get(id) : undefined;
+  if (view === undefined) {
+    throw new Error("この拡張が作成したツリービューではありません。");
+  }
+  return view;
+}
+
+/** 💡 commandArgs を落とした表示用ツリー項目へ変換する。 */
+function publicTreeItem(item: StoredExtensionTreeItem): ExtensionTreeItem {
+  return {
+    id: item.id,
+    label: item.label,
+    description: item.description,
+    tooltip: item.tooltip,
+    expanded: item.expanded,
+    command: item.command,
+    children: item.children.map(publicTreeItem),
+  };
+}
+
+function publicTreeView(view: StoredExtensionTreeView): ExtensionTreeView {
+  return {
+    id: view.id,
+    title: view.title,
+    visible: view.visible,
+    items: view.items.map(publicTreeItem),
+  };
+}
+
+/** 💡 ツリービューの現在形を所有ウィンドウへ知らせる。 */
+function notifyTreeViewChange(entry: RunningExtension): void {
+  try {
+    entry.onTreeViewChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      views: [...entry.treeViews.values()].map(publicTreeView),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/**
+ * 💡 ツリー項目を再帰的に検証する。項目数・深さ・文字数に上限を設け、
+ * 💡 クリックで実行できるのは宣言済みコマンドだけにする。
+ */
+function asTreeItems(
+  entry: RunningExtension,
+  value: unknown,
+): StoredExtensionTreeItem[] {
+  if (!Array.isArray(value)) {
+    throw new Error("ツリービューの項目は配列で指定してください。");
+  }
+  let count = 0;
+  let nextId = 1;
+  const convert = (
+    items: unknown[],
+    depth: number,
+  ): StoredExtensionTreeItem[] => {
+    if (depth > MAX_TREE_DEPTH) {
+      throw new Error(
+        `ツリービューの深さは最大 ${MAX_TREE_DEPTH} 段までです。`,
+      );
+    }
+    return items.map((item) => {
+      count += 1;
+      if (count > MAX_TREE_ITEMS) {
+        throw new Error(
+          `ツリービューの項目は最大 ${MAX_TREE_ITEMS} 件までです。`,
+        );
+      }
+      if (typeof item !== "object" || item === null) {
+        throw new Error("ツリービューの項目には label が必要です。");
+      }
+      const record = item as Record<string, unknown>;
+      if (typeof record.label !== "string") {
+        throw new Error("ツリービューの項目には label が必要です。");
+      }
+      const label = sanitizeStatusBarText(
+        record.label,
+        MAX_TREE_LABEL_CHARS,
+      ).trim();
+      if (label === "") {
+        throw new Error("ツリービューの項目には label が必要です。");
+      }
+      if (
+        record.expanded !== undefined &&
+        typeof record.expanded !== "boolean"
+      ) {
+        throw new Error("ツリービュー項目の expanded が不正です。");
+      }
+      const command =
+        record.command === undefined ||
+        record.command === null ||
+        record.command === ""
+          ? null
+          : asDeclaredCommand(entry, record.command, "ツリービュー項目");
+      const rawArgs = record.commandArgs ?? [];
+      if (
+        !Array.isArray(rawArgs) ||
+        rawArgs.length > MAX_TREE_COMMAND_ARGS ||
+        rawArgs.some(
+          (arg) =>
+            arg !== null &&
+            typeof arg !== "boolean" &&
+            typeof arg !== "number" &&
+            typeof arg !== "string",
+        ) ||
+        rawArgs.some(
+          (arg) =>
+            (typeof arg === "string" &&
+              arg.length > MAX_TREE_COMMAND_ARG_CHARS) ||
+            (typeof arg === "number" && !Number.isFinite(arg)),
+        )
+      ) {
+        throw new Error("ツリービュー項目の commandArgs が不正です。");
+      }
+      const children = record.children ?? [];
+      if (!Array.isArray(children)) {
+        throw new Error("ツリービュー項目の children が不正です。");
+      }
+      const id = `item-${nextId}`;
+      nextId += 1;
+      return {
+        id,
+        label,
+        description: sanitizeStatusBarText(
+          record.description,
+          MAX_TREE_DESCRIPTION_CHARS,
+        ),
+        tooltip: sanitizeStatusBarText(
+          record.tooltip,
+          MAX_TREE_TOOLTIP_CHARS,
+        ),
+        expanded: record.expanded === true,
+        command,
+        commandArgs: rawArgs as (string | number | boolean | null)[],
+        children: convert(children, depth + 1),
+      };
+    });
+  };
+  return convert(value, 1);
+}
+
+/** 💡 項目IDでツリー項目を探す。 */
+function findTreeItem(
+  items: StoredExtensionTreeItem[],
+  itemId: string,
+): StoredExtensionTreeItem | null {
+  for (const item of items) {
+    if (item.id === itemId) return item;
+    const found = findTreeItem(item.children, itemId);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
 /** 💡 クイックピック候補を検証する。value は単純な値だけ受け付ける。 */
 function asQuickPickItems(
   value: unknown,
@@ -766,6 +978,10 @@ function cleanupEntryResources(entry: RunningExtension): void {
     entry.outputChannels.clear();
     notifyOutputChange(entry);
   }
+  if (entry.treeViews.size > 0) {
+    entry.treeViews.clear();
+    notifyTreeViewChange(entry);
+  }
   if (entry.progressItems.size > 0) {
     entry.progressItems.clear();
     notifyProgress(entry.ownerId);
@@ -937,6 +1153,60 @@ async function handleApiCall(
       const channel = requireOwnedOutputChannel(entry, args.id);
       entry.outputChannels.delete(channel.id);
       notifyOutputChange(entry);
+      return true;
+    }
+    case "treeview.create": {
+      requireCapability(entry, "treeview");
+      if (entry.treeViews.size >= MAX_TREE_VIEWS_PER_EXTENSION) {
+        throw new Error(
+          `ツリービューは拡張ごとに最大 ${MAX_TREE_VIEWS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const requested = sanitizeStatusBarText(
+        args.title,
+        MAX_TREE_TITLE_CHARS,
+      ).trim();
+      const id = `tree-${entry.nextTreeViewId}`;
+      entry.nextTreeViewId += 1;
+      const view: StoredExtensionTreeView = {
+        id,
+        title: requested === "" ? entry.info.id : requested,
+        visible: true,
+        items: asTreeItems(entry, args.items ?? []),
+      };
+      entry.treeViews.set(id, view);
+      notifyTreeViewChange(entry);
+      return { id: view.id, title: view.title };
+    }
+    case "treeview.update": {
+      requireCapability(entry, "treeview");
+      const view = requireOwnedTreeView(entry, args.id);
+      if (args.title !== undefined) {
+        const requested = sanitizeStatusBarText(
+          args.title,
+          MAX_TREE_TITLE_CHARS,
+        ).trim();
+        view.title = requested === "" ? entry.info.id : requested;
+      }
+      if (args.items !== undefined) {
+        view.items = asTreeItems(entry, args.items);
+      }
+      notifyTreeViewChange(entry);
+      return publicTreeView(view);
+    }
+    case "treeview.show":
+    case "treeview.hide": {
+      requireCapability(entry, "treeview");
+      const view = requireOwnedTreeView(entry, args.id);
+      view.visible = method === "treeview.show";
+      notifyTreeViewChange(entry);
+      return true;
+    }
+    case "treeview.dispose": {
+      requireCapability(entry, "treeview");
+      const view = requireOwnedTreeView(entry, args.id);
+      entry.treeViews.delete(view.id);
+      notifyTreeViewChange(entry);
       return true;
     }
     case "workspace.readFile": {
@@ -1371,6 +1641,7 @@ export async function startExtension(options: {
   onInputBox?: (request: ExtensionInputBoxRequest | null) => void;
   onProgress?: (items: ExtensionProgressItem[]) => void;
   onOutputChange?: (change: ExtensionOutputChange) => void;
+  onTreeViewChange?: (change: ExtensionTreeViewChange) => void;
   services?: ExtensionHostServices;
 }): Promise<ExtensionHostState> {
   const { info } = options;
@@ -1402,6 +1673,8 @@ export async function startExtension(options: {
     nextStatusBarId: 1,
     outputChannels: new Map(),
     nextOutputId: 1,
+    treeViews: new Map(),
+    nextTreeViewId: 1,
     services: options.services ?? null,
     logs: [],
     error: null,
@@ -1414,6 +1687,7 @@ export async function startExtension(options: {
     onInputBox: options.onInputBox ?? null,
     onProgress: options.onProgress ?? null,
     onOutputChange: options.onOutputChange ?? (() => {}),
+    onTreeViewChange: options.onTreeViewChange ?? (() => {}),
     pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
@@ -1633,6 +1907,37 @@ export async function invokeStatusBarItem(
   return invokeExtensionCommand(scope, id, command);
 }
 
+
+/**
+ * 💡 ツリービュー項目のクリック。項目に結び付いた宣言済みコマンド
+ * 💡 だけを実行し、所有ウィンドウ以外からの操作は拒否する。
+ * 💡 commandArgs は Main 側の保持分だけを渡す。
+ */
+export async function invokeTreeItem(
+  ownerId: number,
+  scope: "user" | "workspace",
+  id: string,
+  viewId: string,
+  itemId: string,
+): Promise<unknown> {
+  const entry = running.get(extensionKey(scope, id));
+  if (!entry || !entry.ready || entry.ownerId !== ownerId) {
+    throw new Error("拡張が起動していません。有効化してから実行してください。");
+  }
+  requireCapability(entry, "treeview");
+  const view = requireOwnedTreeView(entry, viewId);
+  if (!view.visible) {
+    throw new Error("非表示のツリービュー項目は実行できません。");
+  }
+  const item = findTreeItem(view.items, itemId);
+  if (item === null || item.command === null) {
+    throw new Error("このツリービュー項目にはコマンドが結び付いていません。");
+  }
+  // 💡 実行直前にも宣言済みかを再検証する。
+  const command = asDeclaredCommand(entry, item.command, "ツリービュー項目");
+  return invokeExtensionCommand(scope, id, command, [...item.commandArgs]);
+}
+
 /**
  * 💡 クイックピックの選択結果を受け取る。所有ウィンドウからの
  * 💡 添字だけを受け付け、value は Main 側の保持分から返す。
@@ -1781,6 +2086,9 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
       ? [...entry.outputChannels.values()].map((channel) => ({
           ...channel,
         }))
+      : [],
+    treeViews: entry
+      ? [...entry.treeViews.values()].map(publicTreeView)
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],
     error: entry?.error ?? lastErrors.get(key) ?? null,

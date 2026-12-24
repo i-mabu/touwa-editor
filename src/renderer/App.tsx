@@ -1372,6 +1372,17 @@ export default function App() {
                 onOutputChange={(callback) =>
                   window.touwa.extensions.onOutputChange(callback)
                 }
+                onTreeViewChange={(callback) =>
+                  window.touwa.extensions.onTreeViewChange(callback)
+                }
+                onRunTreeItem={(scope, id, viewId, itemId) =>
+                  window.touwa.extensions.runTreeItem(
+                    scope,
+                    id,
+                    viewId,
+                    itemId,
+                  )
+                }
               />
             )}
             {pane === "settings" && (

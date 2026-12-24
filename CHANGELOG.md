@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.12.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.5.0`）: `treeview` 権限に対応する `touwa.window.createTreeView({ title, items })` を追加。項目は `{ label, description, tooltip, expanded, command, commandArgs, children }` の入れ子で、戻り値の `update(items)` / `refresh(items)` / `title` 代入 / `show()` / `hide()` / `dispose()` は自分が作成したツリーにだけ使える（拡張ごとに最大4個）
+- 拡張パネルへツリービューの表示（開閉つき、拡張ごとに分離）を追加。コマンドが結び付いた項目はクリックで実行できる
+
+### Changed
+
+- ツリー項目は合計500件・深さ8段まで、表示文字列は制御文字を除いて上限（タイトル64文字・ラベル128文字・説明／ツールチップ256文字）で切る。`commandArgs` は文字列・数値・真偽値・null の最大8件で Main 側だけに保持し、所有ウィンドウへは渡さない
+- クリックで実行できるのは、マニフェストに宣言済みで `commands` 権限も宣言したコマンドだけ。実行直前にも Main 側で再検証し、所有ウィンドウ以外からの操作と非表示ツリーの項目実行は拒否する。無効化・ホスト終了でツリーは消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.11.0] - 2026-12-24
 
 ### Added

@@ -63,6 +63,8 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | `extensions:notification`（イベント） | `ExtensionNotification` | — | 拡張の通知（重要度・ボタンつき）を所有ウィンドウへ配信 |
 | `extensions:notificationResult` | `notificationId, actionIndex \| null` | `boolean` | 通知ボタンの選択を返す。`null` は閉じる。実行できるのは通知に結び付いたマニフェスト宣言済みコマンドだけで、所有ウィンドウ以外は拒否 |
 | `extensions:output`（イベント） | `ExtensionOutputChange` | — | 出力チャンネルの現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
+| `extensions:treeView`（イベント） | `ExtensionTreeViewChange` | — | ツリービューの現在形を所有ウィンドウへ配信（`commandArgs` は含まない）。無効化・ホスト終了時は空 |
+| `extensions:runTreeItem` | `scope, id, viewId, itemId` | コマンドの戻り値 | ツリー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを Main 側保持の `commandArgs` で実行し、所有ウィンドウ以外・非表示ツリーは拒否 |
 | `extensions:statusBar`（イベント） | `ExtensionStatusBarChange` | — | 拡張のステータスバー項目の現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:runStatusBarItem` | `scope, id, itemId` | コマンドの戻り値 | ステータスバー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを実行し、所有ウィンドウ以外は拒否 |
 | `extensions:quickPick`（イベント） | `ExtensionQuickPickRequest \| null` | — | クイックピックの表示要求を所有ウィンドウへ配信（候補の表示文字列のみ、`value` は含まない）。`null` で閉じる |

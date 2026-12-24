@@ -158,6 +158,7 @@ export type ExtensionHostState = {
   statusBarItems: ExtensionStatusBarItem[];
   progressItems: ExtensionProgressItem[];
   outputChannels: ExtensionOutputChannel[];
+  treeViews: ExtensionTreeView[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -218,6 +219,29 @@ export type ExtensionOutputChange = {
   extensionId: string;
   scope: "user" | "workspace";
   channels: ExtensionOutputChannel[];
+};
+
+export type ExtensionTreeItem = {
+  id: string;
+  label: string;
+  description: string;
+  tooltip: string;
+  expanded: boolean;
+  command: string | null;
+  children: ExtensionTreeItem[];
+};
+
+export type ExtensionTreeView = {
+  id: string;
+  title: string;
+  visible: boolean;
+  items: ExtensionTreeItem[];
+};
+
+export type ExtensionTreeViewChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  views: ExtensionTreeView[];
 };
 
 export type ExtensionNotification = {
@@ -474,6 +498,22 @@ const api = {
     onOutputChange: (
       callback: (event: ExtensionOutputChange) => void,
     ): (() => void) => subscribe("extensions:output", callback),
+    onTreeViewChange: (
+      callback: (event: ExtensionTreeViewChange) => void,
+    ): (() => void) => subscribe("extensions:treeView", callback),
+    runTreeItem: (
+      scope: "user" | "workspace",
+      id: string,
+      viewId: string,
+      itemId: string,
+    ): Promise<unknown> =>
+      ipcRenderer.invoke(
+        "extensions:runTreeItem",
+        scope,
+        id,
+        viewId,
+        itemId,
+      ),
     notificationResult: (
       notificationId: number,
       actionIndex: number | null,

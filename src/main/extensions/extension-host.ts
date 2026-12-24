@@ -327,6 +327,125 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     });
   };
 
+
+  const normalizeTreeItems = (items) => {
+    if (!Array.isArray(items)) {
+      throw new Error("ツリービューの項目は配列で指定してください。");
+    }
+    return items.map((item) => {
+      if (!item || typeof item !== "object") {
+        throw new Error("ツリービューの項目には label が必要です。");
+      }
+      const label = String(item.label ?? "").trim();
+      if (label === "") {
+        throw new Error("ツリービューの項目には label が必要です。");
+      }
+      let command = null;
+      if (
+        item.command !== undefined &&
+        item.command !== null &&
+        item.command !== ""
+      ) {
+        requireCapability("commands");
+        if (
+          typeof item.command !== "string" ||
+          !declaredCommands.has(item.command)
+        ) {
+          throw new Error(
+            "ツリービュー項目のコマンドは、マニフェストに宣言済みのコマンドだけを指定できます。",
+          );
+        }
+        command = item.command;
+      }
+      const commandArgs =
+        item.commandArgs === undefined ? [] : item.commandArgs;
+      if (!Array.isArray(commandArgs)) {
+        throw new Error(
+          "ツリービュー項目の commandArgs は配列で指定してください。",
+        );
+      }
+      return {
+        label,
+        description:
+          item.description === undefined
+            ? ""
+            : String(item.description),
+        tooltip:
+          item.tooltip === undefined ? "" : String(item.tooltip),
+        expanded: item.expanded === true,
+        command,
+        commandArgs,
+        children:
+          item.children === undefined
+            ? []
+            : normalizeTreeItems(item.children),
+      };
+    });
+  };
+
+  const createTreeView = async (options) => {
+    requireCapability("treeview");
+    const opts =
+      options && typeof options === "object" ? options : {};
+    const info = await callApi("treeview.create", {
+      title: opts.title === undefined ? "" : String(opts.title),
+      items: normalizeTreeItems(opts.items ?? []),
+    });
+    let title = info.title;
+    let disposed = false;
+    const requireAlive = () => {
+      requireCapability("treeview");
+      if (disposed) {
+        throw new Error("破棄済みのツリービューは使えません。");
+      }
+    };
+    const view = {
+      id: info.id,
+      update: (items) => {
+        requireAlive();
+        return callApi("treeview.update", {
+          id: info.id,
+          items: normalizeTreeItems(items),
+        });
+      },
+      refresh: (items) => {
+        requireAlive();
+        return callApi("treeview.update", {
+          id: info.id,
+          items: normalizeTreeItems(items),
+        });
+      },
+      show: () => {
+        requireAlive();
+        return callApi("treeview.show", { id: info.id });
+      },
+      hide: () => {
+        requireAlive();
+        return callApi("treeview.hide", { id: info.id });
+      },
+      dispose: async () => {
+        requireCapability("treeview");
+        if (disposed) return false;
+        disposed = true;
+        return callApi("treeview.dispose", { id: info.id });
+      },
+    };
+    Object.defineProperties(view, {
+      title: {
+        enumerable: true,
+        get: () => title,
+        set: (value) => {
+          requireAlive();
+          title = String(value);
+          callApi("treeview.update", { id: info.id, title }).catch(
+            () => {},
+          );
+        },
+      },
+    });
+    return Object.freeze(view);
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -367,6 +486,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         showMessage("error", message, actions),
       createOutputChannel: (nameOrOptions) =>
         createOutputChannel(nameOrOptions),
+      createTreeView: (options) => createTreeView(options),
       createStatusBarItem: (options) => createStatusBarItem(options),
       showQuickPick: (items, options) => {
         requireCapability("quickpick");
