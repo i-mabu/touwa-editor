@@ -1993,6 +1993,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getTreeViewSelf", {});
       },
     }),
+    webviewInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.webviewInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getWebviewRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.webviewInfo");
+        return callApi("workbench.getWebviewRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.webviewInfo");
+        return callApi("workbench.getWebviewFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.webviewInfo");
+        return callApi("workbench.getWebviewCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.webviewInfo");
+        return callApi("workbench.getWebviewSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

@@ -307,6 +307,15 @@ import {
   type TreeViewRuleInfo,
 } from "../../shared/treeview-info.ts";
 import {
+  WEBVIEW_CATEGORY_VALUES,
+  WEBVIEW_LIMITS,
+  WEBVIEW_RULES,
+  WEBVIEW_RULE_FIELDS,
+  webviewRuleForId,
+  type WebviewCategoryId,
+  type WebviewRuleInfo,
+} from "../../shared/webview-info.ts";
+import {
   TASK_EXECUTION_CATEGORY_VALUES,
   TASK_EXECUTION_LIMITS,
   TASK_EXECUTION_RULES,
@@ -2503,6 +2512,47 @@ export type ExtensionTreeViewSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 Webview 制限まわりの規則の一覧。 */
+export type ExtensionWebviewListResult = {
+  rules: WebviewRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 Webview 制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionWebviewFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: WebviewCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 Webview 制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionWebviewCounts = {
+  total: number;
+  byCategory: Record<WebviewCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の Webview 状況。タイトル・HTML・メッセージ本文・
+ * 💡 他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionWebviewSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canCreateWebviewPanel: boolean;
+  panelCount: number;
+  visibleCount: number;
+  totalDocumentChars: number;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2776,14 +2826,15 @@ const MAX_TREE_TOOLTIP_CHARS = TREEVIEW_LIMITS.tooltipChars;
 const MAX_TREE_COMMAND_ARGS = TREEVIEW_LIMITS.commandArgs;
 const MAX_TREE_COMMAND_ARG_CHARS = TREEVIEW_LIMITS.commandArgChars;
 const MAX_WEBVIEW_PANELS_PER_EXTENSION =
-  DISPLAY_LIMITS.webviewPanelsPerExtension;
-const MAX_WEBVIEW_TITLE_CHARS = DISPLAY_LIMITS.webviewTitleChars;
-const MAX_WEBVIEW_HTML_CHARS = DISPLAY_LIMITS.webviewHtmlChars;
-const MAX_WEBVIEW_MESSAGE_CHARS = DISPLAY_LIMITS.webviewMessageChars;
-const MAX_WEBVIEW_MESSAGE_DEPTH = DISPLAY_LIMITS.webviewMessageDepth;
-const MAX_WEBVIEW_MESSAGE_KEYS = DISPLAY_LIMITS.webviewMessageKeys;
-const MAX_WEBVIEW_MESSAGES_PER_WINDOW = DISPLAY_LIMITS.webviewMessagesPerWindow;
-const WEBVIEW_MESSAGE_WINDOW_MS = DISPLAY_LIMITS.webviewMessageWindowMs;
+  WEBVIEW_LIMITS.panelsPerExtension;
+const MAX_WEBVIEW_TITLE_CHARS = WEBVIEW_LIMITS.titleChars;
+const MAX_WEBVIEW_HTML_CHARS = WEBVIEW_LIMITS.htmlChars;
+const MAX_WEBVIEW_MESSAGE_CHARS = WEBVIEW_LIMITS.messageChars;
+const MAX_WEBVIEW_MESSAGE_DEPTH = WEBVIEW_LIMITS.messageDepth;
+const MAX_WEBVIEW_MESSAGE_KEYS = WEBVIEW_LIMITS.messageKeys;
+const MAX_WEBVIEW_MESSAGES_PER_WINDOW = WEBVIEW_LIMITS.messagesPerWindow;
+const WEBVIEW_MESSAGE_WINDOW_MS = WEBVIEW_LIMITS.messageWindowMs;
+const MAX_WEBVIEW_MESSAGE_KEY_CHARS = WEBVIEW_LIMITS.messageKeyChars;
 const MAX_DIAGNOSTIC_COLLECTIONS_PER_EXTENSION =
   DIAGNOSTIC_LIMITS.collectionsPerExtension;
 const MAX_DIAGNOSTICS_PER_COLLECTION =
@@ -3017,6 +3068,9 @@ const MAX_STATUSBAR_RULE_TEXT_CHARS = 512;
 const MAX_TREEVIEW_RULES_RETURNED = 100;
 const MAX_TREEVIEW_RULE_ID_CHARS = 64;
 const MAX_TREEVIEW_RULE_TEXT_CHARS = 512;
+const MAX_WEBVIEW_RULES_RETURNED = 100;
+const MAX_WEBVIEW_RULE_ID_CHARS = 64;
+const MAX_WEBVIEW_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -3743,7 +3797,7 @@ function asWebviewMessage(value: unknown): unknown {
       const result: Record<string, unknown> = {};
       for (const [key, item] of Object.entries(record)) {
         keys += 1;
-        if (keys > MAX_WEBVIEW_MESSAGE_KEYS || key.length > 256) {
+        if (keys > MAX_WEBVIEW_MESSAGE_KEYS || key.length > MAX_WEBVIEW_MESSAGE_KEY_CHARS) {
           throw new Error("Webview のメッセージが大きすぎます。");
         }
         // 💡 プロトタイプ汚染につながるキーは通さない。
@@ -12496,6 +12550,158 @@ function getTreeViewSelf(
   };
 }
 
+/** 💡 Webview 制限まわりの規則を公開用に整える。 */
+function asWebviewRuleInfo(rule: WebviewRuleInfo): WebviewRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_WEBVIEW_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_WEBVIEW_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 Webview 制限まわりの規則の一覧上限を検証する。 */
+function webviewListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_WEBVIEW_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_WEBVIEW_RULES_RETURNED
+  ) {
+    throw new Error(
+      `Webview 制限まわりの規則の上限は1〜${MAX_WEBVIEW_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 Webview 制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getWebviewRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionWebviewListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.webviewInfo");
+  const maxResults = webviewListLimit(args.maxResults);
+  let category: WebviewCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = WEBVIEW_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as WebviewCategoryId)
+    ) {
+      throw new Error("Webview 制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as WebviewCategoryId;
+  }
+  const filtered = WEBVIEW_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asWebviewRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでWebview 制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getWebviewRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): WebviewRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.webviewInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_WEBVIEW_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("Webview 制限まわりの規則のIDが不正です。");
+  }
+  const rule = webviewRuleForId(id.trim());
+  return rule === null ? null : asWebviewRuleInfo(rule);
+}
+
+/** 💡 Webview 制限まわりの形式と上限を返す。 */
+function getWebviewFormat(
+  entry: RunningExtension,
+): ExtensionWebviewFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.webviewInfo");
+  return {
+    fields: WEBVIEW_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: WEBVIEW_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_WEBVIEW_RULES_RETURNED,
+    maxRuleIdChars: MAX_WEBVIEW_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 Webview 制限まわりの規則の件数を分類で集計する。 */
+function getWebviewCounts(
+  entry: RunningExtension,
+): ExtensionWebviewCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.webviewInfo");
+  const counts: ExtensionWebviewCounts = {
+    total: WEBVIEW_RULES.length,
+    byCategory: {
+      panel: 0,
+      document: 0,
+      message: 0,
+      delivery: 0,
+      lifecycle: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of WEBVIEW_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の Webview 状況を返す。タイトル・HTML・メッセージ本文・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getWebviewSelf(
+  entry: RunningExtension,
+): ExtensionWebviewSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.webviewInfo");
+  const panels = [...entry.webviewPanels.values()];
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canCreateWebviewPanel: entry.info.capabilities.includes("webview"),
+    panelCount: panels.length,
+    visibleCount: panels.filter((panel) => panel.visible).length,
+    totalDocumentChars: panels.reduce(
+      (sum, panel) => sum + panel.document.length,
+      0,
+    ),
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -14289,6 +14495,21 @@ async function handleApiCall(
     }
     case "workbench.getTreeViewSelf": {
       return getTreeViewSelf(entry);
+    }
+    case "workbench.getWebviewRules": {
+      return getWebviewRules(entry, args);
+    }
+    case "workbench.getWebviewRule": {
+      return getWebviewRule(entry, args);
+    }
+    case "workbench.getWebviewFormat": {
+      return getWebviewFormat(entry);
+    }
+    case "workbench.getWebviewCounts": {
+      return getWebviewCounts(entry);
+    }
+    case "workbench.getWebviewSelf": {
+      return getWebviewSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

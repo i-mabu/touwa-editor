@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.59.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.52.0`）: `workbench.webviewInfo` 権限に対応する Webview 制限の情報APIを追加。`touwa.webviewInfo.getAll(options?)` は拡張の Webview 制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.webviewInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.webviewInfo.getSelf()` はこの拡張自身の Webview 状況 `{ scope, ready, running, hasWorkspace, canCreateWebviewPanel, panelCount, visibleCount, totalDocumentChars, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則はパネルの件数・作成・更新、タイトル・HTML・隔離、メッセージの形・大きさ・頻度、所有ウィンドウへの配信と表示切り替え、破棄と片付け、権限ごとの分離と所有で、タイトル・HTML・メッセージ本文・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは72件
+
+### Changed
+
+- Webview 制限まわりの上限（パネル数・タイトル・HTML・メッセージの文字数・深さ・キー数・キー長・頻度）を `src/shared/webview-info.ts` へ集約し、表示系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.59.0`・拡張API `~1.52.0` / `1.52.x` へ追随
+
 ## [1.58.0] - 2026-12-24
 
 ### Added

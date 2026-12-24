@@ -81,7 +81,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.inputBoxInfo` 権限の拡張の入力ボックス制限まわりの規則と自身の入力ボックス状況の参照、拡張API `1.49.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.statusBarInfo` 権限の拡張のステータスバー制限まわりの規則と自身のステータスバー状況の参照、拡張API `1.50.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.treeViewInfo` 権限の拡張のツリービュー制限まわりの規則と自身のツリービュー状況の参照、拡張API `1.51.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.51.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.webviewInfo` 権限の拡張の Webview 制限まわりの規則と自身の Webview 状況の参照、拡張API `1.52.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.52.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 
