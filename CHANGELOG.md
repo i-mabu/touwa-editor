@@ -7,6 +7,7 @@
 ### Fixed
 
 - 開発依存（electron-builder配下）の脆弱性対応: `tar` 7.5.24→8.2.0、`minimatch` 9.0.9 / 10.2.6→11.0.22、`semver` 7.7.4→7.8.6 を `package.json` のスコープ付き `overrides`（app-builder-lib / @electron/universal / node-gyp 配下のみ）で固定。本番依存に脆弱性はなく、対象はいずれもビルド時のみの間接依存。OSV照会で脆弱性0件を確認
+- Releaseワークフローの失敗修正: 上記の `tar` 8系固定が、ストリーム展開APIの変更により `node-gyp` 12系のNodeヘッダ展開（`extract needs input or file`）と非互換で、`npm ci` 中の `node-pty` ビルドが失敗していた。`overrides` を `node-gyp` 自体の13系固定（`tar` 8系へ正式対応）へ差し替え、ワークフローのNodeを22.24.0へ更新。旧タグへの手動実行（workflow_dispatch）時は、チェックアウト後に同じ固定を当てるステップを追加し、既存リリースへのインストーラー・AppImage添付を補完できるようにした。脆弱性はOSV照会で0件を維持
 
 ## [1.74.0] - 2026-12-25
 

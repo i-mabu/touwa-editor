@@ -33,8 +33,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
           cache: npm
+
+      # 💡 旧タグはtar 8系と非互換なnode-gyp 12系を含むため、手動実行時は固定を13系へ寄せてから入れる
+      - name: Apply node-gyp override fix for old tags
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.overrides=p.overrides||{};if(typeof p.overrides['node-gyp']!=='string'){p.overrides['node-gyp']='^13.0.0';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');console.log('patched')}else{console.log('already fixed')}"
+          npm install --package-lock-only --ignore-scripts
 
       - name: Install dependencies
         run: npm ci
@@ -115,8 +123,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
           cache: npm
+
+      # 💡 旧タグはtar 8系と非互換なnode-gyp 12系を含むため、手動実行時は固定を13系へ寄せてから入れる
+      - name: Apply node-gyp override fix for old tags
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.overrides=p.overrides||{};if(typeof p.overrides['node-gyp']!=='string'){p.overrides['node-gyp']='^13.0.0';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');console.log('patched')}else{console.log('already fixed')}"
+          npm install --package-lock-only --ignore-scripts
 
       - name: Install dependencies
         run: npm ci

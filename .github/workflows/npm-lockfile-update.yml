@@ -22,7 +22,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22.18.0"
+          node-version: "22.24.0"
           cache: npm
 
       - name: Update dependencies within package.json ranges
