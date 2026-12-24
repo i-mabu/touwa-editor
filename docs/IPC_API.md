@@ -71,6 +71,13 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | `extensions:diagnostics`（イベント） | `ExtensionDiagnosticsChange` | — | 拡張の診断コレクションの現在形を所有ウィンドウへ配信し、Problems パネルへ統合表示する。無効化・ホスト終了時は空 |
 | `extensions:languageProviders`（イベント） | `ExtensionLanguageProvidersChange` | — | 拡張の言語機能プロバイダーの現在形を所有ウィンドウへ配信し、Monaco へ登録し直す。無効化・ホスト終了時は空 |
 | `extensions:languageRequest` | `kind, request` | `ExtensionLanguageResult` | 補完・ホバー・定義の要求。所有ウィンドウの `languages` 権限を宣言し対象言語に合うプロバイダーだけを呼び、結果を Main 側で検証して集約する。要求は相対パス・言語ID・現在行・単語・位置だけ |
+| `extensions:taskProviders`（イベント） | `ExtensionTaskProvidersChange` | — | 拡張のタスクプロバイダーの現在形を所有ウィンドウへ配信し、タスクパネルが一覧を取り直す。無効化・ホスト終了時は空 |
+| `extensions:listTasks` | — | `ExtensionProvidedTask[]` | 所有ウィンドウの `tasks` 権限を宣言した拡張の提供タスクを表示情報だけ集約する。定義の実体は Main 側だけに保持し、不正な定義を含むプロバイダーは除く |
+| `extensions:runTask` | `scope, id, taskId` | `TaskRunResult` | 一覧に載った提供タスクを実行する。実行形はアプリが決め、実行直前に定義とワークスペース境界を再検証する。所有ウィンドウ以外は拒否 |
+| `extensions:stopTask` | `scope, id, taskId` | `boolean` | その拡張が開始した実行中の提供タスクだけを停止する。所有ウィンドウ以外は拒否 |
+| `extensions:debugConfigurationProviders`（イベント） | `ExtensionDebugConfigurationProvidersChange` | — | 拡張のデバッグ構成プロバイダーの現在形を所有ウィンドウへ配信し、デバッグパネルが一覧を取り直す。無効化・ホスト終了時は空 |
+| `extensions:listDebugConfigurations` | — | `ExtensionProvidedDebugConfiguration[]` | 所有ウィンドウの `debug.configurations` 権限を宣言した拡張の提供構成を表示情報だけ集約する。定義の実体は Main 側だけに保持し、不正な定義を含むプロバイダーは除く |
+| `extensions:startDebugConfiguration` | `scope, id, configurationId, breakpoints` | `{ backend, name, program }` | 一覧に載った提供構成を現在のブレークポイントで開始する。定義とブレークポイントのパスを再検証し、本体と同じ後端選択・所有権で開始する。`adapter` 型は debug.json のアダプター実在と拡張子を検証する |
 | `extensions:statusBar`（イベント） | `ExtensionStatusBarChange` | — | 拡張のステータスバー項目の現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:runStatusBarItem` | `scope, id, itemId` | コマンドの戻り値 | ステータスバー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを実行し、所有ウィンドウ以外は拒否 |
 | `extensions:quickPick`（イベント） | `ExtensionQuickPickRequest \| null` | — | クイックピックの表示要求を所有ウィンドウへ配信（候補の表示文字列のみ、`value` は含まない）。`null` で閉じる |

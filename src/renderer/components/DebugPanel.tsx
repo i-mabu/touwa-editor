@@ -13,6 +13,8 @@ import type {
   DebugOutputEvent,
   DebugStateEvent,
   DebugVariable,
+  ExtensionDebugConfigurationProvidersChange,
+  ExtensionProvidedDebugConfiguration,
 } from "./types.ts";
 import { isDebuggablePath } from "./types.ts";
 
@@ -32,6 +34,17 @@ type DebugPanelProps = {
   onVariables: (variablesReference: number) => Promise<DebugVariable[]>;
   breakpoints: Map<string, number[]>;
   onOpenFile: (relativePath: string, line: number) => void;
+  onListExtensionDebugConfigurations: () => Promise<
+    ExtensionProvidedDebugConfiguration[]
+  >;
+  onStartExtensionDebugConfiguration: (
+    configuration: ExtensionProvidedDebugConfiguration,
+  ) => Promise<void>;
+  onDebugConfigurationProvidersChange: (
+    callback: (
+      event: ExtensionDebugConfigurationProvidersChange,
+    ) => void,
+  ) => () => void;
 };
 
 type SessionStatus = "idle" | "running" | "paused" | "terminated";
@@ -131,6 +144,9 @@ export function DebugPanel({
   onVariables,
   breakpoints,
   onOpenFile,
+  onListExtensionDebugConfigurations,
+  onStartExtensionDebugConfiguration,
+  onDebugConfigurationProvidersChange,
 }: DebugPanelProps) {
   const [script, setScript] = useState("");
   const [status, setStatus] = useState<SessionStatus>("idle");
@@ -142,6 +158,9 @@ export function DebugPanel({
   const [output, setOutput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [adapters, setAdapters] = useState<DebugAdapterStatus[]>([]);
+  const [extensionConfigurations, setExtensionConfigurations] = useState<
+    ExtensionProvidedDebugConfiguration[]
+  >([]);
   const statusRef = useRef<SessionStatus>("idle");
   statusRef.current = status;
 
@@ -196,6 +215,14 @@ export function DebugPanel({
     void onAdapters()
       .then(setAdapters)
       .catch(() => setAdapters([]));
+    const reloadConfigurations = (): void => {
+      void onListExtensionDebugConfigurations()
+        .then(setExtensionConfigurations)
+        .catch(() => setExtensionConfigurations([]));
+    };
+    reloadConfigurations();
+    const off = onDebugConfigurationProvidersChange(reloadConfigurations);
+    return off;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -283,6 +310,38 @@ export function DebugPanel({
                     : `検出: ${adapter.detectedCommand}（手動定義）`
                   : "未検出"}
               </span>
+            </div>
+          ))}
+        </>
+      )}
+      {extensionConfigurations.length > 0 && (
+        <>
+          <h3 className="section-title">拡張のデバッグ構成</h3>
+          {extensionConfigurations.map((configuration) => (
+            <div
+              key={`${configuration.scope}:${configuration.extensionId}:${configuration.id}`}
+              className="task-row"
+            >
+              <div className="task-meta">
+                <span className="task-label">{configuration.name}</span>
+                <span className="muted">
+                  {configuration.type} ・ {configuration.program} ・{" "}
+                  {configuration.extensionId}
+                  {configuration.detail
+                    ? ` ・ ${configuration.detail}`
+                    : ""}
+                </span>
+              </div>
+              <button
+                disabled={active}
+                onClick={() =>
+                  guard(() =>
+                    onStartExtensionDebugConfiguration(configuration),
+                  )
+                }
+              >
+                ▶ 開始
+              </button>
             </div>
           ))}
         </>

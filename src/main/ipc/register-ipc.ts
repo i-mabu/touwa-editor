@@ -34,6 +34,11 @@ import {
   extensionKey,
   invokeExtensionCommand,
   invokeLanguageProviders,
+  listExtensionDebugConfigurations,
+  listExtensionTasks,
+  runExtensionTask,
+  startExtensionDebugConfiguration,
+  stopExtensionTask,
   invokeStatusBarItem,
   invokeTreeItem,
   deliverWebviewMessage,
@@ -61,6 +66,8 @@ import {
   type ExtensionDiagnosticsChange,
   type ExtensionLanguageProviderKind,
   type ExtensionLanguageProvidersChange,
+  type ExtensionTaskProvidersChange,
+  type ExtensionDebugConfigurationProvidersChange,
 } from "../extensions/extension-host-manager.ts";
 import { createExtensionStorage } from "../extensions/extension-storage.ts";
 import {
@@ -557,7 +564,12 @@ export function registerIpc(options: { userDataPath: string }): void {
         terminalOwners.delete(id);
         return terminalService.kill(id);
       },
-      startDebugging: async ({ workspaceRoot, relativePath, breakpoints }) => {
+      startDebugging: async ({
+        workspaceRoot,
+        relativePath,
+        breakpoints,
+        adapterId,
+      }) => {
         // 💡 拡張起動後にワークスペースが切り替わっていたら開始しない。
         if (stateFor(sender).root !== workspaceRoot) {
           throw new Error(
@@ -569,6 +581,7 @@ export function registerIpc(options: { userDataPath: string }): void {
           workspaceRoot,
           relativePath,
           breakpoints as ExtensionBreakpoint[],
+          adapterId ?? null,
         );
         return { backend };
       },
@@ -641,6 +654,18 @@ export function registerIpc(options: { userDataPath: string }): void {
       ) => {
         if (!sender.isDestroyed()) {
           sender.send("extensions:languageProviders", change);
+        }
+      },
+      onTaskProvidersChange: (change: ExtensionTaskProvidersChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:taskProviders", change);
+        }
+      },
+      onDebugConfigurationProvidersChange: (
+        change: ExtensionDebugConfigurationProvidersChange,
+      ) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:debugConfigurationProviders", change);
         }
       },
       services: extensionServices(sender),
@@ -953,6 +978,70 @@ export function registerIpc(options: { userDataPath: string }): void {
     },
   );
 
+
+  ipcMain.handle("extensions:listTasks", async (event) => {
+    requireRoot(event.sender);
+    return listExtensionTasks(event.sender.id);
+  });
+
+  ipcMain.handle(
+    "extensions:runTask",
+    async (event, scope: unknown, id: unknown, taskId: unknown) => {
+      const ref = asExtensionRef(scope, id);
+      if (typeof taskId !== "string" || taskId.length > 128) {
+        throw new Error("Invalid extension task.");
+      }
+      requireRoot(event.sender);
+      // 💡 実行できるのは Main 側に保持した検証済み定義だけ。
+      return runExtensionTask(event.sender.id, ref.scope, ref.id, taskId);
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:stopTask",
+    async (event, scope: unknown, id: unknown, taskId: unknown) => {
+      const ref = asExtensionRef(scope, id);
+      if (typeof taskId !== "string" || taskId.length > 128) {
+        throw new Error("Invalid extension task.");
+      }
+      requireRoot(event.sender);
+      return stopExtensionTask(event.sender.id, ref.scope, ref.id, taskId);
+    },
+  );
+
+  ipcMain.handle("extensions:listDebugConfigurations", async (event) => {
+    requireRoot(event.sender);
+    return listExtensionDebugConfigurations(event.sender.id);
+  });
+
+  ipcMain.handle(
+    "extensions:startDebugConfiguration",
+    async (
+      event,
+      scope: unknown,
+      id: unknown,
+      configurationId: unknown,
+      breakpoints: unknown,
+    ) => {
+      const ref = asExtensionRef(scope, id);
+      if (
+        typeof configurationId !== "string" ||
+        configurationId.length > 128
+      ) {
+        throw new Error("Invalid extension debug configuration.");
+      }
+      requireRoot(event.sender);
+      // 💡 開始できるのは Main 側に保持した検証済み定義だけ。
+      return startExtensionDebugConfiguration(
+        event.sender.id,
+        ref.scope,
+        ref.id,
+        configurationId,
+        asBreakpoints(breakpoints),
+      );
+    },
+  );
+
   ipcMain.handle("settings:get", async (event) =>
     getEffectiveSettings(userSettingsPath, stateFor(event.sender).root),
   );
@@ -1124,6 +1213,7 @@ export function registerIpc(options: { userDataPath: string }): void {
     root: string,
     script: string,
     validBreakpoints: DebugBreakpoint[],
+    adapterId: string | null = null,
   ): Promise<"builtin" | "dap"> {
     if (debugService.running || dapDebugService.running) {
       throw new Error("デバッグセッションが既に実行中です。");
@@ -1143,7 +1233,26 @@ export function registerIpc(options: { userDataPath: string }): void {
     // 💡 Precedence: a workspace-defined adapter wins, then the
     // built-in Node.js debugger, then a detected known adapter
     // (Python/debugpy, Go/dlv).
+    // 💡 拡張が提供した adapter 型の構成は、debug.json に実在し
+    // 💡 拡張子も合うアダプターだけを受け付ける。
+    let specifiedAdapter = null;
+    if (adapterId !== null) {
+      specifiedAdapter =
+        config.adapters.find(
+          (candidate) =>
+            candidate.id === adapterId &&
+            candidate.extensions.includes(
+              path.extname(script).toLowerCase(),
+            ),
+        ) ?? null;
+      if (specifiedAdapter === null) {
+        throw new Error(
+          `.touwa/debug.json にアダプター ${adapterId} が無いか、対象ファイルの拡張子に合いません。`,
+        );
+      }
+    }
     const adapter =
+      specifiedAdapter ??
       adapterForPath(config.adapters, script) ??
       (isDebuggablePath(script)
         ? null

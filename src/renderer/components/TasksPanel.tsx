@@ -7,6 +7,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type {
+  ExtensionProvidedTask,
+  ExtensionTaskProvidersChange,
   TaskRunResult,
   TaskStopResult,
   TasksListResult,
@@ -16,7 +18,19 @@ type TasksPanelProps = {
   onListTasks: () => Promise<TasksListResult>;
   onRunTask: (label: string) => Promise<TaskRunResult>;
   onStopTask: (label: string) => Promise<TaskStopResult>;
+  onListExtensionTasks: () => Promise<ExtensionProvidedTask[]>;
+  onRunExtensionTask: (
+    task: ExtensionProvidedTask,
+  ) => Promise<TaskRunResult>;
+  onStopExtensionTask: (task: ExtensionProvidedTask) => Promise<boolean>;
+  onTaskProvidersChange: (
+    callback: (event: ExtensionTaskProvidersChange) => void,
+  ) => () => void;
 };
+
+function extensionTaskKey(task: ExtensionProvidedTask): string {
+  return `${task.scope}:${task.extensionId}:${task.id}`;
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -26,12 +40,28 @@ export function TasksPanel({
   onListTasks,
   onRunTask,
   onStopTask,
+  onListExtensionTasks,
+  onRunExtensionTask,
+  onStopExtensionTask,
+  onTaskProvidersChange,
 }: TasksPanelProps) {
   const [list, setList] = useState<TasksListResult | null>(null);
   const [results, setResults] = useState<Map<string, TaskRunResult>>(new Map());
   const [running, setRunning] = useState<string | null>(null);
   const [stopping, setStopping] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [extensionTasks, setExtensionTasks] = useState<
+    ExtensionProvidedTask[]
+  >([]);
+  const [extensionResults, setExtensionResults] = useState<
+    Map<string, TaskRunResult>
+  >(new Map());
+  const [runningExtension, setRunningExtension] = useState<string | null>(
+    null,
+  );
+  const [stoppingExtension, setStoppingExtension] = useState<string | null>(
+    null,
+  );
   const startedRef = useRef(false);
 
   const reload = async (): Promise<void> => {
@@ -41,12 +71,23 @@ export function TasksPanel({
     } catch (loadError) {
       setError(errorMessage(loadError));
     }
+    try {
+      setExtensionTasks(await onListExtensionTasks());
+    } catch {
+      setExtensionTasks([]);
+    }
   };
 
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
     void reload();
+    const off = onTaskProvidersChange(() => {
+      void onListExtensionTasks()
+        .then(setExtensionTasks)
+        .catch(() => setExtensionTasks([]));
+    });
+    return off;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -74,6 +115,37 @@ export function TasksPanel({
     } catch (stopError) {
       setError(errorMessage(stopError));
       setStopping(null);
+    }
+  };
+
+  const runExtension = async (task: ExtensionProvidedTask): Promise<void> => {
+    const key = extensionTaskKey(task);
+    if (running !== null || runningExtension !== null) return;
+    setRunningExtension(key);
+    setError(null);
+    try {
+      const result = await onRunExtensionTask(task);
+      setExtensionResults((current) => new Map(current).set(key, result));
+    } catch (runError) {
+      setError(errorMessage(runError));
+    } finally {
+      setRunningExtension(null);
+      setStoppingExtension(null);
+    }
+  };
+
+  const stopExtension = async (
+    task: ExtensionProvidedTask,
+  ): Promise<void> => {
+    const key = extensionTaskKey(task);
+    if (runningExtension !== key || stoppingExtension !== null) return;
+    setStoppingExtension(key);
+    try {
+      const stopped = await onStopExtensionTask(task);
+      if (!stopped) setStoppingExtension(null);
+    } catch (stopError) {
+      setError(errorMessage(stopError));
+      setStoppingExtension(null);
     }
   };
 
@@ -112,7 +184,7 @@ export function TasksPanel({
                 </button>
               ) : (
                 <button
-                  disabled={running !== null}
+                  disabled={running !== null || runningExtension !== null}
                   onClick={() => void run(task.label)}
                 >
                   ▶ 実行
@@ -141,9 +213,69 @@ export function TasksPanel({
           </div>
         );
       })}
+      {extensionTasks.length > 0 && (
+        <>
+          <h3 className="section-title">拡張のタスク</h3>
+          {extensionTasks.map((task) => {
+            const key = extensionTaskKey(task);
+            const result = extensionResults.get(key);
+            return (
+              <div key={key} className="task-block">
+                <div className="task-row">
+                  <div className="task-meta">
+                    <span className="task-label">{task.label}</span>
+                    <span className="muted">
+                      {task.type} ・ {task.extensionId}
+                      {task.detail ? ` ・ ${task.detail}` : ""}
+                    </span>
+                  </div>
+                  {runningExtension === key ? (
+                    <button
+                      disabled={stoppingExtension === key}
+                      onClick={() => void stopExtension(task)}
+                    >
+                      {stoppingExtension === key ? "停止中…" : "■ 停止"}
+                    </button>
+                  ) : (
+                    <button
+                      disabled={
+                        running !== null || runningExtension !== null
+                      }
+                      onClick={() => void runExtension(task)}
+                    >
+                      ▶ 実行
+                    </button>
+                  )}
+                </div>
+                {result && (
+                  <div className="task-result">
+                    <p className="info-text">
+                      {result.stopped
+                        ? "停止しました"
+                        : result.timedOut
+                          ? "タイムアウトしました"
+                          : `終了コード ${result.exitCode ?? "—"}`}
+                      {result.signal ? `（シグナル ${result.signal}）` : ""} ・{" "}
+                      {(result.durationMs / 1000).toFixed(1)}秒
+                    </p>
+                    {result.stdout && (
+                      <pre className="task-output">{result.stdout}</pre>
+                    )}
+                    {result.stderr && (
+                      <pre className="task-output stderr">{result.stderr}</pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
       <p className="hint-text">
         タスクは自動では実行されません。定義は .touwa/tasks.json
-        を編集して「再読み込み」で反映します。
+        を編集して「再読み込み」で反映します。拡張のタスクは、アプリが決めた形（tasks.json
+        参照・npm スクリプト・node / python
+        ファイル）だけが表示されます。
       </p>
     </div>
   );

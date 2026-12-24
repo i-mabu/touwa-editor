@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.10.0");
+  assert.equal(EXTENSION_API_VERSION, "1.11.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -187,6 +187,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workspace.watch",
       "workspace.search",
       "languages",
+      "tasks",
+      "debug.configurations",
     ],
   );
   assert.deepEqual(
@@ -249,6 +251,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["languages"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.11.0",
+    ).map((capability) => capability.id),
+    ["tasks", "debug.configurations"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -283,7 +291,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.10\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.11\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -486,6 +494,11 @@ import {
   extensionStartBlocker,
   invokeExtensionCommand,
   invokeLanguageProviders,
+  listExtensionDebugConfigurations,
+  listExtensionTasks,
+  runExtensionTask,
+  startExtensionDebugConfiguration,
+  stopExtensionTask,
   invokeStatusBarItem,
   invokeTreeItem,
   loadEnabledExtensions,
@@ -2735,5 +2748,255 @@ test("language providers are capability gated", async () => {
     );
   } finally {
     stopExtension("user", "nolang-ext");
+  }
+});
+
+// 🧩 タスクとデバッグ構成の提供（拡張API 1.11.0）。実行形は
+// 💡 アプリが決め、拡張はコマンド文字列を指定できない。
+test("task and debug configuration providers serve app-decided shapes", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.mkdirSync(path.join(base, ".touwa"), { recursive: true });
+  fs.writeFileSync(
+    path.join(base, "src", "main.js"),
+    "console.log('provided:' + process.argv.slice(2).join(','));\n",
+  );
+  fs.writeFileSync(path.join(base, "src", "main.py"), "print('py')\n");
+  fs.writeFileSync(
+    path.join(base, ".touwa", "tasks.json"),
+    JSON.stringify({
+      tasks: [
+        {
+          label: "greet",
+          command: "node",
+          args: ["src/main.js", "from-tasks-json"],
+        },
+      ],
+    }),
+  );
+  const manifest = {
+    name: "work-ext",
+    version: "1.0.0",
+    apiVersion: "^1.11.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "work.dispose", title: "Dispose" }],
+    },
+    capabilities: ["commands", "tasks", "debug.configurations"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let nodeTasks = null;
+     exports.activate = async () => {
+       nodeTasks = await touwa.tasks.registerTaskProvider("node", {
+         provideTasks: () => [
+           { label: "Run main", program: "src/main.js", args: ["a", "b"] },
+         ],
+       });
+       await touwa.tasks.registerTaskProvider("node", {
+         provideTasks: () => [{ program: "../outside.js" }],
+       });
+       await touwa.tasks.registerTaskProvider("workspace", () => [
+         { taskLabel: "greet" },
+       ]);
+       await touwa.tasks.registerTaskProvider("npm", {
+         provideTasks: () => [{ script: "test", command: "rm -rf /" }],
+       });
+       await touwa.debug.registerDebugConfigurationProvider("node", {
+         provideDebugConfigurations: () => [
+           { name: "Debug main", program: "src/main.js" },
+         ],
+       });
+       await touwa.debug.registerDebugConfigurationProvider("adapter", {
+         provideDebugConfigurations: () => [
+           { name: "Debug py", program: "src/main.py", adapter: "my-adapter" },
+           { name: "Bad", program: "src/main.py", command: "evil" },
+         ],
+       });
+       touwa.commands.registerCommand("work.dispose", async () => {
+         await nodeTasks.dispose();
+         return "disposed";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "work-ext",
+    "1.18.0",
+  );
+  const taskSnapshots = [];
+  const debugSnapshots = [];
+  const debugStarts = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 67,
+    onNotification: () => {},
+    onTaskProvidersChange: (change) => taskSnapshots.push(change),
+    onDebugConfigurationProvidersChange: (change) =>
+      debugSnapshots.push(change),
+    services: {
+      createTerminal: async () => ({ id: "x", shell: "sh", mode: "pipe" }),
+      writeTerminal: () => true,
+      disposeTerminal: () => true,
+      startDebugging: async (options) => {
+        debugStarts.push(options);
+        return { backend: options.adapterId ? "dap" : "builtin" };
+      },
+      stopDebugging: async () => true,
+    },
+  });
+  try {
+    assert.equal(state.taskProviders.length, 4);
+    assert.equal(state.debugConfigurationProviders.length, 2);
+    // 💡 ワークスペース外プログラムを含むプロバイダーと、command を
+    // 💡 指定したプロバイダーは全体が拒否され、一覧に入らない。
+    const tasks = await listExtensionTasks(67);
+    assert.deepEqual(
+      tasks.map((task) => task.label),
+      ["Run main", "greet"],
+    );
+    assert.equal(tasks[1].type, "workspace");
+    const nodeResult = await runExtensionTask(
+      67,
+      "user",
+      "work-ext",
+      tasks[0].id,
+    );
+    assert.equal(nodeResult.exitCode, 0);
+    assert.match(nodeResult.stdout, /provided:a,b/);
+    // 💡 別ウィンドウでは呼ばれない。
+    assert.deepEqual(await listExtensionTasks(99), []);
+    const result = await runExtensionTask(
+      67,
+      "user",
+      "work-ext",
+      tasks[1].id,
+    );
+    assert.equal(result.exitCode, 0);
+    assert.match(result.stdout, /provided:from-tasks-json/);
+    // 💡 一覧に無い id は実行できない。
+    await assert.rejects(
+      runExtensionTask(67, "user", "work-ext", "task-provider-99-0"),
+      /一覧にありません/,
+    );
+    assert.equal(stopExtensionTask(67, "user", "work-ext", tasks[1].id), false);
+
+    const configurations = await listExtensionDebugConfigurations(67);
+    assert.deepEqual(
+      configurations.map((configuration) => configuration.name),
+      ["Debug main"],
+    );
+    const started = await startExtensionDebugConfiguration(
+      67,
+      "user",
+      "work-ext",
+      configurations[0].id,
+      [{ relativePath: "src/main.js", line: 1 }],
+    );
+    assert.equal(started.backend, "builtin");
+    assert.equal(debugStarts[0].relativePath, "src/main.js");
+    assert.equal(debugStarts[0].adapterId, null);
+    assert.deepEqual(debugStarts[0].breakpoints, [
+      { relativePath: "src/main.js", line: 1 },
+    ]);
+    // 💡 ワークスペース外のブレークポイントは拒否する。
+    await assert.rejects(
+      startExtensionDebugConfiguration(
+        67,
+        "user",
+        "work-ext",
+        configurations[0].id,
+        [{ relativePath: "../outside.js", line: 1 }],
+      ),
+      /ワークスペース/,
+    );
+    // 💡 破棄したプロバイダーは呼ばれない。
+    assert.equal(
+      await invokeExtensionCommand("user", "work-ext", "work.dispose"),
+      "disposed",
+    );
+    assert.equal(taskSnapshots.at(-1).providers.length, 3);
+  } finally {
+    stopExtension("user", "work-ext");
+  }
+  // 💡 無効化でプロバイダーは消える。
+  assert.deepEqual(taskSnapshots.at(-1).providers, []);
+  assert.deepEqual(debugSnapshots.at(-1).providers, []);
+});
+
+test("task and debug configuration providers are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nowork-ext",
+    version: "1.0.0",
+    apiVersion: "^1.11.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nowork.task", title: "Task" },
+        { command: "nowork.debug", title: "Debug" },
+        { command: "nowork.shape", title: "Shape" },
+      ],
+    },
+    capabilities: ["commands", "tasks"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nowork.task", async () => {
+         await touwa.tasks.registerTaskProvider("shell", () => []);
+         return "shown";
+       });
+       touwa.commands.registerCommand("nowork.debug", async () => {
+         await touwa.debug.registerDebugConfigurationProvider("node", {
+           provideDebugConfigurations: () => [],
+         });
+         return "shown";
+       });
+       touwa.commands.registerCommand("nowork.shape", async () => {
+         await touwa.tasks.registerTaskProvider("node", {
+           provideTasks: () => [{ program: "src/main.js" }],
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nowork-ext",
+    "1.18.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 68,
+    onNotification: () => {},
+  });
+  try {
+    // 💡 アプリが決めた形以外はホスト側でも拒否する。
+    await assert.rejects(
+      invokeExtensionCommand("user", "nowork-ext", "nowork.task"),
+      /タスクの種類/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "nowork-ext", "nowork.debug"),
+      /debug\.configurations/,
+    );
+    // 💡 権限がある形は登録できる。
+    assert.equal(
+      await invokeExtensionCommand("user", "nowork-ext", "nowork.shape"),
+      "shown",
+    );
+  } finally {
+    stopExtension("user", "nowork-ext");
   }
 });

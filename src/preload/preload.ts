@@ -163,6 +163,8 @@ export type ExtensionHostState = {
   diagnosticCollections: ExtensionDiagnosticCollection[];
   fileWatchers: { id: string; pattern: string }[];
   languageProviders: ExtensionLanguageProvider[];
+  taskProviders: ExtensionTaskProvider[];
+  debugConfigurationProviders: ExtensionDebugConfigurationProvider[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -340,6 +342,47 @@ export type ExtensionLanguageResult = {
     endLine: number;
     endColumn: number;
   }[];
+};
+
+export type ExtensionTaskProvider = {
+  id: string;
+  type: "workspace" | "npm" | "node" | "python";
+};
+
+export type ExtensionTaskProvidersChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  providers: ExtensionTaskProvider[];
+};
+
+export type ExtensionProvidedTask = {
+  id: string;
+  extensionId: string;
+  scope: "user" | "workspace";
+  type: "workspace" | "npm" | "node" | "python";
+  label: string;
+  detail: string;
+};
+
+export type ExtensionDebugConfigurationProvider = {
+  id: string;
+  type: "node" | "python" | "go" | "adapter";
+};
+
+export type ExtensionDebugConfigurationProvidersChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  providers: ExtensionDebugConfigurationProvider[];
+};
+
+export type ExtensionProvidedDebugConfiguration = {
+  id: string;
+  extensionId: string;
+  scope: "user" | "workspace";
+  type: "node" | "python" | "go" | "adapter";
+  name: string;
+  detail: string;
+  program: string;
 };
 
 export type ExtensionNotification = {
@@ -643,6 +686,45 @@ const api = {
       request: ExtensionLanguageRequest,
     ): Promise<ExtensionLanguageResult> =>
       ipcRenderer.invoke("extensions:languageRequest", kind, request),
+    onTaskProvidersChange: (
+      callback: (event: ExtensionTaskProvidersChange) => void,
+    ): (() => void) => subscribe("extensions:taskProviders", callback),
+    listTasks: (): Promise<ExtensionProvidedTask[]> =>
+      ipcRenderer.invoke("extensions:listTasks"),
+    runTask: (
+      scope: "user" | "workspace",
+      id: string,
+      taskId: string,
+    ): Promise<TaskRunResult> =>
+      ipcRenderer.invoke("extensions:runTask", scope, id, taskId),
+    stopTask: (
+      scope: "user" | "workspace",
+      id: string,
+      taskId: string,
+    ): Promise<boolean> =>
+      ipcRenderer.invoke("extensions:stopTask", scope, id, taskId),
+    onDebugConfigurationProvidersChange: (
+      callback: (
+        event: ExtensionDebugConfigurationProvidersChange,
+      ) => void,
+    ): (() => void) =>
+      subscribe("extensions:debugConfigurationProviders", callback),
+    listDebugConfigurations: (): Promise<
+      ExtensionProvidedDebugConfiguration[]
+    > => ipcRenderer.invoke("extensions:listDebugConfigurations"),
+    startDebugConfiguration: (
+      scope: "user" | "workspace",
+      id: string,
+      configurationId: string,
+      breakpoints: DebugBreakpoint[],
+    ): Promise<{ backend: string; name: string; program: string }> =>
+      ipcRenderer.invoke(
+        "extensions:startDebugConfiguration",
+        scope,
+        id,
+        configurationId,
+        breakpoints,
+      ),
     notificationResult: (
       notificationId: number,
       actionIndex: number | null,

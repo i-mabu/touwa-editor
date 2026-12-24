@@ -23,6 +23,13 @@ import {
   writeWorkspaceFile,
 } from "../workspace/workspace-service.ts";
 import {
+  isTaskRunning,
+  runTask,
+  runTaskDefinition,
+  stopTask,
+  type TaskRunResult,
+} from "../tasks/tasks-service.ts";
+import {
   asExtensionStorageKey,
   type ExtensionStorage,
 } from "./extension-storage.ts";
@@ -60,6 +67,9 @@ export type ExtensionHostServices = {
     workspaceRoot: string;
     relativePath: string;
     breakpoints: ExtensionBreakpoint[];
+    // 💡 拡張が提供した adapter 型の構成だけが指定する。
+    // 💡 実在と拡張子の一致は所有ウィンドウ側で検証する。
+    adapterId?: string | null;
   }) => Promise<{ backend: string }>;
   stopDebugging: () => Promise<boolean>;
 };
@@ -335,6 +345,90 @@ export type ExtensionLanguageResult = {
   definitions: ExtensionDefinitionLocation[];
 };
 
+/**
+ * 💡 拡張が提供できるタスクの形。実行コマンドはアプリが決め、
+ * 💡 拡張はコマンド文字列を指定できない。
+ * 💡 workspace は `.touwa/tasks.json` のラベル参照、npm は
+ * 💡 スクリプト名、node / python はワークスペース内のファイル。
+ */
+export type ExtensionTaskType = "workspace" | "npm" | "node" | "python";
+
+/** 💡 拡張が登録したタスクプロバイダー。 */
+export type ExtensionTaskProvider = {
+  id: string;
+  type: ExtensionTaskType;
+};
+
+/** 💡 タスクプロバイダーの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionTaskProvidersChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  providers: ExtensionTaskProvider[];
+};
+
+/**
+ * 💡 拡張が提供したタスク1件（表示用）。実行に使う定義そのものは
+ * 💡 Main 側だけに保持し、所有ウィンドウは id だけを指定する。
+ */
+export type ExtensionProvidedTask = {
+  id: string;
+  extensionId: string;
+  scope: "user" | "workspace";
+  type: ExtensionTaskType;
+  label: string;
+  detail: string;
+};
+
+type StoredExtensionProvidedTask = ExtensionProvidedTask & {
+  taskLabel: string | null;
+  script: string | null;
+  program: string | null;
+  args: string[];
+};
+
+/**
+ * 💡 拡張が提供できるデバッグ構成の形。後端とコマンドはアプリが
+ * 💡 決め、拡張はコマンド文字列を指定できない。adapter は
+ * 💡 `.touwa/debug.json` のアダプター id 参照。
+ */
+export type ExtensionDebugConfigurationType =
+  | "node"
+  | "python"
+  | "go"
+  | "adapter";
+
+/** 💡 拡張が登録したデバッグ構成プロバイダー。 */
+export type ExtensionDebugConfigurationProvider = {
+  id: string;
+  type: ExtensionDebugConfigurationType;
+};
+
+/** 💡 デバッグ構成プロバイダーの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionDebugConfigurationProvidersChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  providers: ExtensionDebugConfigurationProvider[];
+};
+
+/**
+ * 💡 拡張が提供したデバッグ構成1件（表示用）。実行に使う定義は
+ * 💡 Main 側だけに保持し、所有ウィンドウは id だけを指定する。
+ */
+export type ExtensionProvidedDebugConfiguration = {
+  id: string;
+  extensionId: string;
+  scope: "user" | "workspace";
+  type: ExtensionDebugConfigurationType;
+  name: string;
+  detail: string;
+  program: string;
+};
+
+type StoredExtensionProvidedDebugConfiguration =
+  ExtensionProvidedDebugConfiguration & {
+    adapterId: string | null;
+  };
+
 type StoredExtensionFileWatcher = ExtensionFileWatcher & {
   matcher: RegExp;
   ignoreCreate: boolean;
@@ -364,6 +458,8 @@ export type ExtensionHostState = {
   diagnosticCollections: ExtensionDiagnosticCollection[];
   fileWatchers: ExtensionFileWatcher[];
   languageProviders: ExtensionLanguageProvider[];
+  taskProviders: ExtensionTaskProvider[];
+  debugConfigurationProviders: ExtensionDebugConfigurationProvider[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -406,6 +502,20 @@ type RunningExtension = {
   languageProviders: Map<string, ExtensionLanguageProvider>;
   nextLanguageProviderId: number;
   languageRequestTimes: number[];
+  taskProviders: Map<string, ExtensionTaskProvider>;
+  nextTaskProviderId: number;
+  providedTasks: Map<string, StoredExtensionProvidedTask>;
+  runningProvidedTasks: Map<string, string>;
+  debugConfigurationProviders: Map<
+    string,
+    ExtensionDebugConfigurationProvider
+  >;
+  nextDebugConfigurationProviderId: number;
+  providedDebugConfigurations: Map<
+    string,
+    StoredExtensionProvidedDebugConfiguration
+  >;
+  providedWorkRequestTimes: number[];
   searchTimes: number[];
   services: ExtensionHostServices | null;
   storage: ExtensionStorage | null;
@@ -433,6 +543,10 @@ type RunningExtension = {
   onDiagnosticsChange: (change: ExtensionDiagnosticsChange) => void;
   onLanguageProvidersChange: (
     change: ExtensionLanguageProvidersChange,
+  ) => void;
+  onTaskProvidersChange: (change: ExtensionTaskProvidersChange) => void;
+  onDebugConfigurationProvidersChange: (
+    change: ExtensionDebugConfigurationProvidersChange,
   ) => void;
   pendingNotifications: Map<
     number,
@@ -551,6 +665,31 @@ const MAX_LANGUAGE_REQUESTS_PER_WINDOW = 200;
 const LANGUAGE_REQUEST_WINDOW_MS = 10_000;
 const LANGUAGE_REQUEST_TIMEOUT_MS = 5_000;
 const LANGUAGE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_+.#-]{0,63}$/;
+const MAX_TASK_PROVIDERS_PER_EXTENSION = 8;
+const MAX_DEBUG_CONFIGURATION_PROVIDERS_PER_EXTENSION = 8;
+const MAX_PROVIDED_TASKS_PER_PROVIDER = 50;
+const MAX_PROVIDED_TASKS_TOTAL = 200;
+const MAX_PROVIDED_DEBUG_CONFIGURATIONS_PER_PROVIDER = 50;
+const MAX_PROVIDED_DEBUG_CONFIGURATIONS_TOTAL = 200;
+const MAX_PROVIDED_LABEL_CHARS = 128;
+const MAX_PROVIDED_DETAIL_CHARS = 256;
+const MAX_PROVIDED_TASK_ARGS = 16;
+const MAX_PROVIDED_TASK_ARG_CHARS = 256;
+const MAX_PROVIDED_WORK_REQUESTS_PER_WINDOW = 20;
+const PROVIDED_WORK_WINDOW_MS = 10_000;
+const PROVIDED_WORK_TIMEOUT_MS = 5_000;
+const NPM_SCRIPT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,63}$/;
+const DEBUG_ADAPTER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// 💡 アプリが決めた実行形ごとの対象拡張子。ここに無い形は受け付けない。
+const TASK_PROGRAM_EXTENSIONS: Record<string, readonly string[]> = {
+  node: [".js", ".mjs", ".cjs"],
+  python: [".py"],
+};
+const DEBUG_PROGRAM_EXTENSIONS: Record<string, readonly string[]> = {
+  node: [".js", ".mjs", ".cjs", ".ts", ".mts"],
+  python: [".py"],
+  go: [".go"],
+};
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
@@ -1752,6 +1891,379 @@ async function asDefinitionLocations(
   return locations;
 }
 
+/** 💡 自分が登録したタスクプロバイダーだけを操作できるようにする。 */
+function requireOwnedTaskProvider(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionTaskProvider {
+  const provider =
+    typeof id === "string" ? entry.taskProviders.get(id) : undefined;
+  if (provider === undefined) {
+    throw new Error("この拡張が登録したタスクプロバイダーではありません。");
+  }
+  return provider;
+}
+
+/** 💡 タスクプロバイダーの現在形を所有ウィンドウへ知らせる。 */
+function notifyTaskProvidersChange(entry: RunningExtension): void {
+  try {
+    entry.onTaskProvidersChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      providers: [...entry.taskProviders.values()].map((provider) => ({
+        ...provider,
+      })),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/** 💡 アプリが決めたタスクの形だけを受け付ける（fail-closed）。 */
+function asTaskType(value: unknown): ExtensionTaskType {
+  if (
+    value !== "workspace" &&
+    value !== "npm" &&
+    value !== "node" &&
+    value !== "python"
+  ) {
+    throw new Error(
+      "タスクの種類は workspace / npm / node / python のいずれかで指定してください。",
+    );
+  }
+  return value;
+}
+
+/** 💡 自分が登録したデバッグ構成プロバイダーだけを操作できるようにする。 */
+function requireOwnedDebugConfigurationProvider(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionDebugConfigurationProvider {
+  const provider =
+    typeof id === "string"
+      ? entry.debugConfigurationProviders.get(id)
+      : undefined;
+  if (provider === undefined) {
+    throw new Error(
+      "この拡張が登録したデバッグ構成プロバイダーではありません。",
+    );
+  }
+  return provider;
+}
+
+/** 💡 デバッグ構成プロバイダーの現在形を所有ウィンドウへ知らせる。 */
+function notifyDebugConfigurationProvidersChange(
+  entry: RunningExtension,
+): void {
+  try {
+    entry.onDebugConfigurationProvidersChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      providers: [...entry.debugConfigurationProviders.values()].map(
+        (provider) => ({ ...provider }),
+      ),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/** 💡 アプリが決めたデバッグ構成の形だけを受け付ける（fail-closed）。 */
+function asDebugConfigurationType(
+  value: unknown,
+): ExtensionDebugConfigurationType {
+  if (
+    value !== "node" &&
+    value !== "python" &&
+    value !== "go" &&
+    value !== "adapter"
+  ) {
+    throw new Error(
+      "デバッグ構成の種類は node / python / go / adapter のいずれかで指定してください。",
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 実行形をアプリ側で決めるため、コマンド・作業フォルダー・
+ * 💡 環境変数・シェル等の指定は受け付けない（黙って無視もしない）。
+ */
+function rejectExecutionFields(
+  record: Record<string, unknown>,
+  label: string,
+): void {
+  for (const field of ["command", "cwd", "env", "shell", "launch"]) {
+    if (record[field] !== undefined) {
+      throw new Error(
+        `${label}では ${field} を指定できません。実行形はアプリが決めます。`,
+      );
+    }
+  }
+}
+
+/** 💡 提供された表示名を検証する。省略時は既定名を使う。 */
+function asProvidedLabel(
+  value: unknown,
+  fallback: string,
+  label: string,
+): string {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string") {
+    throw new Error(`${label}の名前が不正です。`);
+  }
+  const text = sanitizeStatusBarText(value, MAX_PROVIDED_LABEL_CHARS).trim();
+  if (text === "") {
+    throw new Error(`${label}の名前が不正です。`);
+  }
+  return text;
+}
+
+/** 💡 提供された説明文を検証する。表示文字列として上限で切る。 */
+function asProvidedDetail(value: unknown, label: string): string {
+  if (value === undefined) return "";
+  if (typeof value !== "string") {
+    throw new Error(`${label}の detail が不正です。`);
+  }
+  return sanitizeStatusBarText(value, MAX_PROVIDED_DETAIL_CHARS);
+}
+
+/** 💡 プログラムへ渡す引数を検証する。件数と文字数に上限を設ける。 */
+function asProvidedTaskArgs(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_PROVIDED_TASK_ARGS) {
+    throw new Error(
+      `タスクの引数は最大 ${MAX_PROVIDED_TASK_ARGS} 件までです。`,
+    );
+  }
+  return value.map((arg) => {
+    if (
+      typeof arg !== "string" ||
+      arg.length > MAX_PROVIDED_TASK_ARG_CHARS ||
+      /[\u0000-\u001f\u007f]/.test(arg)
+    ) {
+      throw new Error("タスクの引数が不正です。");
+    }
+    return arg;
+  });
+}
+
+/**
+ * 💡 タスク定義の配列を検証する。形はプロバイダーの種類で決まり、
+ * 💡 プログラムのパスはワークスペース境界を通す。1件でも不正なら
+ * 💡 プロバイダー全体を拒否する（fail-closed）。
+ */
+async function asProvidedTasks(
+  entry: RunningExtension,
+  provider: ExtensionTaskProvider,
+  value: unknown,
+): Promise<StoredExtensionProvidedTask[]> {
+  if (value === null || value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_PROVIDED_TASKS_PER_PROVIDER
+  ) {
+    throw new Error(
+      `タスクはプロバイダーごとに最大 ${MAX_PROVIDED_TASKS_PER_PROVIDER} 件までです。`,
+    );
+  }
+  const tasks: StoredExtensionProvidedTask[] = [];
+  for (const [index, item] of value.entries()) {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("タスク定義の形式が不正です。");
+    }
+    const record = item as Record<string, unknown>;
+    rejectExecutionFields(record, "タスク");
+    let taskLabel: string | null = null;
+    let script: string | null = null;
+    let program: string | null = null;
+    let args: string[] = [];
+    let fallbackLabel: string;
+    if (provider.type === "workspace") {
+      if (record.args !== undefined) {
+        throw new Error("workspace タスクでは args を指定できません。");
+      }
+      if (
+        typeof record.taskLabel !== "string" ||
+        record.taskLabel === "" ||
+        record.taskLabel.length > 100 ||
+        /[\u0000-\u001f\u007f]/.test(record.taskLabel)
+      ) {
+        throw new Error(
+          "workspace タスクには .touwa/tasks.json の taskLabel が必要です。",
+        );
+      }
+      taskLabel = record.taskLabel;
+      fallbackLabel = taskLabel;
+    } else if (provider.type === "npm") {
+      if (record.args !== undefined) {
+        throw new Error("npm タスクでは args を指定できません。");
+      }
+      if (
+        typeof record.script !== "string" ||
+        !NPM_SCRIPT_PATTERN.test(record.script)
+      ) {
+        throw new Error("npm タスクにはスクリプト名 script が必要です。");
+      }
+      script = record.script;
+      fallbackLabel = `npm: ${script}`;
+    } else {
+      program = await asWorkspaceRelativePath(
+        entry,
+        record.program,
+        "タスク",
+      );
+      const extensions = TASK_PROGRAM_EXTENSIONS[provider.type] ?? [];
+      if (!extensions.includes(path.extname(program).toLowerCase())) {
+        throw new Error(
+          `${provider.type} タスクの program は ${extensions.join(" / ")} のファイルで指定してください。`,
+        );
+      }
+      args = asProvidedTaskArgs(record.args);
+      fallbackLabel = `${provider.type}: ${program}`;
+    }
+    tasks.push({
+      id: `${provider.id}-${index}`,
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      type: provider.type,
+      label: asProvidedLabel(record.label, fallbackLabel, "タスク"),
+      detail: asProvidedDetail(record.detail, "タスク"),
+      taskLabel,
+      script,
+      program,
+      args,
+    });
+  }
+  return tasks;
+}
+
+/**
+ * 💡 デバッグ構成の配列を検証する。形はプロバイダーの種類で決まり、
+ * 💡 プログラムのパスはワークスペース境界を通す。1件でも不正なら
+ * 💡 プロバイダー全体を拒否する（fail-closed）。
+ */
+async function asProvidedDebugConfigurations(
+  entry: RunningExtension,
+  provider: ExtensionDebugConfigurationProvider,
+  value: unknown,
+): Promise<StoredExtensionProvidedDebugConfiguration[]> {
+  if (value === null || value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_PROVIDED_DEBUG_CONFIGURATIONS_PER_PROVIDER
+  ) {
+    throw new Error(
+      `デバッグ構成はプロバイダーごとに最大 ${MAX_PROVIDED_DEBUG_CONFIGURATIONS_PER_PROVIDER} 件までです。`,
+    );
+  }
+  const configurations: StoredExtensionProvidedDebugConfiguration[] = [];
+  for (const [index, item] of value.entries()) {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("デバッグ構成の形式が不正です。");
+    }
+    const record = item as Record<string, unknown>;
+    rejectExecutionFields(record, "デバッグ構成");
+    if (record.args !== undefined) {
+      throw new Error("デバッグ構成では args を指定できません。");
+    }
+    const program = await asWorkspaceRelativePath(
+      entry,
+      record.program,
+      "デバッグ構成",
+    );
+    let adapterId: string | null = null;
+    if (provider.type === "adapter") {
+      if (
+        typeof record.adapter !== "string" ||
+        !DEBUG_ADAPTER_ID_PATTERN.test(record.adapter)
+      ) {
+        throw new Error(
+          "adapter デバッグ構成には .touwa/debug.json の adapter id が必要です。",
+        );
+      }
+      adapterId = record.adapter;
+      if (path.extname(program) === "") {
+        throw new Error(
+          "adapter デバッグ構成の program には拡張子が必要です。",
+        );
+      }
+    } else {
+      if (record.adapter !== undefined) {
+        throw new Error(
+          `${provider.type} デバッグ構成では adapter を指定できません。`,
+        );
+      }
+      const extensions = DEBUG_PROGRAM_EXTENSIONS[provider.type] ?? [];
+      if (!extensions.includes(path.extname(program).toLowerCase())) {
+        throw new Error(
+          `${provider.type} デバッグ構成の program は ${extensions.join(" / ")} のファイルで指定してください。`,
+        );
+      }
+    }
+    configurations.push({
+      id: `${provider.id}-${index}`,
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      type: provider.type,
+      name: asProvidedLabel(
+        record.name,
+        `${provider.type}: ${program}`,
+        "デバッグ構成",
+      ),
+      detail: asProvidedDetail(record.detail, "デバッグ構成"),
+      program,
+      adapterId,
+    });
+  }
+  return configurations;
+}
+
+/**
+ * 💡 プロバイダーを1件呼び、応答を待つ。頻度と応答時間に上限を
+ * 💡 設け、失敗は呼び出し側で結果から外す。
+ */
+async function requestProvidedWork(
+  entry: RunningExtension,
+  kind: "tasks" | "debugConfigurations",
+  providerId: string,
+): Promise<unknown> {
+  const now = Date.now();
+  entry.providedWorkRequestTimes = entry.providedWorkRequestTimes.filter(
+    (time) => now - time < PROVIDED_WORK_WINDOW_MS,
+  );
+  if (
+    entry.providedWorkRequestTimes.length >=
+    MAX_PROVIDED_WORK_REQUESTS_PER_WINDOW
+  ) {
+    throw new Error("タスク・デバッグ構成の取得が頻繁すぎます。");
+  }
+  entry.providedWorkRequestTimes.push(now);
+  return new Promise<unknown>((resolve, reject) => {
+    const requestId = entry.nextRequestId;
+    entry.nextRequestId += 1;
+    const timer = setTimeout(() => {
+      entry.pendingInvokes.delete(requestId);
+      reject(
+        new Error("タスク・デバッグ構成の応答がタイムアウトしました。"),
+      );
+    }, PROVIDED_WORK_TIMEOUT_MS);
+    entry.pendingInvokes.set(requestId, { resolve, reject, timer });
+    try {
+      entry.child.send({
+        type: "providedWorkRequest",
+        requestId,
+        providerId,
+        kind,
+      });
+    } catch (error) {
+      entry.pendingInvokes.delete(requestId);
+      clearTimeout(timer);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
+
 /** 💡 クイックピック候補を検証する。value は単純な値だけ受け付ける。 */
 function asQuickPickItems(
   value: unknown,
@@ -1990,6 +2502,22 @@ function cleanupEntryResources(entry: RunningExtension): void {
     notifyLanguageProvidersChange(entry);
   }
   entry.languageRequestTimes = [];
+  if (entry.taskProviders.size > 0) {
+    entry.taskProviders.clear();
+    notifyTaskProvidersChange(entry);
+  }
+  entry.providedTasks.clear();
+  // 💡 実行中の提供タスクは無効化・ホスト終了で止める。
+  for (const label of entry.runningProvidedTasks.values()) {
+    stopTask(label);
+  }
+  entry.runningProvidedTasks.clear();
+  if (entry.debugConfigurationProviders.size > 0) {
+    entry.debugConfigurationProviders.clear();
+    notifyDebugConfigurationProvidersChange(entry);
+  }
+  entry.providedDebugConfigurations.clear();
+  entry.providedWorkRequestTimes = [];
   entry.searchTimes = [];
   const services = entry.services;
   if (services !== null) {
@@ -2911,6 +3439,67 @@ async function handleApiCall(
       notifyLanguageProvidersChange(entry);
       return true;
     }
+    case "tasks.registerProvider": {
+      requireCapability(entry, "tasks");
+      requireWorkspaceRoot(entry);
+      if (entry.taskProviders.size >= MAX_TASK_PROVIDERS_PER_EXTENSION) {
+        throw new Error(
+          `タスクプロバイダーは拡張ごとに最大 ${MAX_TASK_PROVIDERS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const provider: ExtensionTaskProvider = {
+        id: `task-provider-${entry.nextTaskProviderId}`,
+        type: asTaskType(args.type),
+      };
+      entry.nextTaskProviderId += 1;
+      entry.taskProviders.set(provider.id, provider);
+      notifyTaskProvidersChange(entry);
+      return { ...provider };
+    }
+    case "tasks.disposeProvider": {
+      requireCapability(entry, "tasks");
+      const provider = requireOwnedTaskProvider(entry, args.id);
+      entry.taskProviders.delete(provider.id);
+      for (const [taskId] of entry.providedTasks) {
+        if (taskId.startsWith(`${provider.id}-`)) {
+          entry.providedTasks.delete(taskId);
+        }
+      }
+      notifyTaskProvidersChange(entry);
+      return true;
+    }
+    case "debug.registerConfigurationProvider": {
+      requireCapability(entry, "debug.configurations");
+      requireWorkspaceRoot(entry);
+      if (
+        entry.debugConfigurationProviders.size >=
+        MAX_DEBUG_CONFIGURATION_PROVIDERS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `デバッグ構成プロバイダーは拡張ごとに最大 ${MAX_DEBUG_CONFIGURATION_PROVIDERS_PER_EXTENSION} 個までです。`,
+        );
+      }
+      const provider: ExtensionDebugConfigurationProvider = {
+        id: `debug-configuration-provider-${entry.nextDebugConfigurationProviderId}`,
+        type: asDebugConfigurationType(args.type),
+      };
+      entry.nextDebugConfigurationProviderId += 1;
+      entry.debugConfigurationProviders.set(provider.id, provider);
+      notifyDebugConfigurationProvidersChange(entry);
+      return { ...provider };
+    }
+    case "debug.disposeConfigurationProvider": {
+      requireCapability(entry, "debug.configurations");
+      const provider = requireOwnedDebugConfigurationProvider(entry, args.id);
+      entry.debugConfigurationProviders.delete(provider.id);
+      for (const [configurationId] of entry.providedDebugConfigurations) {
+        if (configurationId.startsWith(`${provider.id}-`)) {
+          entry.providedDebugConfigurations.delete(configurationId);
+        }
+      }
+      notifyDebugConfigurationProvidersChange(entry);
+      return true;
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -3063,6 +3652,10 @@ export async function startExtension(options: {
   onLanguageProvidersChange?: (
     change: ExtensionLanguageProvidersChange,
   ) => void;
+  onTaskProvidersChange?: (change: ExtensionTaskProvidersChange) => void;
+  onDebugConfigurationProvidersChange?: (
+    change: ExtensionDebugConfigurationProvidersChange,
+  ) => void;
   services?: ExtensionHostServices;
   storage?: ExtensionStorage;
 }): Promise<ExtensionHostState> {
@@ -3107,6 +3700,14 @@ export async function startExtension(options: {
     languageProviders: new Map(),
     nextLanguageProviderId: 1,
     languageRequestTimes: [],
+    taskProviders: new Map(),
+    nextTaskProviderId: 1,
+    providedTasks: new Map(),
+    runningProvidedTasks: new Map(),
+    debugConfigurationProviders: new Map(),
+    nextDebugConfigurationProviderId: 1,
+    providedDebugConfigurations: new Map(),
+    providedWorkRequestTimes: [],
     searchTimes: [],
     services: options.services ?? null,
     storage: options.storage ?? null,
@@ -3127,6 +3728,9 @@ export async function startExtension(options: {
     onDiagnosticsChange: options.onDiagnosticsChange ?? (() => {}),
     onLanguageProvidersChange:
       options.onLanguageProvidersChange ?? (() => {}),
+    onTaskProvidersChange: options.onTaskProvidersChange ?? (() => {}),
+    onDebugConfigurationProvidersChange:
+      options.onDebugConfigurationProvidersChange ?? (() => {}),
     pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
@@ -3182,7 +3786,9 @@ export async function startExtension(options: {
       return;
     }
     if (
-      (raw.type === "invokeResult" || raw.type === "languageResult") &&
+      (raw.type === "invokeResult" ||
+        raw.type === "languageResult" ||
+        raw.type === "providedWorkResult") &&
       typeof raw.requestId === "number"
     ) {
       const pending = entry.pendingInvokes.get(raw.requestId);
@@ -3675,6 +4281,312 @@ export async function invokeLanguageProviders(
   return empty;
 }
 
+/**
+ * 💡 所有ウィンドウの拡張が提供するタスクを集約する。対象は
+ * 💡 `tasks` 権限を宣言したプロバイダーだけで、定義は Main 側で
+ * 💡 検証して保持し、表示用だけを返す。失敗したプロバイダーは
+ * 💡 結果から外して進む。
+ */
+export async function listExtensionTasks(
+  ownerId: number,
+): Promise<ExtensionProvidedTask[]> {
+  const targets: {
+    entry: RunningExtension;
+    provider: ExtensionTaskProvider;
+  }[] = [];
+  for (const entry of running.values()) {
+    if (
+      entry.ownerId !== ownerId ||
+      !entry.ready ||
+      !entry.info.capabilities.includes("tasks")
+    ) {
+      continue;
+    }
+    for (const provider of entry.taskProviders.values()) {
+      targets.push({ entry, provider });
+    }
+  }
+  const results = await Promise.all(
+    targets.map(async ({ entry, provider }) => {
+      try {
+        const raw = await requestProvidedWork(entry, "tasks", provider.id);
+        return await asProvidedTasks(entry, provider, raw);
+      } catch (error) {
+        pushLog(
+          entry,
+          `タスクの取得に失敗しました: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return [];
+      }
+    }),
+  );
+  const tasks: ExtensionProvidedTask[] = [];
+  for (const [index, provided] of results.entries()) {
+    const { entry } = targets[index];
+    // 💡 前回の一覧は置き換える。実行中タスクの停止情報は残す。
+    for (const [taskId] of entry.providedTasks) {
+      if (taskId.startsWith(`${targets[index].provider.id}-`)) {
+        entry.providedTasks.delete(taskId);
+      }
+    }
+    for (const task of provided) {
+      if (tasks.length >= MAX_PROVIDED_TASKS_TOTAL) break;
+      entry.providedTasks.set(task.id, task);
+      tasks.push({
+        id: task.id,
+        extensionId: task.extensionId,
+        scope: task.scope,
+        type: task.type,
+        label: task.label,
+        detail: task.detail,
+      });
+    }
+  }
+  return tasks;
+}
+
+/**
+ * 💡 拡張が提供したタスクを実行する。所有ウィンドウから id だけを
+ * 💡 受け付け、定義は Main 側の保持分を再検証してから、アプリが
+ * 💡 決めた形で実行する。workspace 型は tasks.json を読み直す。
+ */
+export async function runExtensionTask(
+  ownerId: number,
+  scope: "user" | "workspace",
+  id: string,
+  taskId: string,
+): Promise<TaskRunResult> {
+  const entry = running.get(extensionKey(scope, id));
+  if (!entry || !entry.ready || entry.ownerId !== ownerId) {
+    throw new Error("拡張が起動していません。有効化してから実行してください。");
+  }
+  requireCapability(entry, "tasks");
+  const root = requireWorkspaceRoot(entry);
+  const task = entry.providedTasks.get(taskId);
+  if (task === undefined) {
+    throw new Error(
+      "このタスクは一覧にありません。再読み込みしてから実行してください。",
+    );
+  }
+  if (entry.runningProvidedTasks.has(taskId)) {
+    throw new Error(`タスクは既に実行中です: ${task.label}`);
+  }
+  // 💡 実行直前にも定義を再検証する（パス境界を含む）。
+  const provider = [...entry.taskProviders.values()].find(
+    (candidate) => taskId.startsWith(`${candidate.id}-`),
+  );
+  if (provider === undefined) {
+    throw new Error("このタスクのプロバイダーは解除されています。");
+  }
+  const [validated] = await asProvidedTasks(entry, provider, [
+    task.type === "workspace"
+      ? { label: task.label, detail: task.detail, taskLabel: task.taskLabel }
+      : task.type === "npm"
+        ? { label: task.label, detail: task.detail, script: task.script }
+        : {
+            label: task.label,
+            detail: task.detail,
+            program: task.program,
+            args: task.args,
+          },
+  ]);
+  const internalLabel =
+    validated.type === "workspace"
+      ? (validated.taskLabel as string)
+      : `extension:${scope}:${id}:${taskId}`;
+  if (isTaskRunning(internalLabel)) {
+    throw new Error(`タスクは既に実行中です: ${task.label}`);
+  }
+  entry.runningProvidedTasks.set(taskId, internalLabel);
+  try {
+    if (validated.type === "workspace") {
+      return await runTask(root, internalLabel);
+    }
+    // 💡 コマンドと引数の形はアプリが決める。拡張は指定できない。
+    const command =
+      validated.type === "npm"
+        ? "npm"
+        : validated.type === "node"
+          ? "node"
+          : process.platform === "win32"
+            ? "python"
+            : "python3";
+    const args =
+      validated.type === "npm"
+        ? ["run", validated.script as string]
+        : [validated.program as string, ...validated.args];
+    return await runTaskDefinition(root, {
+      label: internalLabel,
+      command,
+      args,
+      cwd: ".",
+    });
+  } finally {
+    entry.runningProvidedTasks.delete(taskId);
+  }
+}
+
+/**
+ * 💡 実行中の提供タスクを止める。所有ウィンドウからだけ受け付け、
+ * 💡 自分が開始したものだけを対象にする。
+ */
+export function stopExtensionTask(
+  ownerId: number,
+  scope: "user" | "workspace",
+  id: string,
+  taskId: string,
+): boolean {
+  const entry = running.get(extensionKey(scope, id));
+  if (!entry || !entry.ready || entry.ownerId !== ownerId) return false;
+  if (!entry.info.capabilities.includes("tasks")) return false;
+  const label = entry.runningProvidedTasks.get(taskId);
+  if (label === undefined) return false;
+  return stopTask(label).stopped;
+}
+
+/**
+ * 💡 所有ウィンドウの拡張が提供するデバッグ構成を集約する。対象は
+ * 💡 `debug.configurations` 権限を宣言したプロバイダーだけで、
+ * 💡 定義は Main 側で検証して保持し、表示用だけを返す。
+ */
+export async function listExtensionDebugConfigurations(
+  ownerId: number,
+): Promise<ExtensionProvidedDebugConfiguration[]> {
+  const targets: {
+    entry: RunningExtension;
+    provider: ExtensionDebugConfigurationProvider;
+  }[] = [];
+  for (const entry of running.values()) {
+    if (
+      entry.ownerId !== ownerId ||
+      !entry.ready ||
+      !entry.info.capabilities.includes("debug.configurations")
+    ) {
+      continue;
+    }
+    for (const provider of entry.debugConfigurationProviders.values()) {
+      targets.push({ entry, provider });
+    }
+  }
+  const results = await Promise.all(
+    targets.map(async ({ entry, provider }) => {
+      try {
+        const raw = await requestProvidedWork(
+          entry,
+          "debugConfigurations",
+          provider.id,
+        );
+        return await asProvidedDebugConfigurations(entry, provider, raw);
+      } catch (error) {
+        pushLog(
+          entry,
+          `デバッグ構成の取得に失敗しました: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return [];
+      }
+    }),
+  );
+  const configurations: ExtensionProvidedDebugConfiguration[] = [];
+  for (const [index, provided] of results.entries()) {
+    const { entry, provider } = targets[index];
+    for (const [configurationId] of entry.providedDebugConfigurations) {
+      if (configurationId.startsWith(`${provider.id}-`)) {
+        entry.providedDebugConfigurations.delete(configurationId);
+      }
+    }
+    for (const configuration of provided) {
+      if (
+        configurations.length >= MAX_PROVIDED_DEBUG_CONFIGURATIONS_TOTAL
+      ) {
+        break;
+      }
+      entry.providedDebugConfigurations.set(configuration.id, configuration);
+      configurations.push({
+        id: configuration.id,
+        extensionId: configuration.extensionId,
+        scope: configuration.scope,
+        type: configuration.type,
+        name: configuration.name,
+        detail: configuration.detail,
+        program: configuration.program,
+      });
+    }
+  }
+  return configurations;
+}
+
+/**
+ * 💡 拡張が提供したデバッグ構成を開始する。所有ウィンドウから id と
+ * 💡 ブレークポイントだけを受け付け、定義は Main 側の保持分を
+ * 💡 再検証してから、本体と同じ後端選択・所有権で開始する。
+ */
+export async function startExtensionDebugConfiguration(
+  ownerId: number,
+  scope: "user" | "workspace",
+  id: string,
+  configurationId: string,
+  breakpoints: ExtensionBreakpoint[] = [],
+): Promise<{ backend: string; name: string; program: string }> {
+  const entry = running.get(extensionKey(scope, id));
+  if (!entry || !entry.ready || entry.ownerId !== ownerId) {
+    throw new Error("拡張が起動していません。有効化してから実行してください。");
+  }
+  requireCapability(entry, "debug.configurations");
+  const root = requireWorkspaceRoot(entry);
+  const configuration =
+    entry.providedDebugConfigurations.get(configurationId);
+  if (configuration === undefined) {
+    throw new Error(
+      "このデバッグ構成は一覧にありません。再読み込みしてから開始してください。",
+    );
+  }
+  const provider = [...entry.debugConfigurationProviders.values()].find(
+    (candidate) => configurationId.startsWith(`${candidate.id}-`),
+  );
+  if (provider === undefined) {
+    throw new Error("このデバッグ構成のプロバイダーは解除されています。");
+  }
+  // 💡 実行直前にも定義とブレークポイントのパスを再検証する。
+  const [validated] = await asProvidedDebugConfigurations(entry, provider, [
+    {
+      name: configuration.name,
+      detail: configuration.detail,
+      program: configuration.program,
+      ...(configuration.adapterId === null
+        ? {}
+        : { adapter: configuration.adapterId }),
+    },
+  ]);
+  const validBreakpoints: ExtensionBreakpoint[] = [];
+  for (const breakpoint of asBreakpoints(breakpoints)) {
+    validBreakpoints.push({
+      relativePath: await asWorkspaceRelativePath(
+        entry,
+        breakpoint.relativePath,
+        "ブレークポイント",
+      ),
+      line: breakpoint.line,
+    });
+  }
+  const services = requireServices(entry);
+  const result = await services.startDebugging({
+    workspaceRoot: root,
+    relativePath: validated.program,
+    breakpoints: validBreakpoints,
+    adapterId: validated.adapterId,
+  });
+  entry.debugging = true;
+  return {
+    backend: result.backend,
+    name: validated.name,
+    program: validated.program,
+  };
+}
+
 /** 💡 拡張の現在の実行状態を返す。 */
 export function stateOf(key: string, enabled: boolean): ExtensionHostState {
   const entry = running.get(key);
@@ -3718,6 +4630,14 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
           ...provider,
           languages: [...provider.languages],
           triggerCharacters: [...provider.triggerCharacters],
+        }))
+      : [],
+    taskProviders: entry
+      ? [...entry.taskProviders.values()].map((provider) => ({ ...provider }))
+      : [],
+    debugConfigurationProviders: entry
+      ? [...entry.debugConfigurationProviders.values()].map((provider) => ({
+          ...provider,
         }))
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],

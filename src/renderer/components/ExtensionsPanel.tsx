@@ -663,6 +663,24 @@ export function ExtensionsPanel({
                 .join(" / ")}
             </p>
           )}
+          {extension.host.taskProviders.length > 0 && (
+            <p className="muted">
+              タスク:{" "}
+              {extension.host.taskProviders
+                .map((provider) => provider.type)
+                .join(" / ")}
+              （タスクパネルに表示）
+            </p>
+          )}
+          {extension.host.debugConfigurationProviders.length > 0 && (
+            <p className="muted">
+              デバッグ構成:{" "}
+              {extension.host.debugConfigurationProviders
+                .map((provider) => provider.type)
+                .join(" / ")}
+              （デバッグパネルに表示）
+            </p>
+          )}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}

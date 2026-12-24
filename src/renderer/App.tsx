@@ -1589,6 +1589,26 @@ export default function App() {
                 onListTasks={() => window.touwa.tasks.list()}
                 onRunTask={(label) => window.touwa.tasks.run(label)}
                 onStopTask={(label) => window.touwa.tasks.stop(label)}
+                onListExtensionTasks={() =>
+                  window.touwa.extensions.listTasks()
+                }
+                onRunExtensionTask={(task) =>
+                  window.touwa.extensions.runTask(
+                    task.scope,
+                    task.extensionId,
+                    task.id,
+                  )
+                }
+                onStopExtensionTask={(task) =>
+                  window.touwa.extensions.stopTask(
+                    task.scope,
+                    task.extensionId,
+                    task.id,
+                  )
+                }
+                onTaskProvidersChange={(callback) =>
+                  window.touwa.extensions.onTaskProvidersChange(callback)
+                }
               />
             )}
             {pane === "terminal" && (
@@ -1623,6 +1643,24 @@ export default function App() {
                 }
                 breakpoints={breakpoints}
                 onOpenFile={(path, line) => void openFile(path, line)}
+                onListExtensionDebugConfigurations={() =>
+                  window.touwa.extensions.listDebugConfigurations()
+                }
+                onStartExtensionDebugConfiguration={async (
+                  configuration,
+                ) => {
+                  await window.touwa.extensions.startDebugConfiguration(
+                    configuration.scope,
+                    configuration.extensionId,
+                    configuration.id,
+                    allBreakpoints(),
+                  );
+                }}
+                onDebugConfigurationProvidersChange={(callback) =>
+                  window.touwa.extensions.onDebugConfigurationProvidersChange(
+                    callback,
+                  )
+                }
               />
             )}
             {pane === "extensions" && (

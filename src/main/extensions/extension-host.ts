@@ -41,6 +41,12 @@ type HostMessage =
       kind: string;
       requestJson: string;
     }
+  | {
+      type: "providedWorkRequest";
+      requestId: number;
+      providerId: string;
+      kind: string;
+    }
   | { type: "deactivate" }
   | {
       type: "apiResponse";
@@ -67,6 +73,8 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
   const webviewHandlers = new Map();
   const watcherHandlers = new Map();
   const languageHandlers = new Map();
+  const taskHandlers = new Map();
+  const debugConfigurationHandlers = new Map();
   const timers = new Map();
   let nextTimerId = 1;
 
@@ -863,6 +871,95 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     return registration;
   };
 
+
+  const registerTaskProvider = (type, provider) => {
+    requireCapability("tasks");
+    if (
+      type !== "workspace" &&
+      type !== "npm" &&
+      type !== "node" &&
+      type !== "python"
+    ) {
+      throw new Error(
+        "タスクの種類は workspace / npm / node / python のいずれかで指定してください。",
+      );
+    }
+    const handler =
+      typeof provider === "function"
+        ? provider
+        : provider && typeof provider === "object"
+          ? provider.provideTasks
+          : undefined;
+    if (typeof handler !== "function") {
+      throw new Error("タスクプロバイダーには provideTasks 関数が必要です。");
+    }
+    const registration = (async () => {
+      const info = await callApi("tasks.registerProvider", { type });
+      let disposed = false;
+      taskHandlers.set(info.id, handler);
+      return Object.freeze({
+        id: info.id,
+        type: info.type,
+        dispose: async () => {
+          requireCapability("tasks");
+          if (disposed) return false;
+          disposed = true;
+          taskHandlers.delete(info.id);
+          return callApi("tasks.disposeProvider", { id: info.id });
+        },
+      });
+    })();
+    pendingRegistrations.push(registration.catch(() => {}));
+    return registration;
+  };
+
+  const registerDebugConfigurationProvider = (type, provider) => {
+    requireCapability("debug.configurations");
+    if (
+      type !== "node" &&
+      type !== "python" &&
+      type !== "go" &&
+      type !== "adapter"
+    ) {
+      throw new Error(
+        "デバッグ構成の種類は node / python / go / adapter のいずれかで指定してください。",
+      );
+    }
+    const handler =
+      typeof provider === "function"
+        ? provider
+        : provider && typeof provider === "object"
+          ? provider.provideDebugConfigurations
+          : undefined;
+    if (typeof handler !== "function") {
+      throw new Error(
+        "デバッグ構成プロバイダーには provideDebugConfigurations 関数が必要です。",
+      );
+    }
+    const registration = (async () => {
+      const info = await callApi("debug.registerConfigurationProvider", {
+        type,
+      });
+      let disposed = false;
+      debugConfigurationHandlers.set(info.id, handler);
+      return Object.freeze({
+        id: info.id,
+        type: info.type,
+        dispose: async () => {
+          requireCapability("debug.configurations");
+          if (disposed) return false;
+          disposed = true;
+          debugConfigurationHandlers.delete(info.id);
+          return callApi("debug.disposeConfigurationProvider", {
+            id: info.id,
+          });
+        },
+      });
+    })();
+    pendingRegistrations.push(registration.catch(() => {}));
+    return registration;
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -1024,7 +1121,13 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       registerDefinitionProvider: (selector, provider) =>
         registerLanguageProvider("definition", selector, provider),
     }),
+    tasks: Object.freeze({
+      registerTaskProvider: (type, provider) =>
+        registerTaskProvider(type, provider),
+    }),
     debug: Object.freeze({
+      registerDebugConfigurationProvider: (type, provider) =>
+        registerDebugConfigurationProvider(type, provider),
       startDebugging: (relativePath, breakpoints) => {
         requireCapability("debug.start");
         return callApi("debug.start", {
@@ -1302,6 +1405,18 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       webviewHandlers.clear();
       watcherHandlers.clear();
       languageHandlers.clear();
+      taskHandlers.clear();
+      debugConfigurationHandlers.clear();
+    },
+    dispatchProvidedWorkRequest: async (kind, providerId) => {
+      const handlers =
+        kind === "tasks" ? taskHandlers : debugConfigurationHandlers;
+      const handler = handlers.get(providerId);
+      if (!handler) {
+        throw new Error("プロバイダーが登録されていません。");
+      }
+      const result = await handler();
+      return JSON.stringify(result ?? null);
     },
     dispatchLanguageRequest: async (providerId, requestJson) => {
       const handler = languageHandlers.get(providerId);
@@ -1351,6 +1466,10 @@ type BootstrapResult = {
   dispatchLanguageRequest: (
     providerId: string,
     requestJson: string,
+  ) => Promise<string>;
+  dispatchProvidedWorkRequest: (
+    kind: string,
+    providerId: string,
   ) => Promise<string>;
 };
 
@@ -1491,6 +1610,40 @@ process.on("message", (message: HostMessage) => {
         (error: unknown) =>
           send({
             type: "languageResult",
+            requestId: message.requestId,
+            ok: false,
+            resultJson: "null",
+            error: errorText(error),
+          }),
+      );
+    return;
+  }
+  if (message.type === "providedWorkRequest") {
+    const current = bootstrap;
+    if (current === null) {
+      send({
+        type: "providedWorkResult",
+        requestId: message.requestId,
+        ok: false,
+        resultJson: "null",
+        error: "拡張が起動していません。",
+      });
+      return;
+    }
+    current
+      .dispatchProvidedWorkRequest(message.kind, message.providerId)
+      .then(
+        (resultJson) =>
+          send({
+            type: "providedWorkResult",
+            requestId: message.requestId,
+            ok: true,
+            resultJson,
+            error: null,
+          }),
+        (error: unknown) =>
+          send({
+            type: "providedWorkResult",
             requestId: message.requestId,
             ok: false,
             resultJson: "null",

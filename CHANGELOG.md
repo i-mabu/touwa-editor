@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.18.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.11.0`）: `tasks` 権限に対応する `touwa.tasks.registerTaskProvider(type, provider)` を追加。`type` はアプリが決めた実行形（`workspace` / `npm` / `node` / `python`）で、`provider` は関数か `provideTasks` を持つオブジェクト。タスクは `workspace` なら `{ label?, detail?, taskLabel }`（`.touwa/tasks.json` のラベル参照）、`npm` なら `{ label?, detail?, script }`、`node` / `python` なら `{ label?, detail?, program, args? }`（ワークスペース内のファイル）を返す。登録は Promise で返り、解決値の `dispose()` で解除できる。提供されたタスクはタスクパネルの「拡張のタスク」に表示され、実行・停止できる。拡張パネルには登録状況を表示
+- `debug.configurations` 権限に対応する `touwa.debug.registerDebugConfigurationProvider(type, provider)` を追加。`type` は `node` / `python` / `go` / `adapter` で、`provider` は関数か `provideDebugConfigurations` を持つオブジェクト。構成は `{ name?, detail?, program }`（`adapter` 型は `.touwa/debug.json` のアダプター id である `adapter` も必須）を返す。提供された構成はデバッグパネルの「拡張のデバッグ構成」に表示され、本体と同じ後端選択・所有権で開始できる
+
+### Changed
+
+- 実行形はアプリが決める: 拡張はコマンド文字列・作業フォルダー・環境変数・シェルを指定できず、指定した定義は拒否する。`workspace` タスクは実行時に tasks.json を読み直し、`npm` はスクリプト名、`node` / `python` はワークスペース内の対象ファイルからアプリがコマンドを組み立てる。`adapter` 型のデバッグ構成は debug.json に実在し拡張子も合うアダプターだけを受け付ける
+- プロバイダーは拡張ごとに各最大8個、定義はプロバイダーごとに最大50件（集約200件）、表示名128文字・説明256文字・引数16件まで。定義は Main 側で検証して保持し、所有ウィンドウは id だけを指定する（実行直前にも再検証）。プログラムとブレークポイントのパスはワークスペース内の相対パスだけを受け付け、取得は拡張ごとに10秒20回・応答は5秒で頭打ちになる。実行中の提供タスクは停止でき、無効化・ホスト終了でプロバイダーと実行中タスクは消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.17.0] - 2026-12-24
 
 ### Added

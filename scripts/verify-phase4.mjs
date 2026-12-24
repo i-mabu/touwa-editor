@@ -62,6 +62,8 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "registerCompletionItemProvider",
   "registerHoverProvider",
   "registerDefinitionProvider",
+  "registerTaskProvider",
+  "registerDebugConfigurationProvider",
   "showWarningMessage",
   "showErrorMessage",
   "onDidSaveTextDocument",
@@ -97,6 +99,12 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "workspace.search",
   "languages",
   "invokeLanguageProviders",
+  "tasks",
+  "debug.configurations",
+  "listExtensionTasks",
+  "runExtensionTask",
+  "listExtensionDebugConfigurations",
+  "startExtensionDebugConfiguration",
   "resolveNotification",
   "emitExtensionEvent",
   "ExtensionHostServices",
@@ -130,12 +138,28 @@ requireTokens("src/main/ipc/register-ipc.ts", [
   "extensions:diagnostics",
   "extensions:languageProviders",
   "extensions:languageRequest",
+  "extensions:taskProviders",
+  "extensions:listTasks",
+  "extensions:runTask",
+  "extensions:stopTask",
+  "extensions:debugConfigurationProviders",
+  "extensions:listDebugConfigurations",
+  "extensions:startDebugConfiguration",
   "extensions:notificationResult",
   "settings:get",
   "settings:set",
 ]);
 
-requireTokens("src/preload/preload.ts", ["extensions", "settings"]);
+requireTokens("src/preload/preload.ts", [
+  "extensions",
+  "settings",
+  "onTaskProvidersChange",
+  "listTasks",
+  "runTask",
+  "onDebugConfigurationProvidersChange",
+  "listDebugConfigurations",
+  "startDebugConfiguration",
+]);
 
 requireTokens("src/renderer/components/ExtensionsPanel.tsx", [
   "ExtensionsPanel",

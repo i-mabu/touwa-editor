@@ -171,31 +171,33 @@ export async function loadTasks(root: string): Promise<TasksListResult> {
   }
 }
 
-/** 💡 Runs one declared task, looked up by label at run time. */
-export async function runTask(
+/**
+ * 💡 Runs one task definition Main itself constructed (for example an
+ * extension-provided task in an app-decided shape). The label is the
+ * stop key; a label that is already running is rejected.
+ */
+export async function runTaskDefinition(
   root: string,
-  label: string,
+  definition: TaskDef,
 ): Promise<TaskRunResult> {
-  const { tasks, error } = await loadTasks(root);
-  if (error !== null) throw new Error(error);
-  const task = tasks.find((candidate) => candidate.label === label);
-  if (!task) throw new Error(`Task not found: ${label}`);
-  const cwd = task.cwd === "." ? root : assertWorkspacePath(root, task.cwd);
-  if (runningTasks.has(task.label)) {
-    throw new Error(`タスクは既に実行中です: ${task.label}`);
+  assertBareCommand(definition.command);
+  const cwd =
+    definition.cwd === "." ? root : assertWorkspacePath(root, definition.cwd);
+  if (runningTasks.has(definition.label)) {
+    throw new Error(`タスクは既に実行中です: ${definition.label}`);
   }
   const controller = new AbortController();
-  runningTasks.set(task.label, controller);
+  runningTasks.set(definition.label, controller);
   try {
     const result: ProcessRunResult = await runProcess({
-      command: task.command,
-      args: task.args,
+      command: definition.command,
+      args: definition.args,
       cwd,
       timeoutMs: TASK_TIMEOUT_MS,
       signal: controller.signal,
     });
     return {
-      label: task.label,
+      label: definition.label,
       exitCode: result.exitCode,
       signal: result.signal,
       timedOut: result.timedOut,
@@ -207,8 +209,20 @@ export async function runTask(
       durationMs: result.durationMs,
     };
   } finally {
-    if (runningTasks.get(task.label) === controller) {
-      runningTasks.delete(task.label);
+    if (runningTasks.get(definition.label) === controller) {
+      runningTasks.delete(definition.label);
     }
   }
+}
+
+/** 💡 Runs one declared task, looked up by label at run time. */
+export async function runTask(
+  root: string,
+  label: string,
+): Promise<TaskRunResult> {
+  const { tasks, error } = await loadTasks(root);
+  if (error !== null) throw new Error(error);
+  const task = tasks.find((candidate) => candidate.label === label);
+  if (!task) throw new Error(`Task not found: ${label}`);
+  return runTaskDefinition(root, task);
 }
