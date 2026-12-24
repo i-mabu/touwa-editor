@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.41.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.34.0`）: `workbench.isolationInfo` 権限に対応する隔離の情報APIを追加。`touwa.isolationInfo.getAll(options?)` は拡張ホストの隔離まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.isolationInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.isolationInfo.getSelf()` はこの拡張自身の隔離状態 `{ scope, ready, running, isolationMode, codeGeneration, requireScope, processAccess, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は拡張ごとの子プロセス・最小限の起動環境・入口の上限・異常時と停止時の終了・vm コンテキストへの閉じ込め・コード生成の無効化・コンテキスト内で作るAPI・`require` は `'touwa'` だけ・渡すグローバル・`process` と Node API なし・console とタイマーの上限・JSON での受け渡し・権限の二重検証・Main 側の境界検証・凍結されたAPI面で、入口の場所・ログ本文・他の拡張の状態は返さない。参照のみで隔離の形は変更できない。権限カタログは54件
+
+### Changed
+
+- 隔離まわりの上限（入口100万バイト・タイマー最大60秒・起動失敗の終了猶予・deactivate の完了待ち上限）を `src/shared/isolation-info.ts` へ正本化し、ホスト側と Main 側の判定も同じ値を参照するよう統一。互換判定の情報の例を本体 `1.41.0`・拡張API `~1.34.0` / `1.34.x` へ追随
+
 ## [1.40.0] - 2026-12-24
 
 ### Added

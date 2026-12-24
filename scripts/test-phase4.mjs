@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.33.0");
+  assert.equal(EXTENSION_API_VERSION, "1.34.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -221,6 +221,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.manifestInfo",
       "workbench.compatibilityInfo",
       "workbench.activationInfo",
+      "workbench.isolationInfo",
     ],
   );
   assert.deepEqual(
@@ -421,6 +422,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.activationInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.34.0",
+    ).map((capability) => capability.id),
+    ["workbench.isolationInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -455,7 +462,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.33.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.34.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5444,9 +5451,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.33.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.34.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.activationInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.isolationInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -6973,18 +6980,18 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 53);
+    assert.equal(all.total, 54);
     assert.equal(all.truncated, false);
-    assert.equal(all.permissions.length, 53);
+    assert.equal(all.permissions.length, 54);
     assert.equal(all.permissions[0].id, "commands");
     assert.equal(all.permissions[0].category, "contribution");
     assert.equal(all.permissions[0].namespace, "commands");
     assert.equal(all.permissions[0].declared, true);
-    assert.equal(all.permissions.at(-1).id, "workbench.activationInfo");
-    assert.equal(all.permissions.at(-1).since, "1.33.0");
+    assert.equal(all.permissions.at(-1).id, "workbench.isolationInfo");
+    assert.equal(all.permissions.at(-1).since, "1.34.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 25);
+    assert.equal(workbench.total, 26);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7012,16 +7019,17 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 53);
+    assert.equal(counts.total, 54);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 25,
+      storage: 2, editor: 3, workbench: 26,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
     assert.equal(counts.bySince["1.31.0"], 1);
     assert.equal(counts.bySince["1.32.0"], 1);
     assert.equal(counts.bySince["1.33.0"], 1);
+    assert.equal(counts.bySince["1.34.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7292,7 +7300,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.33.0",
+      extensionApiVersion: "1.34.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -7492,5 +7500,152 @@ test("activation info is capability gated separately", async () => {
     assert.equal(await invokeExtensionCommand("user", "noactivationinfo-ext", "noactivationinfo.ok"), "ok");
   } finally {
     stopExtension("user", "noactivationinfo-ext");
+  }
+});
+
+// 📝 隔離の情報（拡張API 1.34.0）。拡張ホストの隔離まわりの規則と
+// 📝 この拡張自身の隔離状態の参照のみで、入口の場所や他の拡張の
+// 📝 状態は返さず、隔離の形も変更できないこと。
+test("isolation info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "isolationinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.34.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "isolationinfo.all", title: "All" },
+        { command: "isolationinfo.globals", title: "Globals" },
+        { command: "isolationinfo.one", title: "One" },
+        { command: "isolationinfo.unknown", title: "Unknown" },
+        { command: "isolationinfo.format", title: "Format" },
+        { command: "isolationinfo.counts", title: "Counts" },
+        { command: "isolationinfo.self", title: "Self" },
+        { command: "isolationinfo.badLimit", title: "Bad Limit" },
+        { command: "isolationinfo.badCategory", title: "Bad Category" },
+        { command: "isolationinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: ["commands", "workbench.isolationInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("isolationinfo.all", async () => touwa.isolationInfo.getAll());
+      touwa.commands.registerCommand("isolationinfo.globals", async () => touwa.isolationInfo.getAll({ category: "globals", maxResults: 2 }));
+      touwa.commands.registerCommand("isolationinfo.one", async () => touwa.isolationInfo.get("globals.timers"));
+      touwa.commands.registerCommand("isolationinfo.unknown", async () => touwa.isolationInfo.get("globals.unknown"));
+      touwa.commands.registerCommand("isolationinfo.format", async () => touwa.isolationInfo.getFormat());
+      touwa.commands.registerCommand("isolationinfo.counts", async () => touwa.isolationInfo.getCounts());
+      touwa.commands.registerCommand("isolationinfo.self", async () => touwa.isolationInfo.getSelf());
+      touwa.commands.registerCommand("isolationinfo.badLimit", async () => touwa.isolationInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("isolationinfo.badCategory", async () => touwa.isolationInfo.getAll({ category: "panel" }));
+      touwa.commands.registerCommand("isolationinfo.badId", async () => touwa.isolationInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.41.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 125, onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "process.forkPerExtension");
+    assert.equal(all.rules.at(-1).id, "bridge.frozenApi");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const entry = all.rules.find((rule) => rule.id === "process.entryLimit");
+    assert.deepEqual(entry.limits, [
+      { name: "entryBytes", value: 1000000, unit: "bytes", description: "入口ファイルの大きさ" },
+    ]);
+    const exit = all.rules.find((rule) => rule.id === "process.exit");
+    assert.deepEqual(exit.limits.map((limit) => [limit.name, limit.value]), [
+      ["fatalExitDelayMs", 50],
+      ["deactivateExitGraceMs", 2000],
+    ]);
+    const globals = await invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.globals");
+    assert.equal(globals.total, 5);
+    assert.equal(globals.rules.length, 2);
+    assert.equal(globals.truncated, true);
+    const one = await invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.one");
+    assert.equal(one.category, "globals");
+    assert.deepEqual(one.limits, [
+      { name: "timerMaxMs", value: 60000, unit: "ms", description: "タイマー1回分の待ち時間" },
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "process", "context", "globals", "bridge",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      process: 4, context: 3, globals: 5, bridge: 4,
+    });
+    assert.equal(counts.totalLimits, 4);
+    assert.equal(counts.totalExamples, 4);
+    const self = await invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.self");
+    assert.deepEqual(self, {
+      scope: "user",
+      ready: true,
+      running: true,
+      isolationMode: "child-process+vm",
+      codeGeneration: "disabled",
+      requireScope: "touwa-only",
+      processAccess: false,
+      registeredCommandCount: 10,
+      declaredCommandCount: 10,
+      capabilityCount: 2,
+    });
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    await assert.rejects(invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "isolationinfo-ext", "isolationinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "isolationinfo-ext");
+  }
+});
+
+test("isolation info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noisolationinfo-ext", version: "1.0.0", apiVersion: "^1.34.0", main: "main.js",
+    contributes: { commands: [
+      { command: "noisolationinfo.all", title: "All" },
+      { command: "noisolationinfo.self", title: "Self" },
+      { command: "noisolationinfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "workbench.activationInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("noisolationinfo.all", async () => touwa.isolationInfo.getAll());
+      touwa.commands.registerCommand("noisolationinfo.self", async () => touwa.isolationInfo.getSelf());
+      touwa.commands.registerCommand("noisolationinfo.ok", async () => touwa.activationInfo.getCounts());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.41.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 126, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "noisolationinfo-ext", "noisolationinfo.all"), /workbench\.isolationInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "noisolationinfo-ext", "noisolationinfo.self"), /workbench\.isolationInfo/);
+    const counts = await invokeExtensionCommand("user", "noisolationinfo-ext", "noisolationinfo.ok");
+    assert.equal(counts.total, 15);
+  } finally {
+    stopExtension("user", "noisolationinfo-ext");
   }
 });

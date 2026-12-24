@@ -10,8 +10,10 @@
 import { readFileSync, statSync } from "node:fs";
 import vm from "node:vm";
 
+import { ISOLATION_LIMITS } from "../../shared/isolation-info.ts";
+
 /** 💡 拡張の入口ファイルの上限。これを超える入口は実行しない。 */
-const MAX_ENTRY_BYTES = 1_000_000;
+const MAX_ENTRY_BYTES = ISOLATION_LIMITS.entryBytes;
 
 type HostInit = {
   type: "init";
@@ -1451,6 +1453,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getActivationSelf", {});
       },
     }),
+    isolationInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.isolationInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getIsolationRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.isolationInfo");
+        return callApi("workbench.getIsolationRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.isolationInfo");
+        return callApi("workbench.getIsolationFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.isolationInfo");
+        return callApi("workbench.getIsolationCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.isolationInfo");
+        return callApi("workbench.getIsolationSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),
@@ -2089,7 +2121,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     const state = { cancelled: false };
     timers.set(id, state);
     const tick = () => {
-      bridge("timer", JSON.stringify({ ms: Math.max(0, Math.min(Number(ms) || 0, 60000)) })).then(
+      bridge("timer", JSON.stringify({ ms: Math.max(0, Math.min(Number(ms) || 0, ${ISOLATION_LIMITS.timerMaxMs})) })).then(
         () => {
           if (state.cancelled) return;
           try {
@@ -2431,7 +2463,7 @@ process.on("message", (message: HostMessage) => {
     handleInit(message).catch((error: unknown) => {
       send({ type: "fatal", error: errorText(error) });
       process.exitCode = 1;
-      setTimeout(() => process.exit(1), 50).unref();
+      setTimeout(() => process.exit(1), ISOLATION_LIMITS.fatalExitDelayMs).unref();
     });
     return;
   }
@@ -2564,6 +2596,6 @@ process.on("message", (message: HostMessage) => {
       return;
     }
     current.deactivate().then(finish, finish);
-    setTimeout(finish, 2000).unref();
+    setTimeout(finish, ISOLATION_LIMITS.deactivateExitGraceMs).unref();
   }
 });
