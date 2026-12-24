@@ -227,6 +227,31 @@ export default function App() {
   const extensionLanguageDisposablesRef = useRef<{ dispose: () => void }[]>(
     [],
   );
+  // 🧩 拡張が登録したスニペット（拡張キーごと）と Monaco への登録。
+  const extensionSnippetsRef = useRef(
+    new Map<
+      string,
+      Parameters<
+        Parameters<typeof window.touwa.extensions.onSnippetsChange>[0]
+      >[0]["registrations"]
+    >(),
+  );
+  const extensionSnippetDisposablesRef = useRef<{ dispose: () => void }[]>(
+    [],
+  );
+  // 🧩 拡張が登録したキーバインド（拡張キーごと）。
+  const extensionKeybindingsRef = useRef(
+    new Map<
+      string,
+      {
+        scope: "user" | "workspace";
+        extensionId: string;
+        registrations: Parameters<
+          Parameters<typeof window.touwa.extensions.onKeybindingsChange>[0]
+        >[0]["registrations"];
+      }
+    >(),
+  );
 
   const currentTab = activeTab(groups);
   const unsavedCount = groups.groups
@@ -893,6 +918,83 @@ export default function App() {
     }
   }, [pathForModel]);
 
+  // 🧩 拡張のスニペットを Monaco の補完（Snippet 種類）へ登録し直す。
+  // 💡 本文はスニペット記法として展開され、対象言語で絞る。
+  const syncExtensionSnippets = useCallback((): void => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    for (const disposable of extensionSnippetDisposablesRef.current) {
+      disposable.dispose();
+    }
+    extensionSnippetDisposablesRef.current = [];
+    const registrations = [...extensionSnippetsRef.current.values()].flat();
+    if (registrations.length === 0) return;
+    const knownLanguages = [
+      "typescript",
+      "javascript",
+      "json",
+      "css",
+      "html",
+      "markdown",
+      "python",
+      "rust",
+      "go",
+      "yaml",
+      "xml",
+      "shell",
+      "sql",
+      "plaintext",
+    ];
+    const languages = new Set<string>();
+    for (const registration of registrations) {
+      for (const language of registration.languages) {
+        if (language === "*") {
+          for (const known of knownLanguages) languages.add(known);
+        } else {
+          languages.add(language);
+        }
+      }
+    }
+    for (const language of languages) {
+      const snippets = registrations
+        .filter(
+          (registration) =>
+            registration.languages.includes("*") ||
+            registration.languages.includes(language),
+        )
+        .flatMap((registration) => registration.snippets);
+      if (snippets.length === 0) continue;
+      extensionSnippetDisposablesRef.current.push(
+        monaco.languages.registerCompletionItemProvider(language, {
+          provideCompletionItems: (model, position) => {
+            const word = model.getWordUntilPosition(position);
+            const range = {
+              startLineNumber: position.lineNumber,
+              startColumn: word.startColumn,
+              endLineNumber: position.lineNumber,
+              endColumn: word.endColumn,
+            };
+            return {
+              suggestions: snippets.map((snippet) => ({
+                label: snippet.label,
+                kind: monaco.languages.CompletionItemKind.Snippet,
+                detail: snippet.detail,
+                documentation: snippet.description,
+                insertText: snippet.body,
+                insertTextRules:
+                  monaco.languages.CompletionItemInsertTextRule
+                    .InsertAsSnippet,
+                filterText: snippet.prefix,
+                sortText: snippet.prefix,
+                range,
+              })),
+            };
+          },
+        }),
+      );
+    }
+  }, []);
+
   // 🐛 Breakpoints and decorations
 
   const toggleBreakpoint = useCallback(
@@ -1024,23 +1126,70 @@ export default function App() {
     [syncExtensionLanguageProviders],
   );
 
-  // 🧩 有効化済み拡張を起動し、登録済みの言語機能を取り込む。
+  useEffect(
+    () =>
+      window.touwa.extensions.onSnippetsChange((change) => {
+        const key = `${change.scope}:${change.extensionId}`;
+        if (change.registrations.length === 0) {
+          extensionSnippetsRef.current.delete(key);
+        } else {
+          extensionSnippetsRef.current.set(key, change.registrations);
+        }
+        syncExtensionSnippets();
+      }),
+    [syncExtensionSnippets],
+  );
+
+  useEffect(
+    () =>
+      window.touwa.extensions.onKeybindingsChange((change) => {
+        const key = `${change.scope}:${change.extensionId}`;
+        if (change.registrations.length === 0) {
+          extensionKeybindingsRef.current.delete(key);
+        } else {
+          extensionKeybindingsRef.current.set(key, {
+            scope: change.scope,
+            extensionId: change.extensionId,
+            registrations: change.registrations,
+          });
+        }
+      }),
+    [],
+  );
+
+  // 🧩 有効化済み拡張を起動し、登録済みの言語機能・スニペット・
+  // 💡 キーバインドを取り込む。
   useEffect(() => {
     void window.touwa.extensions
       .list()
       .then((result) => {
         for (const extension of result.extensions) {
+          const key = `${extension.scope}:${extension.id}`;
           if (extension.host.languageProviders.length > 0) {
             extensionLanguageProvidersRef.current.set(
-              `${extension.scope}:${extension.id}`,
+              key,
               extension.host.languageProviders,
             );
           }
+          if (extension.host.snippetRegistrations.length > 0) {
+            extensionSnippetsRef.current.set(
+              key,
+              extension.host.snippetRegistrations,
+            );
+          }
+          if (extension.host.keybindingRegistrations.length > 0) {
+            extensionKeybindingsRef.current.set(key, {
+              scope: extension.scope,
+              extensionId: extension.id,
+              registrations: extension.host.keybindingRegistrations,
+            });
+          }
         }
         syncExtensionLanguageProviders();
+        syncExtensionSnippets();
       })
       .catch(() => undefined);
-  }, [syncExtensionLanguageProviders]);
+  }, [syncExtensionLanguageProviders, syncExtensionSnippets]);
 
   // 🖱️ Editor wiring
 
@@ -1073,6 +1222,7 @@ export default function App() {
         monacoRef.current = monaco;
         registerLspProviders(monaco);
         syncExtensionLanguageProviders();
+        syncExtensionSnippets();
         editor.onDidChangeCursorPosition((event) => {
           setCursor(
             `Ln ${event.position.lineNumber}, Col ${event.position.column}`,
@@ -1106,6 +1256,7 @@ export default function App() {
     [
       registerLspProviders,
       syncExtensionLanguageProviders,
+      syncExtensionSnippets,
       toggleBreakpoint,
       refreshDecorations,
       applyPendingJump,
@@ -1472,6 +1623,68 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [openQuickOpen, saveAll, saveActive, closeActiveTab, showPane, goToLine]);
+
+  // 🧩 拡張のキーバインド。本体が使うキーは Main 側で登録を拒否して
+  // 💡 いるため競合しない。複数拡張で重なった場合は先に登録された
+  // 💡 ものが優先され、実行は Main 側で再検証される。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (paletteOpenRef.current || quickOpenOpenRef.current) return;
+      if (event.repeat) return;
+      const named: Record<string, string> = {
+        " ": "space",
+        esc: "escape",
+        arrowup: "up",
+        arrowdown: "down",
+        arrowleft: "left",
+        arrowright: "right",
+      };
+      const rawKey = event.key.toLowerCase();
+      const key = named[rawKey] ?? rawKey;
+      const modifiers = [
+        event.ctrlKey ? "ctrl" : null,
+        event.metaKey ? "meta" : null,
+        event.altKey ? "alt" : null,
+        event.shiftKey ? "shift" : null,
+      ].filter((modifier) => modifier !== null);
+      const chord = [...modifiers, key].join("+");
+      const active = document.activeElement;
+      const inEditor =
+        active instanceof HTMLElement &&
+        active.closest(".monaco-editor") !== null;
+      const inFormField =
+        active instanceof HTMLElement &&
+        !inEditor &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable);
+      if (inFormField) return;
+      for (const entry of extensionKeybindingsRef.current.values()) {
+        for (const registration of entry.registrations) {
+          for (const binding of registration.bindings) {
+            if (binding.key !== chord) continue;
+            if (binding.when === "editorFocus" && !inEditor) continue;
+            event.preventDefault();
+            void window.touwa.extensions
+              .runKeybinding(
+                entry.scope,
+                entry.extensionId,
+                registration.id,
+                binding.id,
+              )
+              .then(() => setStatus(`Ran ${binding.command}`))
+              .catch((error: unknown) =>
+                setStatus(errorMessage(error)),
+              );
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // 🎨 Layout
 

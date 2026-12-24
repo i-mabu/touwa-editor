@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.11.0");
+  assert.equal(EXTENSION_API_VERSION, "1.12.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -189,6 +189,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "languages",
       "tasks",
       "debug.configurations",
+      "snippets",
+      "keybindings",
     ],
   );
   assert.deepEqual(
@@ -257,6 +259,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["tasks", "debug.configurations"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.12.0",
+    ).map((capability) => capability.id),
+    ["snippets", "keybindings"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -291,7 +299,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.11\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.12\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -501,6 +509,7 @@ import {
   stopExtensionTask,
   invokeStatusBarItem,
   invokeTreeItem,
+  invokeKeybinding,
   loadEnabledExtensions,
   resolveInputBox,
   resolveNotification,
@@ -2998,5 +3007,257 @@ test("task and debug configuration providers are capability gated", async () => 
     );
   } finally {
     stopExtension("user", "nowork-ext");
+  }
+});
+
+// 🧩 スニペットとキーバインドの提供（拡張API 1.12.0）。キーバインドで
+// 💡 実行できるのはマニフェスト宣言済みコマンドだけ。
+test("snippets and keybindings serve declared commands only", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "keys-ext",
+    version: "1.0.0",
+    apiVersion: "^1.12.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "keys.run", title: "Run" },
+        { command: "keys.dispose", title: "Dispose" },
+        { command: "keys.reserved", title: "Reserved" },
+        { command: "keys.undeclared", title: "Undeclared" },
+        { command: "keys.duplicate", title: "Duplicate" },
+        { command: "keys.badSnippet", title: "Bad snippet" },
+      ],
+    },
+    capabilities: ["commands", "snippets", "keybindings"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let snippets = null;
+     let keybindings = null;
+     exports.activate = async () => {
+       snippets = await touwa.languages.registerSnippets("typescript", [
+         {
+           prefix: "clg",
+           body: ["console.log($1);", "$0"],
+           description: "Console log",
+         },
+         { label: "For loop", prefix: "forof", body: "for (const $1 of $2) {\\n\\t$0\\n}" },
+       ]);
+       keybindings = await touwa.commands.registerKeybindings([
+         { key: "ctrl+shift+k", command: "keys.run", args: ["from-key"] },
+         { key: "alt+f9", command: "keys.run", when: "always" },
+       ]);
+       touwa.commands.registerCommand("keys.run", async (arg) => {
+         return "ran:" + String(arg ?? "none");
+       });
+       touwa.commands.registerCommand("keys.dispose", async () => {
+         await snippets.dispose();
+         await keybindings.dispose();
+         return "disposed";
+       });
+       touwa.commands.registerCommand("keys.reserved", async () => {
+         await touwa.commands.registerKeybindings([
+           { key: "ctrl+s", command: "keys.run" },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("keys.undeclared", async () => {
+         await touwa.commands.registerKeybindings([
+           { key: "ctrl+shift+u", command: "keys.notDeclared" },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("keys.duplicate", async () => {
+         await touwa.commands.registerKeybindings([
+           { key: "ctrl+shift+k", command: "keys.run" },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("keys.badSnippet", async () => {
+         await touwa.languages.registerSnippets("typescript", [
+           { prefix: "has space", body: "x" },
+         ]);
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "keys-ext",
+    "1.19.0",
+  );
+  const snippetSnapshots = [];
+  const keybindingSnapshots = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 69,
+    onNotification: () => {},
+    onSnippetsChange: (change) => snippetSnapshots.push(change),
+    onKeybindingsChange: (change) => keybindingSnapshots.push(change),
+  });
+  try {
+    assert.equal(state.snippetRegistrations.length, 1);
+    assert.deepEqual(state.snippetRegistrations[0].languages, ["typescript"]);
+    assert.equal(
+      state.snippetRegistrations[0].snippets[0].body,
+      "console.log($1);\n$0",
+    );
+    assert.equal(state.snippetRegistrations[0].snippets[0].label, "clg");
+    assert.equal(
+      state.snippetRegistrations[0].snippets[0].detail,
+      "Console log",
+    );
+    assert.equal(state.keybindingRegistrations.length, 1);
+    const registration = state.keybindingRegistrations[0];
+    assert.deepEqual(
+      registration.bindings.map((binding) => binding.key),
+      ["ctrl+shift+k", "alt+f9"],
+    );
+    assert.equal(registration.bindings[0].when, "editorFocus");
+    assert.equal(registration.bindings[1].when, "always");
+    // 💡 args は所有ウィンドウへ渡さない。
+    assert.equal("args" in registration.bindings[0], false);
+    // 💡 実行は所有ウィンドウからだけ、args は Main の保持分を渡す。
+    assert.equal(
+      await invokeKeybinding(
+        69,
+        "user",
+        "keys-ext",
+        registration.id,
+        registration.bindings[0].id,
+      ),
+      "ran:from-key",
+    );
+    await assert.rejects(
+      invokeKeybinding(
+        99,
+        "user",
+        "keys-ext",
+        registration.id,
+        registration.bindings[0].id,
+      ),
+      /起動していません/,
+    );
+    await assert.rejects(
+      invokeKeybinding(69, "user", "keys-ext", registration.id, "nope-0"),
+      /登録されていません/,
+    );
+    // 💡 本体が使うキー・宣言外コマンド・重なり・不正な prefix は拒否。
+    await assert.rejects(
+      invokeExtensionCommand("user", "keys-ext", "keys.reserved"),
+      /本体が使う/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "keys-ext", "keys.undeclared"),
+      /宣言済みのコマンドだけ/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "keys-ext", "keys.duplicate"),
+      /重なっています/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "keys-ext", "keys.badSnippet"),
+      /prefix が不正/,
+    );
+    // 💡 破棄すると消える。
+    assert.equal(
+      await invokeExtensionCommand("user", "keys-ext", "keys.dispose"),
+      "disposed",
+    );
+    assert.deepEqual(snippetSnapshots.at(-1).registrations, []);
+    assert.deepEqual(keybindingSnapshots.at(-1).registrations, []);
+    await assert.rejects(
+      invokeKeybinding(
+        69,
+        "user",
+        "keys-ext",
+        registration.id,
+        registration.bindings[0].id,
+      ),
+      /登録したキーバインドではありません/,
+    );
+  } finally {
+    stopExtension("user", "keys-ext");
+  }
+});
+
+test("snippets and keybindings are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nokeys-ext",
+    version: "1.0.0",
+    apiVersion: "^1.12.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nokeys.snippet", title: "Snippet" },
+        { command: "nokeys.key", title: "Key" },
+        { command: "nokeys.plain", title: "Plain" },
+      ],
+    },
+    capabilities: ["commands", "keybindings"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nokeys.snippet", async () => {
+         await touwa.languages.registerSnippets("typescript", [
+           { prefix: "x", body: "x" },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("nokeys.key", async () => {
+         await touwa.commands.registerKeybindings([
+           { key: "ctrl+shift+j", command: "nokeys.key" },
+         ]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("nokeys.plain", async () => {
+         await touwa.commands.registerKeybindings([
+           { key: "k", command: "nokeys.plain" },
+         ]);
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nokeys-ext",
+    "1.19.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 70,
+    onNotification: () => {},
+  });
+  try {
+    // 💡 snippets 権限が無ければ登録できない。
+    await assert.rejects(
+      invokeExtensionCommand("user", "nokeys-ext", "nokeys.snippet"),
+      /snippets/,
+    );
+    // 💡 修飾なしの通常キーは拒否する。
+    await assert.rejects(
+      invokeExtensionCommand("user", "nokeys-ext", "nokeys.plain"),
+      /ctrl \/ meta \/ alt/,
+    );
+    // 💡 権限がある形は登録できる。
+    assert.equal(
+      await invokeExtensionCommand("user", "nokeys-ext", "nokeys.key"),
+      "shown",
+    );
+  } finally {
+    stopExtension("user", "nokeys-ext");
   }
 });

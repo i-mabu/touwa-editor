@@ -41,6 +41,7 @@ import {
   stopExtensionTask,
   invokeStatusBarItem,
   invokeTreeItem,
+  invokeKeybinding,
   deliverWebviewMessage,
   cancelProgress,
   resolveInputBox,
@@ -68,6 +69,8 @@ import {
   type ExtensionLanguageProvidersChange,
   type ExtensionTaskProvidersChange,
   type ExtensionDebugConfigurationProvidersChange,
+  type ExtensionSnippetsChange,
+  type ExtensionKeybindingsChange,
 } from "../extensions/extension-host-manager.ts";
 import { createExtensionStorage } from "../extensions/extension-storage.ts";
 import {
@@ -668,6 +671,16 @@ export function registerIpc(options: { userDataPath: string }): void {
           sender.send("extensions:debugConfigurationProviders", change);
         }
       },
+      onSnippetsChange: (change: ExtensionSnippetsChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:snippets", change);
+        }
+      },
+      onKeybindingsChange: (change: ExtensionKeybindingsChange) => {
+        if (!sender.isDestroyed()) {
+          sender.send("extensions:keybindings", change);
+        }
+      },
       services: extensionServices(sender),
       storage: extensionStorage,
     };
@@ -1038,6 +1051,35 @@ export function registerIpc(options: { userDataPath: string }): void {
         ref.id,
         configurationId,
         asBreakpoints(breakpoints),
+      );
+    },
+  );
+
+  ipcMain.handle(
+    "extensions:runKeybinding",
+    async (
+      event,
+      scope: unknown,
+      id: unknown,
+      registrationId: unknown,
+      bindingId: unknown,
+    ) => {
+      const ref = asExtensionRef(scope, id);
+      if (
+        typeof registrationId !== "string" ||
+        registrationId.length > 64 ||
+        typeof bindingId !== "string" ||
+        bindingId.length > 64
+      ) {
+        throw new Error("Invalid keybinding.");
+      }
+      // 💡 実行できるのはキーバインドに結び付いた宣言済みコマンドだけ。
+      return invokeKeybinding(
+        event.sender.id,
+        ref.scope,
+        ref.id,
+        registrationId,
+        bindingId,
       );
     },
   );

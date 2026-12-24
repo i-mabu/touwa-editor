@@ -41,7 +41,8 @@
 - ✅ 拡張APIのさらなる拡大（`workspace.watch` / `workspace.search` 権限のファイルシステム監視とワークスペース検索、拡張API `1.9.0`）
 - ✅ 拡張APIのさらなる拡大（`languages` 権限の言語機能、拡張API `1.10.0`）
 - ✅ 拡張APIのさらなる拡大（`tasks` / `debug.configurations` 権限のタスクとデバッグ構成の提供、拡張API `1.11.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.11.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`snippets` / `keybindings` 権限のスニペットとキーバインドの提供、拡張API `1.12.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.12.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

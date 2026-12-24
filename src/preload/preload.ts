@@ -165,6 +165,8 @@ export type ExtensionHostState = {
   languageProviders: ExtensionLanguageProvider[];
   taskProviders: ExtensionTaskProvider[];
   debugConfigurationProviders: ExtensionDebugConfigurationProvider[];
+  snippetRegistrations: ExtensionSnippetRegistration[];
+  keybindingRegistrations: ExtensionKeybindingRegistration[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -383,6 +385,44 @@ export type ExtensionProvidedDebugConfiguration = {
   name: string;
   detail: string;
   program: string;
+};
+
+export type ExtensionSnippet = {
+  label: string;
+  prefix: string;
+  body: string;
+  description: string;
+  detail: string;
+};
+
+export type ExtensionSnippetRegistration = {
+  id: string;
+  languages: string[];
+  snippets: ExtensionSnippet[];
+};
+
+export type ExtensionSnippetsChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  registrations: ExtensionSnippetRegistration[];
+};
+
+export type ExtensionKeybinding = {
+  id: string;
+  key: string;
+  command: string;
+  when: "always" | "editorFocus";
+};
+
+export type ExtensionKeybindingRegistration = {
+  id: string;
+  bindings: ExtensionKeybinding[];
+};
+
+export type ExtensionKeybindingsChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  registrations: ExtensionKeybindingRegistration[];
 };
 
 export type ExtensionNotification = {
@@ -724,6 +764,25 @@ const api = {
         id,
         configurationId,
         breakpoints,
+      ),
+    onSnippetsChange: (
+      callback: (event: ExtensionSnippetsChange) => void,
+    ): (() => void) => subscribe("extensions:snippets", callback),
+    onKeybindingsChange: (
+      callback: (event: ExtensionKeybindingsChange) => void,
+    ): (() => void) => subscribe("extensions:keybindings", callback),
+    runKeybinding: (
+      scope: "user" | "workspace",
+      id: string,
+      registrationId: string,
+      bindingId: string,
+    ): Promise<unknown> =>
+      ipcRenderer.invoke(
+        "extensions:runKeybinding",
+        scope,
+        id,
+        registrationId,
+        bindingId,
       ),
     notificationResult: (
       notificationId: number,

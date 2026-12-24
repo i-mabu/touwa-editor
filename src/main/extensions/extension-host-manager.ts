@@ -429,6 +429,65 @@ type StoredExtensionProvidedDebugConfiguration =
     adapterId: string | null;
   };
 
+/** 💡 拡張が提供するスニペット1件。本文は Monaco のスニペット記法。 */
+export type ExtensionSnippet = {
+  label: string;
+  prefix: string;
+  body: string;
+  description: string;
+  detail: string;
+};
+
+/** 💡 拡張が登録したスニペット一式。対象は言語IDで絞る。 */
+export type ExtensionSnippetRegistration = {
+  id: string;
+  languages: string[];
+  snippets: ExtensionSnippet[];
+};
+
+/** 💡 スニペットの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionSnippetsChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  registrations: ExtensionSnippetRegistration[];
+};
+
+/** 💡 キーバインドが有効な場面。アプリが決めた値だけを受け付ける。 */
+export type ExtensionKeybindingWhen = "always" | "editorFocus";
+
+/**
+ * 💡 拡張が提供するキーバインド1件（表示用）。実行できるのは
+ * 💡 マニフェスト宣言済みコマンドだけで、args は Main 側だけに保持する。
+ */
+export type ExtensionKeybinding = {
+  id: string;
+  key: string;
+  command: string;
+  when: ExtensionKeybindingWhen;
+};
+
+type StoredExtensionKeybinding = ExtensionKeybinding & {
+  args: (string | number | boolean | null)[];
+};
+
+/** 💡 拡張が登録したキーバインド一式。 */
+export type ExtensionKeybindingRegistration = {
+  id: string;
+  bindings: ExtensionKeybinding[];
+};
+
+type StoredExtensionKeybindingRegistration = {
+  id: string;
+  bindings: StoredExtensionKeybinding[];
+};
+
+/** 💡 キーバインドの変化。所有ウィンドウへそのまま渡す。 */
+export type ExtensionKeybindingsChange = {
+  extensionId: string;
+  scope: "user" | "workspace";
+  registrations: ExtensionKeybindingRegistration[];
+};
+
 type StoredExtensionFileWatcher = ExtensionFileWatcher & {
   matcher: RegExp;
   ignoreCreate: boolean;
@@ -460,6 +519,8 @@ export type ExtensionHostState = {
   languageProviders: ExtensionLanguageProvider[];
   taskProviders: ExtensionTaskProvider[];
   debugConfigurationProviders: ExtensionDebugConfigurationProvider[];
+  snippetRegistrations: ExtensionSnippetRegistration[];
+  keybindingRegistrations: ExtensionKeybindingRegistration[];
   eventSubscriptions: string[];
   error: string | null;
   logs: string[];
@@ -516,6 +577,13 @@ type RunningExtension = {
     StoredExtensionProvidedDebugConfiguration
   >;
   providedWorkRequestTimes: number[];
+  snippetRegistrations: Map<string, ExtensionSnippetRegistration>;
+  nextSnippetRegistrationId: number;
+  keybindingRegistrations: Map<
+    string,
+    StoredExtensionKeybindingRegistration
+  >;
+  nextKeybindingRegistrationId: number;
   searchTimes: number[];
   services: ExtensionHostServices | null;
   storage: ExtensionStorage | null;
@@ -548,6 +616,8 @@ type RunningExtension = {
   onDebugConfigurationProvidersChange: (
     change: ExtensionDebugConfigurationProvidersChange,
   ) => void;
+  onSnippetsChange: (change: ExtensionSnippetsChange) => void;
+  onKeybindingsChange: (change: ExtensionKeybindingsChange) => void;
   pendingNotifications: Map<
     number,
     {
@@ -690,6 +760,95 @@ const DEBUG_PROGRAM_EXTENSIONS: Record<string, readonly string[]> = {
   python: [".py"],
   go: [".go"],
 };
+const MAX_SNIPPET_REGISTRATIONS_PER_EXTENSION = 4;
+const MAX_SNIPPETS_PER_REGISTRATION = 100;
+const MAX_SNIPPETS_PER_EXTENSION = 200;
+const MAX_SNIPPET_LABEL_CHARS = 64;
+const MAX_SNIPPET_PREFIX_CHARS = 64;
+const MAX_SNIPPET_BODY_CHARS = 4096;
+const MAX_SNIPPET_DESCRIPTION_CHARS = 256;
+const MAX_SNIPPET_DETAIL_CHARS = 256;
+const SNIPPET_PREFIX_PATTERN = /^[^\s\u0000-\u001f\u007f]{1,64}$/;
+const MAX_KEYBINDING_REGISTRATIONS_PER_EXTENSION = 4;
+const MAX_KEYBINDINGS_PER_REGISTRATION = 50;
+const MAX_KEYBINDINGS_PER_EXTENSION = 100;
+const MAX_KEYBINDING_KEY_CHARS = 64;
+const MAX_KEYBINDING_ARGS = 8;
+const MAX_KEYBINDING_ARG_CHARS = 1024;
+// 💡 本体が使うキー。正規化後の形で、拡張の登録を受け付けない。
+const RESERVED_KEYBINDINGS = new Set([
+  "f1",
+  "ctrl+p",
+  "meta+p",
+  "ctrl+s",
+  "meta+s",
+  "ctrl+shift+s",
+  "meta+shift+s",
+  "ctrl+w",
+  "meta+w",
+  "ctrl+b",
+  "meta+b",
+  "ctrl+tab",
+  "meta+tab",
+  "ctrl+shift+tab",
+  "meta+shift+tab",
+  "ctrl+shift+e",
+  "meta+shift+e",
+  "ctrl+shift+f",
+  "meta+shift+f",
+  "ctrl+shift+g",
+  "meta+shift+g",
+  "ctrl+shift+m",
+  "meta+shift+m",
+  "ctrl+g",
+  "meta+g",
+  "ctrl+shift+d",
+  "meta+shift+d",
+  "ctrl+shift+x",
+  "meta+shift+x",
+  "ctrl+,",
+  "meta+,",
+  "ctrl+`",
+  "meta+`",
+]);
+const KEYBINDING_MODIFIERS: Record<string, string> = {
+  ctrl: "ctrl",
+  control: "ctrl",
+  alt: "alt",
+  option: "alt",
+  shift: "shift",
+  meta: "meta",
+  cmd: "meta",
+  command: "meta",
+};
+const KEYBINDING_NAMED_KEYS = new Set([
+  "tab",
+  "enter",
+  "escape",
+  "space",
+  "backspace",
+  "delete",
+  "insert",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  "up",
+  "down",
+  "left",
+  "right",
+  ",",
+  ".",
+  "/",
+  ";",
+  "'",
+  "[",
+  "]",
+  "-",
+  "=",
+  "`",
+  "\\",
+]);
 
 const running = new Map<string, RunningExtension>();
 let nextQuickPickRequestId = 1;
@@ -1985,6 +2144,309 @@ function asDebugConfigurationType(
   return value;
 }
 
+/** 💡 自分が登録したスニペット一式だけを操作できるようにする。 */
+function requireOwnedSnippetRegistration(
+  entry: RunningExtension,
+  id: unknown,
+): ExtensionSnippetRegistration {
+  const registration =
+    typeof id === "string" ? entry.snippetRegistrations.get(id) : undefined;
+  if (registration === undefined) {
+    throw new Error("この拡張が登録したスニペットではありません。");
+  }
+  return registration;
+}
+
+/** 💡 スニペットの現在形を所有ウィンドウへ知らせる。 */
+function notifySnippetsChange(entry: RunningExtension): void {
+  try {
+    entry.onSnippetsChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      registrations: [...entry.snippetRegistrations.values()].map(
+        (registration) => ({
+          ...registration,
+          languages: [...registration.languages],
+          snippets: registration.snippets.map((snippet) => ({
+            ...snippet,
+          })),
+        }),
+      ),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/**
+ * 💡 スニペットの配列を検証する。件数・文字数に上限を設け、
+ * 💡 同じ登録内での prefix の重なりは拒否する（fail-closed）。
+ */
+function asSnippets(value: unknown): ExtensionSnippet[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_SNIPPETS_PER_REGISTRATION
+  ) {
+    throw new Error(
+      `スニペットは1〜${MAX_SNIPPETS_PER_REGISTRATION}件で指定してください。`,
+    );
+  }
+  const prefixes = new Set<string>();
+  return value.map((item) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("スニペットには prefix と body が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    const rawPrefix = record.prefix ?? record.label;
+    if (
+      typeof rawPrefix !== "string" ||
+      rawPrefix.length > MAX_SNIPPET_PREFIX_CHARS ||
+      !SNIPPET_PREFIX_PATTERN.test(rawPrefix)
+    ) {
+      throw new Error("スニペットの prefix が不正です。");
+    }
+    if (prefixes.has(rawPrefix)) {
+      throw new Error(`スニペットの prefix が重なっています: ${rawPrefix}`);
+    }
+    prefixes.add(rawPrefix);
+    const label =
+      record.label === undefined
+        ? rawPrefix
+        : typeof record.label === "string"
+          ? sanitizeStatusBarText(
+              record.label,
+              MAX_SNIPPET_LABEL_CHARS,
+            ).trim()
+          : "";
+    if (label === "") {
+      throw new Error("スニペットの label が不正です。");
+    }
+    const rawBody = record.body ?? record.insertText;
+    const body =
+      typeof rawBody === "string"
+        ? rawBody
+        : Array.isArray(rawBody) &&
+            rawBody.every((line) => typeof line === "string")
+          ? (rawBody as string[]).join("\n")
+          : null;
+    if (
+      body === null ||
+      body === "" ||
+      body.length > MAX_SNIPPET_BODY_CHARS ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(body)
+    ) {
+      throw new Error("スニペットの body が不正です。");
+    }
+    for (const field of ["description", "detail"]) {
+      if (record[field] !== undefined && typeof record[field] !== "string") {
+        throw new Error(`スニペットの ${field} が不正です。`);
+      }
+    }
+    const description = sanitizeStatusBarText(
+      record.description,
+      MAX_SNIPPET_DESCRIPTION_CHARS,
+    );
+    return {
+      label,
+      prefix: rawPrefix,
+      body,
+      description,
+      detail:
+        record.detail === undefined
+          ? description
+          : sanitizeStatusBarText(
+              record.detail,
+              MAX_SNIPPET_DETAIL_CHARS,
+            ),
+    };
+  });
+}
+
+/** 💡 自分が登録したキーバインド一式だけを操作できるようにする。 */
+function requireOwnedKeybindingRegistration(
+  entry: RunningExtension,
+  id: unknown,
+): StoredExtensionKeybindingRegistration {
+  const registration =
+    typeof id === "string"
+      ? entry.keybindingRegistrations.get(id)
+      : undefined;
+  if (registration === undefined) {
+    throw new Error("この拡張が登録したキーバインドではありません。");
+  }
+  return registration;
+}
+
+/** 💡 args を落とした表示用キーバインド登録へ変換する。 */
+function publicKeybindingRegistration(
+  registration: StoredExtensionKeybindingRegistration,
+): ExtensionKeybindingRegistration {
+  return {
+    id: registration.id,
+    bindings: registration.bindings.map((binding) => ({
+      id: binding.id,
+      key: binding.key,
+      command: binding.command,
+      when: binding.when,
+    })),
+  };
+}
+
+/** 💡 キーバインドの現在形を所有ウィンドウへ知らせる。 */
+function notifyKeybindingsChange(entry: RunningExtension): void {
+  try {
+    entry.onKeybindingsChange({
+      extensionId: entry.info.id,
+      scope: entry.info.scope,
+      registrations: [...entry.keybindingRegistrations.values()].map(
+        publicKeybindingRegistration,
+      ),
+    });
+  } catch {
+    // 💡 所有ウィンドウが閉じている場合はそのまま進む。
+  }
+}
+
+/**
+ * 💡 キーの指定を正規化する。修飾キー＋1キーの形だけを受け付け、
+ * 💡 本体が使うキーと、修飾なしの通常キーは拒否する（fail-closed）。
+ */
+function asKeybindingKey(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.trim() === "" ||
+    value.length > MAX_KEYBINDING_KEY_CHARS
+  ) {
+    throw new Error("キーバインドの key が不正です。");
+  }
+  const parts = value
+    .trim()
+    .toLowerCase()
+    .split("+")
+    .map((part) => part.trim());
+  if (parts.some((part) => part === "") || parts.length > 5) {
+    throw new Error("キーバインドの key が不正です。");
+  }
+  const modifiers = new Set<string>();
+  let key: string | null = null;
+  for (const part of parts) {
+    const modifier = KEYBINDING_MODIFIERS[part];
+    if (modifier !== undefined) {
+      if (key !== null || modifiers.has(modifier)) {
+        throw new Error("キーバインドの key が不正です。");
+      }
+      modifiers.add(modifier);
+      continue;
+    }
+    if (key !== null) {
+      throw new Error("キーバインドの key が不正です。");
+    }
+    key = part === "esc" ? "escape" : part;
+  }
+  if (
+    key === null ||
+    !(
+      /^[a-z0-9]$/.test(key) ||
+      /^f([1-9]|1[0-2])$/.test(key) ||
+      KEYBINDING_NAMED_KEYS.has(key)
+    )
+  ) {
+    throw new Error("キーバインドの key が不正です。");
+  }
+  const isFunctionKey = /^f([1-9]|1[0-2])$/.test(key);
+  if (
+    !isFunctionKey &&
+    !modifiers.has("ctrl") &&
+    !modifiers.has("meta") &&
+    !modifiers.has("alt")
+  ) {
+    throw new Error(
+      "キーバインドには ctrl / meta / alt のいずれかが必要です（ファンクションキーを除く）。",
+    );
+  }
+  const ordered = ["ctrl", "meta", "alt", "shift"].filter((modifier) =>
+    modifiers.has(modifier),
+  );
+  const normalized = [...ordered, key].join("+");
+  if (RESERVED_KEYBINDINGS.has(normalized)) {
+    throw new Error(
+      `キーバインド ${normalized} は本体が使うため登録できません。`,
+    );
+  }
+  return normalized;
+}
+
+/**
+ * 💡 キーバインドの配列を検証する。実行できるのは宣言済みコマンド
+ * 💡 だけで、同じ拡張内でのキーの重なりは拒否する。
+ */
+function asKeybindings(
+  entry: RunningExtension,
+  value: unknown,
+  registrationId: string,
+): StoredExtensionKeybinding[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_KEYBINDINGS_PER_REGISTRATION
+  ) {
+    throw new Error(
+      `キーバインドは1〜${MAX_KEYBINDINGS_PER_REGISTRATION}件で指定してください。`,
+    );
+  }
+  const existing = new Set<string>();
+  for (const registration of entry.keybindingRegistrations.values()) {
+    for (const binding of registration.bindings) {
+      existing.add(binding.key);
+    }
+  }
+  return value.map((item, index) => {
+    if (typeof item !== "object" || item === null) {
+      throw new Error("キーバインドには key と command が必要です。");
+    }
+    const record = item as Record<string, unknown>;
+    const key = asKeybindingKey(record.key);
+    if (existing.has(key)) {
+      throw new Error(`キーバインドが重なっています: ${key}`);
+    }
+    existing.add(key);
+    const when = record.when ?? "editorFocus";
+    if (when !== "always" && when !== "editorFocus") {
+      throw new Error(
+        "キーバインドの when は always / editorFocus のいずれかで指定してください。",
+      );
+    }
+    const rawArgs = record.args ?? [];
+    if (
+      !Array.isArray(rawArgs) ||
+      rawArgs.length > MAX_KEYBINDING_ARGS ||
+      rawArgs.some(
+        (arg) =>
+          arg !== null &&
+          typeof arg !== "boolean" &&
+          typeof arg !== "number" &&
+          typeof arg !== "string",
+      ) ||
+      rawArgs.some(
+        (arg) =>
+          (typeof arg === "string" &&
+            arg.length > MAX_KEYBINDING_ARG_CHARS) ||
+          (typeof arg === "number" && !Number.isFinite(arg)),
+      )
+    ) {
+      throw new Error("キーバインドの args が不正です。");
+    }
+    return {
+      id: `${registrationId}-${index}`,
+      key,
+      command: asDeclaredCommand(entry, record.command, "キーバインド"),
+      when,
+      args: rawArgs as (string | number | boolean | null)[],
+    };
+  });
+}
+
 /**
  * 💡 実行形をアプリ側で決めるため、コマンド・作業フォルダー・
  * 💡 環境変数・シェル等の指定は受け付けない（黙って無視もしない）。
@@ -2518,6 +2980,14 @@ function cleanupEntryResources(entry: RunningExtension): void {
   }
   entry.providedDebugConfigurations.clear();
   entry.providedWorkRequestTimes = [];
+  if (entry.snippetRegistrations.size > 0) {
+    entry.snippetRegistrations.clear();
+    notifySnippetsChange(entry);
+  }
+  if (entry.keybindingRegistrations.size > 0) {
+    entry.keybindingRegistrations.clear();
+    notifyKeybindingsChange(entry);
+  }
   entry.searchTimes = [];
   const services = entry.services;
   if (services !== null) {
@@ -3500,6 +3970,89 @@ async function handleApiCall(
       notifyDebugConfigurationProvidersChange(entry);
       return true;
     }
+    case "snippets.register": {
+      requireCapability(entry, "snippets");
+      if (
+        entry.snippetRegistrations.size >=
+        MAX_SNIPPET_REGISTRATIONS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `スニペットの登録は拡張ごとに最大 ${MAX_SNIPPET_REGISTRATIONS_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const snippets = asSnippets(args.snippets);
+      const total = [...entry.snippetRegistrations.values()].reduce(
+        (sum, registration) => sum + registration.snippets.length,
+        snippets.length,
+      );
+      if (total > MAX_SNIPPETS_PER_EXTENSION) {
+        throw new Error(
+          `スニペットは拡張ごとに合計最大 ${MAX_SNIPPETS_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const registration: ExtensionSnippetRegistration = {
+        id: `snippets-${entry.nextSnippetRegistrationId}`,
+        languages: asLanguageIds(args.languages),
+        snippets,
+      };
+      entry.nextSnippetRegistrationId += 1;
+      entry.snippetRegistrations.set(registration.id, registration);
+      notifySnippetsChange(entry);
+      return {
+        ...registration,
+        languages: [...registration.languages],
+        snippets: registration.snippets.map((snippet) => ({
+          ...snippet,
+        })),
+      };
+    }
+    case "snippets.dispose": {
+      requireCapability(entry, "snippets");
+      const registration = requireOwnedSnippetRegistration(entry, args.id);
+      entry.snippetRegistrations.delete(registration.id);
+      notifySnippetsChange(entry);
+      return true;
+    }
+    case "keybindings.register": {
+      requireCapability(entry, "keybindings");
+      if (
+        entry.keybindingRegistrations.size >=
+        MAX_KEYBINDING_REGISTRATIONS_PER_EXTENSION
+      ) {
+        throw new Error(
+          `キーバインドの登録は拡張ごとに最大 ${MAX_KEYBINDING_REGISTRATIONS_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const id = `keybindings-${entry.nextKeybindingRegistrationId}`;
+      const bindings = asKeybindings(entry, args.bindings, id);
+      const total = [...entry.keybindingRegistrations.values()].reduce(
+        (sum, registration) => sum + registration.bindings.length,
+        bindings.length,
+      );
+      if (total > MAX_KEYBINDINGS_PER_EXTENSION) {
+        throw new Error(
+          `キーバインドは拡張ごとに合計最大 ${MAX_KEYBINDINGS_PER_EXTENSION} 件までです。`,
+        );
+      }
+      const registration: StoredExtensionKeybindingRegistration = {
+        id,
+        bindings,
+      };
+      entry.nextKeybindingRegistrationId += 1;
+      entry.keybindingRegistrations.set(registration.id, registration);
+      notifyKeybindingsChange(entry);
+      return publicKeybindingRegistration(registration);
+    }
+    case "keybindings.dispose": {
+      requireCapability(entry, "keybindings");
+      const registration = requireOwnedKeybindingRegistration(
+        entry,
+        args.id,
+      );
+      entry.keybindingRegistrations.delete(registration.id);
+      notifyKeybindingsChange(entry);
+      return true;
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -3656,6 +4209,8 @@ export async function startExtension(options: {
   onDebugConfigurationProvidersChange?: (
     change: ExtensionDebugConfigurationProvidersChange,
   ) => void;
+  onSnippetsChange?: (change: ExtensionSnippetsChange) => void;
+  onKeybindingsChange?: (change: ExtensionKeybindingsChange) => void;
   services?: ExtensionHostServices;
   storage?: ExtensionStorage;
 }): Promise<ExtensionHostState> {
@@ -3708,6 +4263,10 @@ export async function startExtension(options: {
     nextDebugConfigurationProviderId: 1,
     providedDebugConfigurations: new Map(),
     providedWorkRequestTimes: [],
+    snippetRegistrations: new Map(),
+    nextSnippetRegistrationId: 1,
+    keybindingRegistrations: new Map(),
+    nextKeybindingRegistrationId: 1,
     searchTimes: [],
     services: options.services ?? null,
     storage: options.storage ?? null,
@@ -3731,6 +4290,8 @@ export async function startExtension(options: {
     onTaskProvidersChange: options.onTaskProvidersChange ?? (() => {}),
     onDebugConfigurationProvidersChange:
       options.onDebugConfigurationProvidersChange ?? (() => {}),
+    onSnippetsChange: options.onSnippetsChange ?? (() => {}),
+    onKeybindingsChange: options.onKeybindingsChange ?? (() => {}),
     pendingNotifications: new Map(),
     progressItems: new Map(),
     pendingInputBox: null,
@@ -3984,6 +4545,37 @@ export async function invokeTreeItem(
   // 💡 実行直前にも宣言済みかを再検証する。
   const command = asDeclaredCommand(entry, item.command, "ツリービュー項目");
   return invokeExtensionCommand(scope, id, command, [...item.commandArgs]);
+}
+
+/**
+ * 💡 キーバインドの実行。結び付いた宣言済みコマンドだけを実行し、
+ * 💡 所有ウィンドウ以外からの操作は拒否する。args は Main 側の
+ * 💡 保持分だけを渡し、実行直前にも宣言済みかを再検証する。
+ */
+export async function invokeKeybinding(
+  ownerId: number,
+  scope: "user" | "workspace",
+  id: string,
+  registrationId: string,
+  bindingId: string,
+): Promise<unknown> {
+  const entry = running.get(extensionKey(scope, id));
+  if (!entry || !entry.ready || entry.ownerId !== ownerId) {
+    throw new Error("拡張が起動していません。有効化してから実行してください。");
+  }
+  requireCapability(entry, "keybindings");
+  const registration = requireOwnedKeybindingRegistration(
+    entry,
+    registrationId,
+  );
+  const binding = registration.bindings.find(
+    (candidate) => candidate.id === bindingId,
+  );
+  if (binding === undefined) {
+    throw new Error("このキーバインドは登録されていません。");
+  }
+  const command = asDeclaredCommand(entry, binding.command, "キーバインド");
+  return invokeExtensionCommand(scope, id, command, [...binding.args]);
 }
 
 /**
@@ -4639,6 +5231,20 @@ export function stateOf(key: string, enabled: boolean): ExtensionHostState {
       ? [...entry.debugConfigurationProviders.values()].map((provider) => ({
           ...provider,
         }))
+      : [],
+    snippetRegistrations: entry
+      ? [...entry.snippetRegistrations.values()].map((registration) => ({
+          ...registration,
+          languages: [...registration.languages],
+          snippets: registration.snippets.map((snippet) => ({
+            ...snippet,
+          })),
+        }))
+      : [],
+    keybindingRegistrations: entry
+      ? [...entry.keybindingRegistrations.values()].map(
+          publicKeybindingRegistration,
+        )
       : [],
     eventSubscriptions: entry ? [...entry.eventSubscriptions.keys()] : [],
     error: entry?.error ?? lastErrors.get(key) ?? null,

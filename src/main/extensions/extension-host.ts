@@ -960,6 +960,98 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     return registration;
   };
 
+  const registerSnippets = (selector, snippets) => {
+    requireCapability("snippets");
+    if (!Array.isArray(snippets)) {
+      throw new Error("スニペットは配列で指定してください。");
+    }
+    const languages = normalizeLanguageSelector(selector);
+    const normalized = snippets.map((snippet) => {
+      if (!snippet || typeof snippet !== "object") {
+        throw new Error("スニペットには prefix と body が必要です。");
+      }
+      const entry = {};
+      for (const field of [
+        "label",
+        "prefix",
+        "body",
+        "insertText",
+        "description",
+        "detail",
+      ]) {
+        if (snippet[field] !== undefined) entry[field] = snippet[field];
+      }
+      return entry;
+    });
+    const registration = (async () => {
+      const info = await callApi("snippets.register", {
+        languages,
+        snippets: normalized,
+      });
+      let disposed = false;
+      return Object.freeze({
+        id: info.id,
+        languages: Object.freeze([...info.languages]),
+        snippets: Object.freeze(
+          info.snippets.map((snippet) => Object.freeze({ ...snippet })),
+        ),
+        dispose: async () => {
+          requireCapability("snippets");
+          if (disposed) return false;
+          disposed = true;
+          return callApi("snippets.dispose", { id: info.id });
+        },
+      });
+    })();
+    pendingRegistrations.push(registration.catch(() => {}));
+    return registration;
+  };
+
+  const registerKeybindings = (bindings) => {
+    requireCapability("keybindings");
+    requireCapability("commands");
+    if (!Array.isArray(bindings)) {
+      throw new Error("キーバインドは配列で指定してください。");
+    }
+    const normalized = bindings.map((binding) => {
+      if (!binding || typeof binding !== "object") {
+        throw new Error("キーバインドには key と command が必要です。");
+      }
+      if (
+        typeof binding.command !== "string" ||
+        !declaredCommands.has(binding.command)
+      ) {
+        throw new Error(
+          "キーバインドのコマンドは、マニフェストに宣言済みのコマンドだけを指定できます。",
+        );
+      }
+      const entry = { key: binding.key, command: binding.command };
+      if (binding.when !== undefined) entry.when = binding.when;
+      if (binding.args !== undefined) entry.args = binding.args;
+      return entry;
+    });
+    const registration = (async () => {
+      const info = await callApi("keybindings.register", {
+        bindings: normalized,
+      });
+      let disposed = false;
+      return Object.freeze({
+        id: info.id,
+        bindings: Object.freeze(
+          info.bindings.map((binding) => Object.freeze({ ...binding })),
+        ),
+        dispose: async () => {
+          requireCapability("keybindings");
+          if (disposed) return false;
+          disposed = true;
+          return callApi("keybindings.dispose", { id: info.id });
+        },
+      });
+    })();
+    pendingRegistrations.push(registration.catch(() => {}));
+    return registration;
+  };
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
@@ -991,6 +1083,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           },
         });
       },
+      registerKeybindings: (bindings) => registerKeybindings(bindings),
     }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
@@ -1120,6 +1213,8 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         registerLanguageProvider("hover", selector, provider),
       registerDefinitionProvider: (selector, provider) =>
         registerLanguageProvider("definition", selector, provider),
+      registerSnippets: (selector, snippets) =>
+        registerSnippets(selector, snippets),
     }),
     tasks: Object.freeze({
       registerTaskProvider: (type, provider) =>

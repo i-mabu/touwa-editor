@@ -681,6 +681,26 @@ export function ExtensionsPanel({
               （デバッグパネルに表示）
             </p>
           )}
+          {extension.host.snippetRegistrations.length > 0 && (
+            <p className="muted">
+              スニペット:{" "}
+              {extension.host.snippetRegistrations
+                .map(
+                  (registration) =>
+                    `${registration.languages.join(", ")} ${registration.snippets.length}件`,
+                )
+                .join(" / ")}
+            </p>
+          )}
+          {extension.host.keybindingRegistrations.length > 0 && (
+            <p className="muted">
+              キーバインド:{" "}
+              {extension.host.keybindingRegistrations
+                .flatMap((registration) => registration.bindings)
+                .map((binding) => `${binding.key} → ${binding.command}`)
+                .join(" / ")}
+            </p>
+          )}
           {extension.host.eventSubscriptions.length > 0 && (
             <p className="muted">
               購読中イベント: {extension.host.eventSubscriptions.join(", ")}

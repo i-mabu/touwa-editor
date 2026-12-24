@@ -78,6 +78,9 @@ Renderer と Main の間の IPC 契約です。Renderer は Preload が公開す
 | `extensions:debugConfigurationProviders`（イベント） | `ExtensionDebugConfigurationProvidersChange` | — | 拡張のデバッグ構成プロバイダーの現在形を所有ウィンドウへ配信し、デバッグパネルが一覧を取り直す。無効化・ホスト終了時は空 |
 | `extensions:listDebugConfigurations` | — | `ExtensionProvidedDebugConfiguration[]` | 所有ウィンドウの `debug.configurations` 権限を宣言した拡張の提供構成を表示情報だけ集約する。定義の実体は Main 側だけに保持し、不正な定義を含むプロバイダーは除く |
 | `extensions:startDebugConfiguration` | `scope, id, configurationId, breakpoints` | `{ backend, name, program }` | 一覧に載った提供構成を現在のブレークポイントで開始する。定義とブレークポイントのパスを再検証し、本体と同じ後端選択・所有権で開始する。`adapter` 型は debug.json のアダプター実在と拡張子を検証する |
+| `extensions:snippets`（イベント） | `ExtensionSnippetsChange` | — | 拡張のスニペット登録の現在形を所有ウィンドウへ配信し、Monaco の補完候補として登録し直す。無効化・ホスト終了時は空 |
+| `extensions:keybindings`（イベント） | `ExtensionKeybindingsChange` | — | 拡張のキーバインド登録の現在形を所有ウィンドウへ配信（`args` は含まない）。無効化・ホスト終了時は空 |
+| `extensions:runKeybinding` | `scope, id, registrationId, bindingId` | コマンドの戻り値 | キーバインドの実行。結び付いたマニフェスト宣言済みコマンドだけを Main 側保持の `args` で実行し、実行直前に宣言を再検証する。所有ウィンドウ以外は拒否 |
 | `extensions:statusBar`（イベント） | `ExtensionStatusBarChange` | — | 拡張のステータスバー項目の現在形を所有ウィンドウへ配信。無効化・ホスト終了時は空 |
 | `extensions:runStatusBarItem` | `scope, id, itemId` | コマンドの戻り値 | ステータスバー項目のクリック。項目に結び付いたマニフェスト宣言済みコマンドだけを実行し、所有ウィンドウ以外は拒否 |
 | `extensions:quickPick`（イベント） | `ExtensionQuickPickRequest \| null` | — | クイックピックの表示要求を所有ウィンドウへ配信（候補の表示文字列のみ、`value` は含まない）。`null` で閉じる |

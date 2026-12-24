@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.19.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.12.0`）: `snippets` 権限に対応する `touwa.languages.registerSnippets(selector, snippets)` を追加。`selector` は言語IDの文字列・`{ language }`・その配列（`"*"` は全言語）で、`snippets` は `{ label?, prefix?, body, description?, detail? }` の配列（`body` は文字列か文字列配列、`insertText` も可、`$1`・`$0` などのタブストップつき）。登録は Promise で返り、解決値の `dispose()` で解除できる。スニペットは対象言語の補完候補として表示され、選ぶとタブストップつきで挿入される。拡張パネルには登録状況を表示
+- `keybindings` 権限に対応する `touwa.commands.registerKeybindings(bindings)` を追加。`bindings` は `{ key, command, args?, when? }` の配列で、`key` は修飾キー＋1キーの形（例: `ctrl+shift+k`、`alt+f9`）、`when` は `editorFocus`（既定、エディタにフォーカスがあるときだけ）か `always`。登録は Promise で返り、解決値の `dispose()` で解除できる。拡張パネルにはキーとコマンドを表示
+
+### Changed
+
+- キーバインドで実行できるのはマニフェスト宣言済みコマンドだけで、`commands` 権限も必要。`args`（文字列・数値・真偽値・null の最大8件）は Main 側だけに保持し、所有ウィンドウへは渡さず、実行直前にも宣言を再検証する。本体が使うキー（F1、Ctrl/Cmd+P・S・W・B・G・,・`、Ctrl/Cmd+Shift+S・E・F・G・M・D・X、Ctrl/Cmd+Tab など）と、同じ拡張内でのキーの重なり、修飾なしの通常キーは拒否する。コマンドパレット／クイックオープン表示中とフォーム入力中（エディタ外）は実行しない
+- 上限: スニペット登録は拡張ごとに最大4個・1登録100件・合計200件、表示名と prefix は64文字、本文4096文字、説明256文字まで。キーバインド登録は拡張ごとに最大4個・1登録50件・合計100件、対象言語は最大8件。無効化・ホスト終了でどちらも消える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.18.0] - 2026-12-24
 
 ### Added
