@@ -64,7 +64,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.compatibilityInfo` 権限の互換判定の規則と自身の判定結果の参照、拡張API `1.32.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.activationInfo` 権限の有効化まわりの規則と自身の状態の参照、拡張API `1.33.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.isolationInfo` 権限の拡張ホストの隔離まわりの規則と自身の隔離状態の参照、拡張API `1.34.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.34.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.startupInfo` 権限の拡張ホストの起動制限まわりの規則と自身の起動状態の参照、拡張API `1.35.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.35.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

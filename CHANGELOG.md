@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.42.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.35.0`）: `workbench.startupInfo` 権限に対応する起動制限の情報APIを追加。`touwa.startupInfo.getAll(options?)` は拡張ホストの起動制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.startupInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.startupInfo.getSelf()` はこの拡張自身の起動状態 `{ scope, ready, running, startBlocker, activationTimeoutMs, entryBytes, logCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は検出場所と件数・マニフェストの大きさ・宣言の件数上限・有効化済みの保存上限・明示的有効化・互換判定と未知の権限と入口宣言による起動阻止（fail-closed）・拡張ごとに1ホスト・最小限の起動環境・入口の上限・activate の待ち時間・ready 前の失敗・タイムアウトと異常終了・停止時の猶予・ログ上限で、入口の場所・ログ本文・他の拡張の状態は返さない。参照のみで起動条件や上限は変更できない。権限カタログは55件
+
+### Changed
+
+- 起動制限まわりの上限（検出件数・マニフェストと入口の大きさ・宣言と有効化済みの件数・activate の待ち時間・終了の猶予・ログ上限）を `src/shared/startup-info.ts` へ集約し、有効化・隔離・マニフェスト宣言の各正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.42.0`・拡張API `~1.35.0` / `1.35.x` へ追随
+
 ## [1.41.0] - 2026-12-24
 
 ### Added

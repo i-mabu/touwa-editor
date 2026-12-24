@@ -67,7 +67,7 @@
     "verify:workspace": "node scripts/verify-workspace.mjs"
   },
   "type": "module",
-  "version": "1.41.0",
+  "version": "1.42.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/i-mabu/touwa-editor.git"
