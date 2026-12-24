@@ -37,8 +37,20 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # 💡 失敗時は失敗テスト名を注釈にも出し、ログを開かずに特定できるようにする
       - name: Test
-        run: npm test
+        shell: bash
+        run: |
+          set +e
+          npm test > test-output.log 2>&1
+          code=$?
+          cat test-output.log
+          if [ "$code" -ne 0 ]; then
+            grep -E "^(not ok|.*AssertionError|.*error:)" test-output.log \
+              | head -20 \
+              | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$code"
 
       - name: Verify
         run: npm run verify:all
