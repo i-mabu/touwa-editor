@@ -158,6 +158,15 @@ import {
   type PermissionLimitRuleInfo,
 } from "../../shared/permission-limit-info.ts";
 import {
+  MANIFEST_LIMIT_CATEGORY_VALUES,
+  MANIFEST_LIMIT_LIMITS,
+  MANIFEST_LIMIT_RULES,
+  MANIFEST_LIMIT_RULE_FIELDS,
+  manifestLimitRuleForId,
+  type ManifestLimitCategoryId,
+  type ManifestLimitRuleInfo,
+} from "../../shared/manifest-limit-info.ts";
+import {
   SETTING_CATEGORY_VALUES,
   SETTING_DEFINITION_FIELDS,
   SETTING_SCOPE_VALUES,
@@ -2961,6 +2970,48 @@ export type ExtensionPermissionLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 宣言制限まわりの規則の一覧。 */
+export type ExtensionManifestLimitRuleListResult = {
+  rules: ManifestLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 宣言制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionManifestLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: ManifestLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 宣言制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionManifestLimitCounts = {
+  total: number;
+  byCategory: Record<ManifestLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の宣言件数。他の拡張の状態は含めない。
+ * 💡 参照のみで宣言は変更できない。
+ */
+export type ExtensionManifestLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseManifestInfo: boolean;
+  canUseManifestLimitInfo: boolean;
+  declarationCount: number;
+  requiredCount: number;
+  declaredCount: number;
+  activationEventCount: number;
+  commandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3518,6 +3569,10 @@ const MAX_PERMISSION_LIMIT_RULES_RETURNED =
   PERMISSION_LIMIT_LIMITS.rulesReturned;
 const MAX_PERMISSION_LIMIT_RULE_ID_CHARS = PERMISSION_LIMIT_LIMITS.ruleIdChars;
 const MAX_PERMISSION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_MANIFEST_LIMIT_RULES_RETURNED =
+  MANIFEST_LIMIT_LIMITS.rulesReturned;
+const MAX_MANIFEST_LIMIT_RULE_ID_CHARS = MANIFEST_LIMIT_LIMITS.ruleIdChars;
+const MAX_MANIFEST_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -14322,6 +14377,160 @@ function getPermissionLimitSelf(
   };
 }
 
+
+/** 💡 宣言制限まわりの規則を公開用に整える。 */
+function asManifestLimitRuleInfo(
+  rule: ManifestLimitRuleInfo,
+): ManifestLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_MANIFEST_LIMIT_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_MANIFEST_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 宣言制限まわりの規則の一覧上限を検証する。 */
+function manifestLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_MANIFEST_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_MANIFEST_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `宣言制限まわりの規則の上限は1〜${MAX_MANIFEST_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 宣言制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで宣言は変更できない。
+ */
+function getManifestLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionManifestLimitRuleListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestLimitInfo");
+  const maxResults = manifestLimitRuleListLimit(args.maxResults);
+  let category: ManifestLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = MANIFEST_LIMIT_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as ManifestLimitCategoryId)
+    ) {
+      throw new Error("宣言制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ManifestLimitCategoryId;
+  }
+  const filtered = MANIFEST_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asManifestLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで宣言制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getManifestLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ManifestLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestLimitInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_MANIFEST_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("宣言制限まわりの規則のIDが不正です。");
+  }
+  const rule = manifestLimitRuleForId(id.trim());
+  return rule === null ? null : asManifestLimitRuleInfo(rule);
+}
+
+/** 💡 宣言制限まわりの形式と上限を返す。 */
+function getManifestLimitFormat(
+  entry: RunningExtension,
+): ExtensionManifestLimitFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestLimitInfo");
+  return {
+    fields: MANIFEST_LIMIT_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: MANIFEST_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_MANIFEST_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_MANIFEST_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 宣言制限まわりの規則の件数を分類で集計する。 */
+function getManifestLimitCounts(
+  entry: RunningExtension,
+): ExtensionManifestLimitCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestLimitInfo");
+  const counts: ExtensionManifestLimitCounts = {
+    total: MANIFEST_LIMIT_RULES.length,
+    byCategory: {
+      scan: 0, identity: 0, entry: 0, declaration: 0, request: 0,
+      lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of MANIFEST_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の宣言件数を返す。他の拡張の状態は返さない。参照のみで宣言は変更できない。
+ */
+function getManifestLimitSelf(
+  entry: RunningExtension,
+): ExtensionManifestLimitSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.manifestLimitInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseManifestInfo:
+      entry.info.capabilities.includes("workbench.manifestInfo"),
+    canUseManifestLimitInfo:
+      entry.info.capabilities.includes("workbench.manifestLimitInfo"),
+    declarationCount: MANIFEST_LIMIT_LIMITS.declarationCount,
+    requiredCount: MANIFEST_LIMIT_LIMITS.requiredCount,
+    declaredCount: MANIFEST_DECLARATIONS.filter(
+      (declaration) => manifestCurrentCount(entry, declaration.id) > 0,
+    ).length,
+    activationEventCount: entry.info.activationEvents.length,
+    commandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -16250,6 +16459,21 @@ async function handleApiCall(
     }
     case "workbench.getPermissionLimitSelf": {
       return getPermissionLimitSelf(entry);
+    }
+    case "workbench.getManifestLimitRules": {
+      return getManifestLimitRules(entry, args);
+    }
+    case "workbench.getManifestLimitRule": {
+      return getManifestLimitRule(entry, args);
+    }
+    case "workbench.getManifestLimitFormat": {
+      return getManifestLimitFormat(entry);
+    }
+    case "workbench.getManifestLimitCounts": {
+      return getManifestLimitCounts(entry);
+    }
+    case "workbench.getManifestLimitSelf": {
+      return getManifestLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

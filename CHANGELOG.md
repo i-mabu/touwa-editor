@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.68.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.61.0`）: `workbench.manifestLimitInfo` 権限に対応する宣言制限の情報APIを追加。`touwa.manifestLimitInfo.getAll(options?)` は拡張の宣言制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.manifestLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.manifestLimitInfo.getSelf()` はこの拡張自身の宣言件数 `{ scope, ready, running, hasWorkspace, canUseManifestInfo, canUseManifestLimitInfo, declarationCount, requiredCount, declaredCount, activationEventCount, commandCount, capabilityCount }` を返す。規則は場所ごとに読むフォルダー・マニフェストの大きさ・JSONと形、名前と版・発行者と表示名・説明文の切り取り、入口コード・起動契機、提供コマンド・権限・互換要件の宣言、参照の頻度と入力検証、無効化・終了時の片付け、自身の件数のみ・参照のみで、宣言した値や他の拡張の状態は返さない。参照のみで宣言は変更できない。権限カタログは81件
+
+### Changed
+
+- 宣言制限まわりの上限（宣言項目・分類・必須の件数・場所ごとのフォルダー・マニフェストと入口の大きさ・名前・発行者・表示名・説明文・互換要件の文字数・起動契機と提供コマンドの件数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/manifest-limit-info.ts` へ集約し、マニフェスト宣言・権限カタログ・隔離・ワークベンチ操作の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.68.0`・拡張API `~1.61.0` / `1.61.x` へ追随
+
 ## [1.67.0] - 2026-12-24
 
 ### Added
