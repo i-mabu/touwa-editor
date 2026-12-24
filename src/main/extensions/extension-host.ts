@@ -2473,6 +2473,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getStorageLimitSelf", {});
       },
     }),
+    fileOperationLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.fileOperationLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getFileOperationLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.fileOperationLimitInfo");
+        return callApi("workbench.getFileOperationLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.fileOperationLimitInfo");
+        return callApi("workbench.getFileOperationLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.fileOperationLimitInfo");
+        return callApi("workbench.getFileOperationLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.fileOperationLimitInfo");
+        return callApi("workbench.getFileOperationLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

@@ -9,6 +9,16 @@
 - 開発依存（electron-builder配下）の脆弱性対応: `tar` 7.5.24→8.2.0、`minimatch` 9.0.9 / 10.2.6→11.0.22、`semver` 7.7.4→7.8.6 を `package.json` のスコープ付き `overrides`（app-builder-lib / @electron/universal / node-gyp 配下のみ）で固定。本番依存に脆弱性はなく、対象はいずれもビルド時のみの間接依存。OSV照会で脆弱性0件を確認
 - Releaseワークフローの失敗修正: 上記の `tar` 8系固定が、ストリーム展開APIの変更により `node-gyp` 12系のNodeヘッダ展開（`extract needs input or file`）と非互換で、`npm ci` 中の `node-pty` ビルドが失敗していた。`overrides` を `node-gyp` 自体の13系固定（`tar` 8系へ正式対応）へ差し替え、ワークフローのNodeを22.24.0へ更新。旧タグへの手動実行（workflow_dispatch）時は、チェックアウト後に同じ固定を当てるステップを追加し、既存リリースへのインストーラー・AppImage添付を補完できるようにした。脆弱性はOSV照会で0件を維持
 
+## [1.75.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.68.0`）: `workbench.fileOperationLimitInfo` 権限に対応するファイル操作制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存の制限情報）で次に来るファイル操作側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、ファイル操作の情報（`workbench.fileOperationInfo`）とは分離した。`touwa.fileOperationLimitInfo.getAll(options?)` は拡張のファイル操作制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.fileOperationLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.fileOperationLimitInfo.getSelf()` はこの拡張自身の読み書き可否・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseFileOperationInfo, canUseFileOperationLimitInfo, ruleCount, categoryCount, canRead, canWrite, readFileBytes, writeChars, writeBytes, listFiles, walkDepth, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は相対パス・実体と新規の親確認・ワークスペース必須、既存ファイルのみの読み取り・大きさ上限・UTF-8、書き込みの大きさ上限・原子的な置き換え・UTF-8と保存イベント、一覧の件数と深さの上限・除外規則、参照の頻度と入力検証、本文と場所の分離・権限ごとの分離・参照のみで、絶対パス・本文や他の拡張の状態は返さない。参照のみで境界や上限は変更できない。権限カタログは88件
+
+### Changed
+
+- ファイル操作制限まわりの上限（ファイル操作まわりの規則・分類・境界と読み取りと書き込みと一覧と分離の件数・読み取りのバイト数・書き込みの文字数とバイト数・一覧の件数と深さ・除外フォルダーの件数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/file-operation-limit-info.ts` へ集約し、ファイル操作・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。ファイル操作の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.75.0`・拡張API `~1.68.0` / `1.68.x` へ追随
+
 ## [1.74.0] - 2026-12-25
 
 ### Added
