@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.22.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.23.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -81,6 +81,8 @@ extensions/
 - `workbench.workspace` 権限（拡張API 1.20.0）では `const info = await touwa.workspace.getInfo()` でワークスペースの概要（フォルダー名、ルート項目、ファイル数、最大の深さ、拡張子別・最上位フォルダー別の件数）を、`await touwa.workspace.getEntry("src/main.ts")` で項目1件の情報（種類・大きさ・更新時刻）を取得できます。絶対パスと本文は返らず、参照のみです
 - `workbench.extensions` 権限（拡張API 1.21.0）では `const self = await touwa.extensions.getSelf()` で拡張自身の公開情報（ID・表示名・版・宣言した権限とコマンド・実行状態）を、`await touwa.extensions.getAppInfo()` で本体の版・拡張API版・権限カタログを、`await touwa.extensions.getEnabled()` で所有ウィンドウで有効な拡張の一覧（最大100件）を取得できます。`await touwa.extensions.get("publisher.name", { scope: "user" })` で1件だけ取得もできます。他拡張の設定値・秘密情報・フォルダーは返らず、参照のみです
 - `workbench.languages` 権限（拡張API 1.22.0）では `const { languages } = await touwa.languages.getAll()` で対応言語の一覧を、`await touwa.languages.get("ts")` で言語ID・別名から1件を、`await touwa.languages.getFileTypes()` でファイル種別の一覧を取得できます。`await touwa.languages.detect("src/App.tsx")` はファイル名だけから言語・ファイル種別・言語サーバー用ID・デバッグ可否を判定し、`detectMany` では最大100件までまとめて判定できます。本文や実ファイルは読まず、参照のみです
+- `workbench.taskDefinitions` 権限（拡張API 1.23.0）では `await touwa.tasks.getDefinitionTypes()` でタスク定義の対応形式と tasks.json の項目説明を、`await touwa.tasks.getDefinitions()` でワークスペースと取得済みの拡張提供分のタスク定義一覧（ラベル・形式・由来・引数の件数・実行状態、最大100件）を、`await touwa.tasks.getDefinitionCounts()` で件数集計を取得できます。コマンド文字列・引数の値・作業フォルダー・対象ファイルは返らず、実行もできません
+- `workbench.debugConfigurations` 権限（拡張API 1.23.0）では `await touwa.debug.getConfigurationTypes()` でデバッグ構成の対応形式と debug.json の項目説明を、`await touwa.debug.getAdapters()` で内蔵カタログ（検出有無つき）とワークスペース定義のアダプター一覧を、`await touwa.debug.getConfigurations()` で取得済みの拡張提供分のデバッグ構成一覧を取得できます。コマンド文字列・引数の値・起動引数の値・対象ファイルは返らず、開始もできません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

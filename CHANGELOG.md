@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.30.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.23.0`）: `workbench.taskDefinitions` / `workbench.debugConfigurations` 権限に対応するデバッグとタスクの情報APIを追加。`touwa.tasks.getDefinitionTypes(options?)` はタスク定義の対応形式（workspace / npm / node / python）の一覧 `{ types, truncated, total, definitionFile, fileFields }` を返し、`touwa.tasks.getDefinitions(options?)` / `getDefinition(label, options?)` / `getDefinitionCounts()` はタスク定義の一覧・1件・件数集計を返す。`touwa.debug.getConfigurationTypes(options?)` はデバッグ構成の対応形式（node / python / go / adapter）の一覧を返し、`touwa.debug.getAdapters(options?)` / `getAdapter(id, options?)` は内蔵カタログ（検出有無つき）とワークスペース定義のアダプター一覧・1件を、`touwa.debug.getConfigurations(options?)` / `getConfigurationCounts()` はデバッグ構成の一覧・件数集計を返す
+
+### Changed
+
+- タスク定義・デバッグ構成の対応形式を `src/shared/run-configuration-info.ts` へ集約した。参照のみで、コマンド文字列・引数の値・環境変数・作業フォルダー・対象ファイル・スクリプト名・アダプター id は返さず、実行・開始もできない。拡張提供分は所有ウィンドウで取得済みの分だけを返し、他のウィンドウの分は見せない。ワークスペースが切り替わっていたら一覧・件数を参照しない
+- 上限: 一覧は最大100件、ラベルは100文字、アダプター id は64文字、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計41個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.29.0] - 2026-12-24
 
 ### Added

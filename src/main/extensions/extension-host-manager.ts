@@ -37,6 +37,22 @@ import {
   type TaskRunResult,
 } from "../tasks/tasks-service.ts";
 import { getGitLog, getGitStatus } from "../git/git-service.ts";
+import { loadDebugConfig } from "../debug/debug-config.ts";
+import {
+  KNOWN_DEBUG_ADAPTERS,
+  detectKnownAdapters,
+} from "../debug/known-adapters.ts";
+import {
+  DEBUG_ADAPTER_FILE,
+  TASK_DEFINITION_FILE,
+  debugAdapterFileFields,
+  debugConfigurationTypeInfos,
+  taskDefinitionFileFields,
+  taskDefinitionTypeInfos,
+  type DebugConfigurationTypeInfo,
+  type RunConfigurationFieldInfo,
+  type TaskDefinitionTypeInfo,
+} from "../../shared/run-configuration-info.ts";
 import {
   asExtensionStorageKey,
   type ExtensionStorage,
@@ -900,6 +916,116 @@ export type ExtensionFileTypeListResult = {
   total: number;
 };
 
+/** 💡 タスク定義の対応形式の一覧。定義ファイルの項目説明つき。 */
+export type ExtensionTaskDefinitionTypeListResult = {
+  types: TaskDefinitionTypeInfo[];
+  truncated: boolean;
+  total: number;
+  definitionFile: string;
+  fileFields: RunConfigurationFieldInfo[];
+};
+
+/**
+ * 💡 タスク定義1件の公開情報。コマンド文字列・引数の値・作業
+ * 💡 フォルダー・対象ファイル・スクリプト名は含めない。
+ */
+export type ExtensionTaskDefinitionInfo = {
+  source: "workspace" | "extension";
+  type: ExtensionTaskType;
+  label: string;
+  detail: string;
+  extensionId: string | null;
+  scope: "user" | "workspace" | null;
+  argCount: number;
+  hasCustomCwd: boolean;
+  running: boolean;
+};
+
+/** 💡 タスク定義の一覧。tasks.json が不正なら error に理由が入る。 */
+export type ExtensionTaskDefinitionListResult = {
+  definitions: ExtensionTaskDefinitionInfo[];
+  truncated: boolean;
+  total: number;
+  error: string | null;
+};
+
+/** 💡 タスク定義の件数集計。 */
+export type ExtensionTaskDefinitionCounts = {
+  total: number;
+  bySource: { workspace: number; extension: number };
+  byType: Record<ExtensionTaskType, number>;
+  running: number;
+  error: string | null;
+};
+
+/** 💡 デバッグ構成の対応形式の一覧。定義ファイルの項目説明つき。 */
+export type ExtensionDebugConfigurationTypeListResult = {
+  types: DebugConfigurationTypeInfo[];
+  truncated: boolean;
+  total: number;
+  definitionFile: string;
+  fileFields: RunConfigurationFieldInfo[];
+};
+
+/**
+ * 💡 デバッグアダプター1件の公開情報。コマンド文字列・引数の値・
+ * 💡 起動引数の値は含めない。
+ */
+export type ExtensionDebugAdapterInfo = {
+  source: "builtin" | "workspace";
+  id: string;
+  label: string;
+  extensions: string[];
+  mode: "auto" | "manual" | "workspace";
+  available: boolean;
+  hint: string;
+  argCount: number;
+  hasLaunch: boolean;
+  launchKeyCount: number;
+};
+
+/** 💡 デバッグアダプターの一覧。debug.json が不正なら error に理由が入る。 */
+export type ExtensionDebugAdapterListResult = {
+  adapters: ExtensionDebugAdapterInfo[];
+  truncated: boolean;
+  total: number;
+  error: string | null;
+};
+
+/**
+ * 💡 デバッグ構成1件の公開情報。対象ファイルとアダプター id は
+ * 💡 含めない。
+ */
+export type ExtensionDebugConfigurationInfo = {
+  source: "extension";
+  extensionId: string;
+  scope: "user" | "workspace";
+  type: ExtensionDebugConfigurationType;
+  name: string;
+  detail: string;
+  hasAdapter: boolean;
+};
+
+/** 💡 デバッグ構成の一覧。拡張が提供し取得済みの分だけ。 */
+export type ExtensionDebugConfigurationListResult = {
+  configurations: ExtensionDebugConfigurationInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 デバッグ構成とアダプターの件数集計。 */
+export type ExtensionDebugConfigurationCounts = {
+  total: number;
+  byType: Record<ExtensionDebugConfigurationType, number>;
+  adapters: {
+    total: number;
+    builtin: number;
+    workspace: number;
+    available: number;
+  };
+  error: string | null;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1291,6 +1417,8 @@ const MAX_LANGUAGES_RETURNED = 100;
 const MAX_LANGUAGE_ID_CHARS = 64;
 const MAX_LANGUAGE_PATH_CHARS = 1024;
 const MAX_LANGUAGE_DETECTIONS = 100;
+const MAX_RUN_CONFIGURATION_RETURNED = 100;
+const MAX_DEBUG_ADAPTER_ID_CHARS = 64;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -4458,7 +4586,9 @@ function requireWorkbenchOperation(
     | "workbench.git"
     | "workbench.search"
     | "workbench.problems"
-    | "workbench.workspace",
+    | "workbench.workspace"
+    | "workbench.taskDefinitions"
+    | "workbench.debugConfigurations",
 ): string {
   requireCapability(entry, capability);
   const workspaceRoot = requireWorkspaceRoot(entry);
@@ -5661,6 +5791,422 @@ function detectExtensionLanguages(
   return args.paths.map((pathValue) =>
     detectLanguage(validatedLanguagePath(pathValue)),
   );
+}
+
+/** 💡 タスク・デバッグ情報の一覧上限を検証する。 */
+function runConfigurationListLimit(value: unknown, label: string): number {
+  if (value === undefined || value === null) {
+    return MAX_RUN_CONFIGURATION_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_RUN_CONFIGURATION_RETURNED
+  ) {
+    throw new Error(
+      `${label}の上限は1〜${MAX_RUN_CONFIGURATION_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/** 💡 由来の絞り込みを検証する。未指定は null（全件）。 */
+function runConfigurationSource<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  label: string,
+): T | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !allowed.includes(value as T)) {
+    throw new Error(`${label}の由来が不正です。`);
+  }
+  return value as T;
+}
+
+/** 💡 タスク定義の対応形式を返す。参照のみで実行はできない。 */
+function getTaskDefinitionTypes(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionTaskDefinitionTypeListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.taskDefinitions");
+  const maxResults = runConfigurationListLimit(args.maxResults, "タスク定義の形式");
+  const types = taskDefinitionTypeInfos();
+  return {
+    types: types.slice(0, maxResults),
+    truncated: types.length > maxResults,
+    total: types.length,
+    definitionFile: TASK_DEFINITION_FILE,
+    fileFields: taskDefinitionFileFields(),
+  };
+}
+
+/**
+ * 💡 タスク定義の公開情報を集める。ワークスペース分は tasks.json を
+ * 💡 読み直し、拡張分は所有ウィンドウで取得済みの提供分だけを返す。
+ * 💡 コマンド文字列・引数の値・作業フォルダー・対象ファイル・
+ * 💡 スクリプト名は返さない。
+ */
+async function collectTaskDefinitions(
+  entry: RunningExtension,
+  workspaceRoot: string,
+): Promise<{ definitions: ExtensionTaskDefinitionInfo[]; error: string | null }> {
+  const { tasks, error } = await loadTasks(workspaceRoot);
+  const definitions: ExtensionTaskDefinitionInfo[] = tasks.map((task) => ({
+    source: "workspace",
+    type: "workspace",
+    label: sanitizeStatusBarText(task.label, MAX_WORKBENCH_TASK_LABEL_CHARS),
+    detail: "",
+    extensionId: null,
+    scope: null,
+    argCount: task.args.length,
+    hasCustomCwd: task.cwd !== ".",
+    running:
+      isTaskRunning(task.label) ||
+      entry.runningWorkbenchTasks.has(task.label),
+  }));
+  const provided: ExtensionTaskDefinitionInfo[] = [];
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    for (const task of target.providedTasks.values()) {
+      provided.push({
+        source: "extension",
+        type: task.type,
+        label: sanitizeStatusBarText(task.label, MAX_PROVIDED_LABEL_CHARS),
+        detail: sanitizeStatusBarText(task.detail, MAX_PROVIDED_DETAIL_CHARS),
+        extensionId: task.extensionId,
+        scope: task.scope,
+        argCount: task.args.length,
+        hasCustomCwd: false,
+        running: target.runningProvidedTasks.has(task.id),
+      });
+    }
+  }
+  provided.sort(
+    (a, b) =>
+      (a.extensionId ?? "").localeCompare(b.extensionId ?? "") ||
+      a.label.localeCompare(b.label),
+  );
+  return {
+    definitions: [...definitions, ...provided],
+    error:
+      error === null
+        ? null
+        : sanitizeStatusBarText(error, MAX_NOTIFICATION_CHARS),
+  };
+}
+
+/** 💡 タスク定義の一覧を返す。参照のみで実行はできない。 */
+async function getTaskDefinitions(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionTaskDefinitionListResult> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.taskDefinitions",
+  );
+  const maxResults = runConfigurationListLimit(args.maxResults, "タスク定義");
+  const source = runConfigurationSource(
+    args.source,
+    ["workspace", "extension"] as const,
+    "タスク定義",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const collected = await collectTaskDefinitions(entry, workspaceRoot);
+  const filtered =
+    source === null
+      ? collected.definitions
+      : collected.definitions.filter((item) => item.source === source);
+  return {
+    definitions: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+    error: source === "extension" ? null : collected.error,
+  };
+}
+
+/**
+ * 💡 ラベルでタスク定義1件を返す。無い・同ラベルが複数ある場合は
+ * 💡 null（由来を指定すれば絞り込める）。
+ */
+async function getTaskDefinition(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionTaskDefinitionInfo | null> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.taskDefinitions",
+  );
+  const label = asWorkbenchTaskLabel(args.label);
+  const source = runConfigurationSource(
+    args.source,
+    ["workspace", "extension"] as const,
+    "タスク定義",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const collected = await collectTaskDefinitions(entry, workspaceRoot);
+  const matches = collected.definitions.filter(
+    (item) =>
+      item.label === label && (source === null || item.source === source),
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/** 💡 タスク定義の件数を由来・形式・実行状態で集計する。 */
+async function getTaskDefinitionCounts(
+  entry: RunningExtension,
+): Promise<ExtensionTaskDefinitionCounts> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.taskDefinitions",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const collected = await collectTaskDefinitions(entry, workspaceRoot);
+  const counts: ExtensionTaskDefinitionCounts = {
+    total: collected.definitions.length,
+    bySource: { workspace: 0, extension: 0 },
+    byType: { workspace: 0, npm: 0, node: 0, python: 0 },
+    running: 0,
+    error: collected.error,
+  };
+  for (const item of collected.definitions) {
+    counts.bySource[item.source] += 1;
+    counts.byType[item.type] += 1;
+    if (item.running) counts.running += 1;
+  }
+  return counts;
+}
+
+/** 💡 デバッグ構成の対応形式を返す。参照のみで開始はできない。 */
+function getDebugConfigurationTypes(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionDebugConfigurationTypeListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.debugConfigurations");
+  const maxResults = runConfigurationListLimit(
+    args.maxResults,
+    "デバッグ構成の形式",
+  );
+  const types = debugConfigurationTypeInfos();
+  return {
+    types: types.slice(0, maxResults),
+    truncated: types.length > maxResults,
+    total: types.length,
+    definitionFile: DEBUG_ADAPTER_FILE,
+    fileFields: debugAdapterFileFields(),
+  };
+}
+
+/**
+ * 💡 デバッグアダプターの公開情報を集める。内蔵カタログは PATH の
+ * 💡 検出有無だけ、ワークスペース分は debug.json を読み直す。
+ * 💡 コマンド文字列・引数の値・起動引数の値は返さない。
+ */
+async function collectDebugAdapters(
+  workspaceRoot: string,
+): Promise<{ adapters: ExtensionDebugAdapterInfo[]; error: string | null }> {
+  const detected = await detectKnownAdapters();
+  const adapters: ExtensionDebugAdapterInfo[] = detected.map((status) => {
+    const known = KNOWN_DEBUG_ADAPTERS.find(
+      (candidate) => candidate.id === status.id,
+    );
+    const launchKeyCount = known ? Object.keys(known.launch).length : 0;
+    return {
+      source: "builtin",
+      id: status.id,
+      label: sanitizeStatusBarText(status.label, 128),
+      extensions: [...status.extensions],
+      mode: status.mode,
+      available: status.detectedCommand !== null,
+      hint: sanitizeStatusBarText(status.hint, MAX_NOTIFICATION_CHARS),
+      argCount: 0,
+      hasLaunch: launchKeyCount > 0,
+      launchKeyCount,
+    };
+  });
+  const { adapters: workspaceAdapters, error } =
+    await loadDebugConfig(workspaceRoot);
+  for (const adapter of workspaceAdapters) {
+    const launchKeyCount = adapter.launch
+      ? Object.keys(adapter.launch).length
+      : 0;
+    adapters.push({
+      source: "workspace",
+      id: sanitizeStatusBarText(adapter.id, MAX_DEBUG_ADAPTER_ID_CHARS),
+      label: sanitizeStatusBarText(adapter.id, MAX_DEBUG_ADAPTER_ID_CHARS),
+      extensions: [...adapter.extensions],
+      mode: "workspace",
+      available: true,
+      hint: "",
+      argCount: adapter.args.length,
+      hasLaunch: launchKeyCount > 0,
+      launchKeyCount,
+    });
+  }
+  return {
+    adapters,
+    error:
+      error === null
+        ? null
+        : sanitizeStatusBarText(error, MAX_NOTIFICATION_CHARS),
+  };
+}
+
+/** 💡 デバッグアダプターの一覧を返す。参照のみで開始はできない。 */
+async function getDebugAdapters(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionDebugAdapterListResult> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.debugConfigurations",
+  );
+  const maxResults = runConfigurationListLimit(
+    args.maxResults,
+    "デバッグアダプター",
+  );
+  const source = runConfigurationSource(
+    args.source,
+    ["builtin", "workspace"] as const,
+    "デバッグアダプター",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const collected = await collectDebugAdapters(workspaceRoot);
+  const filtered =
+    source === null
+      ? collected.adapters
+      : collected.adapters.filter((item) => item.source === source);
+  return {
+    adapters: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+    error: source === "builtin" ? null : collected.error,
+  };
+}
+
+/**
+ * 💡 id でデバッグアダプター1件を返す。無い・同 id が複数ある場合は
+ * 💡 null（由来を指定すれば絞り込める）。
+ */
+async function getDebugAdapter(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionDebugAdapterInfo | null> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.debugConfigurations",
+  );
+  if (
+    typeof args.id !== "string" ||
+    args.id === "" ||
+    args.id.length > MAX_DEBUG_ADAPTER_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(args.id)
+  ) {
+    throw new Error("デバッグアダプター id が不正です。");
+  }
+  const source = runConfigurationSource(
+    args.source,
+    ["builtin", "workspace"] as const,
+    "デバッグアダプター",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const collected = await collectDebugAdapters(workspaceRoot);
+  const matches = collected.adapters.filter(
+    (item) =>
+      item.id === args.id && (source === null || item.source === source),
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * 💡 デバッグ構成の公開情報を集める。所有ウィンドウで取得済みの
+ * 💡 拡張提供分だけを返し、対象ファイルとアダプター id は返さない。
+ */
+function collectDebugConfigurations(
+  entry: RunningExtension,
+): ExtensionDebugConfigurationInfo[] {
+  const configurations: ExtensionDebugConfigurationInfo[] = [];
+  for (const target of running.values()) {
+    if (target.ownerId !== entry.ownerId) continue;
+    for (const configuration of target.providedDebugConfigurations.values()) {
+      configurations.push({
+        source: "extension",
+        extensionId: configuration.extensionId,
+        scope: configuration.scope,
+        type: configuration.type,
+        name: sanitizeStatusBarText(
+          configuration.name,
+          MAX_PROVIDED_LABEL_CHARS,
+        ),
+        detail: sanitizeStatusBarText(
+          configuration.detail,
+          MAX_PROVIDED_DETAIL_CHARS,
+        ),
+        hasAdapter: configuration.adapterId !== null,
+      });
+    }
+  }
+  configurations.sort(
+    (a, b) =>
+      a.extensionId.localeCompare(b.extensionId) ||
+      a.name.localeCompare(b.name),
+  );
+  return configurations;
+}
+
+/** 💡 デバッグ構成の一覧を返す。参照のみで開始はできない。 */
+async function getDebugConfigurations(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): Promise<ExtensionDebugConfigurationListResult> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.debugConfigurations",
+  );
+  const maxResults = runConfigurationListLimit(args.maxResults, "デバッグ構成");
+  const type = runConfigurationSource(
+    args.type,
+    ["node", "python", "go", "adapter"] as const,
+    "デバッグ構成",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const collected = collectDebugConfigurations(entry);
+  const filtered =
+    type === null
+      ? collected
+      : collected.filter((item) => item.type === type);
+  return {
+    configurations: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/** 💡 デバッグ構成とアダプターの件数を集計する。 */
+async function getDebugConfigurationCounts(
+  entry: RunningExtension,
+): Promise<ExtensionDebugConfigurationCounts> {
+  const workspaceRoot = requireWorkbenchOperation(
+    entry,
+    "workbench.debugConfigurations",
+  );
+  await assertCurrentWorkspace(entry, workspaceRoot);
+  const configurations = collectDebugConfigurations(entry);
+  const collected = await collectDebugAdapters(workspaceRoot);
+  const counts: ExtensionDebugConfigurationCounts = {
+    total: configurations.length,
+    byType: { node: 0, python: 0, go: 0, adapter: 0 },
+    adapters: { total: collected.adapters.length, builtin: 0, workspace: 0, available: 0 },
+    error: collected.error,
+  };
+  for (const item of configurations) {
+    counts.byType[item.type] += 1;
+  }
+  for (const adapter of collected.adapters) {
+    counts.adapters[adapter.source] += 1;
+    if (adapter.available) counts.adapters.available += 1;
+  }
+  return counts;
 }
 
 async function handleApiCall(
@@ -6998,6 +7544,33 @@ async function handleApiCall(
     }
     case "workbench.detectLanguages": {
       return detectExtensionLanguages(entry, args);
+    }
+    case "workbench.getTaskDefinitionTypes": {
+      return getTaskDefinitionTypes(entry, args);
+    }
+    case "workbench.getTaskDefinitions": {
+      return getTaskDefinitions(entry, args);
+    }
+    case "workbench.getTaskDefinition": {
+      return getTaskDefinition(entry, args);
+    }
+    case "workbench.getTaskDefinitionCounts": {
+      return getTaskDefinitionCounts(entry);
+    }
+    case "workbench.getDebugConfigurationTypes": {
+      return getDebugConfigurationTypes(entry, args);
+    }
+    case "workbench.getDebugAdapters": {
+      return getDebugAdapters(entry, args);
+    }
+    case "workbench.getDebugAdapter": {
+      return getDebugAdapter(entry, args);
+    }
+    case "workbench.getDebugConfigurations": {
+      return getDebugConfigurations(entry, args);
+    }
+    case "workbench.getDebugConfigurationCounts": {
+      return getDebugConfigurationCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

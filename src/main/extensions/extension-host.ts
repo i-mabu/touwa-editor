@@ -1474,6 +1474,38 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           label: String(label ?? ""),
         });
       },
+      getDefinitionTypes: (options) => {
+        requireCapability("workbench.taskDefinitions");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getTaskDefinitionTypes", {
+          maxResults: opts.maxResults,
+        });
+      },
+      getDefinitions: (options) => {
+        requireCapability("workbench.taskDefinitions");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getTaskDefinitions", {
+          maxResults: opts.maxResults,
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getDefinition: (label, options) => {
+        requireCapability("workbench.taskDefinitions");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getTaskDefinition", {
+          label: String(label ?? ""),
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getDefinitionCounts: () => {
+        requireCapability("workbench.taskDefinitions");
+        return callApi("workbench.getTaskDefinitionCounts", {});
+      },
     }),
     debug: Object.freeze({
       registerDebugConfigurationProvider: (type, provider) =>
@@ -1492,6 +1524,47 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       getSession: () => {
         requireCapability("workbench.debug");
         return callApi("workbench.getDebugSession", {});
+      },
+      getConfigurationTypes: (options) => {
+        requireCapability("workbench.debugConfigurations");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getDebugConfigurationTypes", {
+          maxResults: opts.maxResults,
+        });
+      },
+      getAdapters: (options) => {
+        requireCapability("workbench.debugConfigurations");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getDebugAdapters", {
+          maxResults: opts.maxResults,
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getAdapter: (id, options) => {
+        requireCapability("workbench.debugConfigurations");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getDebugAdapter", {
+          id: String(id ?? ""),
+          source:
+            opts.source === undefined ? undefined : String(opts.source),
+        });
+      },
+      getConfigurations: (options) => {
+        requireCapability("workbench.debugConfigurations");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getDebugConfigurations", {
+          maxResults: opts.maxResults,
+          type: opts.type === undefined ? undefined : String(opts.type),
+        });
+      },
+      getConfigurationCounts: () => {
+        requireCapability("workbench.debugConfigurations");
+        return callApi("workbench.getDebugConfigurationCounts", {});
       },
     }),
     extensions: Object.freeze({

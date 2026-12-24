@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.22.0");
+  assert.equal(EXTENSION_API_VERSION, "1.23.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -207,6 +207,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.workspace",
       "workbench.extensions",
       "workbench.languages",
+      "workbench.taskDefinitions",
+      "workbench.debugConfigurations",
     ],
   );
   assert.deepEqual(
@@ -341,6 +343,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.languages"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.23.0",
+    ).map((capability) => capability.id),
+    ["workbench.taskDefinitions", "workbench.debugConfigurations"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -375,7 +383,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.22\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.23\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5364,9 +5372,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.28.0", extensionApiVersion: "1.22.0" },
+      { name: "Touwa Editor", version: "1.28.0", extensionApiVersion: "1.23.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.languages");
+    assert.equal(app.capabilities.at(-1).id, "workbench.debugConfigurations");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -5551,5 +5559,253 @@ test("language info is capability gated separately from providers", async () => 
     assert.equal(await invokeExtensionCommand("user", "nolang-ext", "nolang.ok"), "ok");
   } finally {
     stopExtension("user", "nolang-ext");
+  }
+});
+
+// 🧩 デバッグとタスクの情報（拡張API 1.23.0）。形式と一覧だけを返し、
+// 💡 コマンド文字列・引数の値・作業フォルダー・対象ファイルは返さない。
+test("task and debug configuration info are read only and sanitized", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, ".touwa"), { recursive: true });
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.writeFileSync(path.join(base, "src", "main.js"), "console.log(1);\n");
+  fs.writeFileSync(path.join(base, "src", "main.py"), "print(1)\n");
+  fs.writeFileSync(
+    path.join(base, ".touwa", "tasks.json"),
+    JSON.stringify({
+      tasks: [
+        {
+          label: "build",
+          command: "secret-cmd",
+          args: ["--token=abc", "x"],
+          cwd: "src",
+        },
+        { label: "check", command: "node", args: [] },
+      ],
+    }),
+  );
+  fs.writeFileSync(
+    path.join(base, ".touwa", "debug.json"),
+    JSON.stringify({
+      adapters: [
+        {
+          id: "my-adapter",
+          command: "secret-adapter",
+          args: ["--token=abc"],
+          extensions: [".py"],
+          launch: { token: "abc", justMyCode: true },
+        },
+      ],
+    }),
+  );
+  const manifest = {
+    name: "runinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.23.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "run.taskTypes", title: "Task Types" },
+        { command: "run.tasks", title: "Tasks" },
+        { command: "run.task", title: "Task" },
+        { command: "run.taskAmbiguous", title: "Task Ambiguous" },
+        { command: "run.taskCounts", title: "Task Counts" },
+        { command: "run.debugTypes", title: "Debug Types" },
+        { command: "run.adapters", title: "Adapters" },
+        { command: "run.adapter", title: "Adapter" },
+        { command: "run.configurations", title: "Configurations" },
+        { command: "run.debugCounts", title: "Debug Counts" },
+        { command: "run.badLimit", title: "Bad Limit" },
+        { command: "run.badSource", title: "Bad Source" },
+        { command: "run.badAdapterId", title: "Bad Adapter Id" },
+      ],
+    },
+    capabilities: [
+      "commands",
+      "tasks",
+      "debug.configurations",
+      "workbench.taskDefinitions",
+      "workbench.debugConfigurations",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      await touwa.tasks.registerTaskProvider("node", {
+        provideTasks: () => [
+          { label: "build", detail: "from extension", program: "src/main.js", args: ["--token=abc"] },
+        ],
+      });
+      await touwa.debug.registerDebugConfigurationProvider("adapter", {
+        provideDebugConfigurations: () => [
+          { name: "Debug py", detail: "via adapter", program: "src/main.py", adapter: "my-adapter" },
+        ],
+      });
+      touwa.commands.registerCommand("run.taskTypes", async () => touwa.tasks.getDefinitionTypes());
+      touwa.commands.registerCommand("run.tasks", async () => touwa.tasks.getDefinitions());
+      touwa.commands.registerCommand("run.task", async () => touwa.tasks.getDefinition("build", { source: "workspace" }));
+      touwa.commands.registerCommand("run.taskAmbiguous", async () => touwa.tasks.getDefinition("build"));
+      touwa.commands.registerCommand("run.taskCounts", async () => touwa.tasks.getDefinitionCounts());
+      touwa.commands.registerCommand("run.debugTypes", async () => touwa.debug.getConfigurationTypes());
+      touwa.commands.registerCommand("run.adapters", async () => touwa.debug.getAdapters());
+      touwa.commands.registerCommand("run.adapter", async () => touwa.debug.getAdapter("my-adapter"));
+      touwa.commands.registerCommand("run.configurations", async () => touwa.debug.getConfigurations());
+      touwa.commands.registerCommand("run.debugCounts", async () => touwa.debug.getConfigurationCounts());
+      touwa.commands.registerCommand("run.badLimit", async () => touwa.tasks.getDefinitions({ maxResults: 101 }));
+      touwa.commands.registerCommand("run.badSource", async () => touwa.debug.getAdapters({ source: "extension" }));
+      touwa.commands.registerCommand("run.badAdapterId", async () => touwa.debug.getAdapter(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.30.0"),
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 100,
+    onNotification: () => {},
+    services: {
+      createTerminal: async () => ({ id: "x", shell: "sh", mode: "pipe" }),
+      writeTerminal: () => true,
+      disposeTerminal: () => true,
+      startDebugging: async () => ({ backend: "dap" }),
+      stopDebugging: async () => true,
+      assertWorkspaceCurrent: ({ workspaceRoot }) => {
+        if (workspaceRoot !== base) throw new Error("ワークスペースが切り替わっています。");
+      },
+    },
+  });
+  try {
+    // 💡 拡張提供分は取得済みの分だけが一覧へ入る。
+    await listExtensionTasks(100);
+    await listExtensionDebugConfigurations(100);
+    const taskTypes = await invokeExtensionCommand("user", "runinfo-ext", "run.taskTypes");
+    assert.deepEqual(taskTypes.types.map((type) => type.id), ["workspace", "npm", "node", "python"]);
+    assert.equal(taskTypes.definitionFile, ".touwa/tasks.json");
+    assert.deepEqual(taskTypes.fileFields.map((field) => field.name), ["label", "command", "args", "cwd"]);
+    const tasks = await invokeExtensionCommand("user", "runinfo-ext", "run.tasks");
+    assert.equal(tasks.total, 3);
+    assert.equal(tasks.error, null);
+    assert.deepEqual(tasks.definitions.map((item) => [item.source, item.type, item.label]), [
+      ["workspace", "workspace", "build"],
+      ["workspace", "workspace", "check"],
+      ["extension", "node", "build"],
+    ]);
+    const serializedTasks = JSON.stringify(tasks);
+    assert.equal(serializedTasks.includes("secret-cmd"), false);
+    assert.equal(serializedTasks.includes("--token=abc"), false);
+    assert.equal(serializedTasks.includes("src/main.js"), false);
+    const task = await invokeExtensionCommand("user", "runinfo-ext", "run.task");
+    assert.deepEqual(task, {
+      source: "workspace",
+      type: "workspace",
+      label: "build",
+      detail: "",
+      extensionId: null,
+      scope: null,
+      argCount: 2,
+      hasCustomCwd: true,
+      running: false,
+    });
+    assert.equal(
+      await invokeExtensionCommand("user", "runinfo-ext", "run.taskAmbiguous"),
+      null,
+    );
+    assert.deepEqual(
+      await invokeExtensionCommand("user", "runinfo-ext", "run.taskCounts"),
+      {
+        total: 3,
+        bySource: { workspace: 2, extension: 1 },
+        byType: { workspace: 2, npm: 0, node: 1, python: 0 },
+        running: 0,
+        error: null,
+      },
+    );
+    const debugTypes = await invokeExtensionCommand("user", "runinfo-ext", "run.debugTypes");
+    assert.deepEqual(debugTypes.types.map((type) => type.id), ["node", "python", "go", "adapter"]);
+    assert.equal(debugTypes.definitionFile, ".touwa/debug.json");
+    assert.deepEqual(debugTypes.fileFields.map((field) => field.name), ["id", "command", "args", "extensions", "launch"]);
+    const adapters = await invokeExtensionCommand("user", "runinfo-ext", "run.adapters");
+    assert.equal(adapters.total, 5);
+    assert.equal(adapters.error, null);
+    assert.deepEqual(adapters.adapters.map((item) => [item.source, item.id]), [
+      ["builtin", "python-debugpy"],
+      ["builtin", "go-dlv"],
+      ["builtin", "native-lldb"],
+      ["builtin", "ruby-rdbg"],
+      ["workspace", "my-adapter"],
+    ]);
+    const serializedAdapters = JSON.stringify(adapters);
+    assert.equal(serializedAdapters.includes("secret-adapter"), false);
+    assert.equal(serializedAdapters.includes("--token=abc"), false);
+    assert.equal(serializedAdapters.includes("detectedCommand"), false);
+    const adapter = await invokeExtensionCommand("user", "runinfo-ext", "run.adapter");
+    assert.deepEqual(adapter, {
+      source: "workspace",
+      id: "my-adapter",
+      label: "my-adapter",
+      extensions: [".py"],
+      mode: "workspace",
+      available: true,
+      hint: "",
+      argCount: 1,
+      hasLaunch: true,
+      launchKeyCount: 2,
+    });
+    const configurations = await invokeExtensionCommand("user", "runinfo-ext", "run.configurations");
+    assert.deepEqual(configurations, {
+      configurations: [
+        {
+          source: "extension",
+          extensionId: "runinfo-ext",
+          scope: "user",
+          type: "adapter",
+          name: "Debug py",
+          detail: "via adapter",
+          hasAdapter: true,
+        },
+      ],
+      truncated: false,
+      total: 1,
+    });
+    const debugCounts = await invokeExtensionCommand("user", "runinfo-ext", "run.debugCounts");
+    assert.equal(debugCounts.total, 1);
+    assert.deepEqual(debugCounts.byType, { node: 0, python: 0, go: 0, adapter: 1 });
+    assert.equal(debugCounts.adapters.total, 5);
+    assert.equal(debugCounts.adapters.builtin, 4);
+    assert.equal(debugCounts.adapters.workspace, 1);
+    assert.equal(debugCounts.error, null);
+    await assert.rejects(invokeExtensionCommand("user", "runinfo-ext", "run.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "runinfo-ext", "run.badSource"), /由来が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "runinfo-ext", "run.badAdapterId"), /アダプター id が不正/);
+  } finally {
+    stopExtension("user", "runinfo-ext");
+  }
+});
+
+test("task and debug info are capability gated separately from providers", async () => {
+  const base = tempDir();
+  const code = `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("norun.tasks", async () => touwa.tasks.getDefinitions());
+      touwa.commands.registerCommand("norun.adapters", async () => touwa.debug.getAdapters());
+      touwa.commands.registerCommand("norun.ok", async () => "ok");
+    };`;
+  const manifest = {
+    name: "norun-ext", version: "1.0.0", apiVersion: "^1.23.0", main: "main.js",
+    contributes: { commands: [
+      { command: "norun.tasks", title: "Tasks" },
+      { command: "norun.adapters", title: "Adapters" },
+      { command: "norun.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "tasks", "debug.configurations", "workbench.tasks", "workbench.debug"],
+  };
+  const dir = writeExtension(base, manifest, code);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.30.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 101, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "norun-ext", "norun.tasks"), /workbench\.taskDefinitions/);
+    await assert.rejects(invokeExtensionCommand("user", "norun-ext", "norun.adapters"), /workbench\.debugConfigurations/);
+    assert.equal(await invokeExtensionCommand("user", "norun-ext", "norun.ok"), "ok");
+  } finally {
+    stopExtension("user", "norun-ext");
   }
 });
