@@ -91,7 +91,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.workbenchOperationInfo` 権限の拡張のワークベンチ操作制限まわりの規則と自身の利用可否の参照、拡張API `1.59.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.permissionLimitInfo` 権限の拡張の権限制限まわりの規則と自身の宣言件数の参照、拡張API `1.60.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.manifestLimitInfo` 権限の拡張の宣言制限まわりの規則と自身の宣言件数の参照、拡張API `1.61.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.61.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.compatibilityLimitInfo` 権限の拡張の互換制限まわりの規則と自身の宣言・理由の件数の参照、拡張API `1.62.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.62.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

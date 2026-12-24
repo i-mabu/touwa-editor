@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.61.0");
+  assert.equal(EXTENSION_API_VERSION, "1.62.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -249,6 +249,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.workbenchOperationInfo",
       "workbench.permissionLimitInfo",
       "workbench.manifestLimitInfo",
+      "workbench.compatibilityLimitInfo",
     ],
   );
   assert.deepEqual(
@@ -611,6 +612,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.manifestLimitInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.62.0",
+    ).map((capability) => capability.id),
+    ["workbench.compatibilityLimitInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -645,7 +652,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.61.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.62.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5634,9 +5641,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.61.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.62.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.manifestLimitInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.compatibilityLimitInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7163,18 +7170,18 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 81);
+    assert.equal(all.total, 82);
     assert.equal(all.truncated, false);
-    assert.equal(all.permissions.length, 81);
+    assert.equal(all.permissions.length, 82);
     assert.equal(all.permissions[0].id, "commands");
     assert.equal(all.permissions[0].category, "contribution");
     assert.equal(all.permissions[0].namespace, "commands");
     assert.equal(all.permissions[0].declared, true);
-    assert.equal(all.permissions.at(-1).id, "workbench.manifestLimitInfo");
-    assert.equal(all.permissions.at(-1).since, "1.61.0");
+    assert.equal(all.permissions.at(-1).id, "workbench.compatibilityLimitInfo");
+    assert.equal(all.permissions.at(-1).since, "1.62.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 53);
+    assert.equal(workbench.total, 54);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7202,10 +7209,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 81);
+    assert.equal(counts.total, 82);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 53,
+      storage: 2, editor: 3, workbench: 54,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7240,6 +7247,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.59.0"], 1);
     assert.equal(counts.bySince["1.60.0"], 1);
     assert.equal(counts.bySince["1.61.0"], 1);
+    assert.equal(counts.bySince["1.62.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7510,7 +7518,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.61.0",
+      extensionApiVersion: "1.62.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -11968,7 +11976,7 @@ test("permission limit info is read only and sanitized", async () => {
     assert.equal(self.hasWorkspace, true);
     assert.equal(self.canUsePermissionInfo, true);
     assert.equal(self.canUsePermissionLimitInfo, true);
-    assert.equal(self.catalogCount, 81);
+    assert.equal(self.catalogCount, 82);
     assert.equal(self.categoryCount, 7);
     assert.equal(self.namespaceCount, 24);
     assert.equal(self.workbenchDeclaredCount, 2);
@@ -12163,5 +12171,157 @@ test("manifest limit info is capability gated separately from other permissions"
     assert.equal(counts.total, 16);
   } finally {
     stopExtension("user", "nomlinfo-ext");
+  }
+});
+
+// 📝 互換制限の情報（拡張API 1.62.0）。拡張の互換制限まわりの規則と
+// 📝 この拡張自身の互換要件・理由の件数の参照のみで、他の拡張の状態は
+// 📝 返さず、判定の変更もできないこと。
+test("compatibility limit info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "clinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.62.0",
+    engines: { touwa: ">=1.69.0 <2.0.0" },
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "clinfo.all", title: "All" },
+        { command: "clinfo.range", title: "Range" },
+        { command: "clinfo.one", title: "One" },
+        { command: "clinfo.unknown", title: "Unknown" },
+        { command: "clinfo.format", title: "Format" },
+        { command: "clinfo.counts", title: "Counts" },
+        { command: "clinfo.self", title: "Self" },
+        { command: "clinfo.badLimit", title: "Bad Limit" },
+        { command: "clinfo.badCategory", title: "Bad Category" },
+        { command: "clinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: [
+      "commands", "workbench.compatibilityInfo",
+      "workbench.compatibilityLimitInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("clinfo.all", async () => touwa.compatibilityLimitInfo.getAll());
+      touwa.commands.registerCommand("clinfo.range", async () => touwa.compatibilityLimitInfo.getAll({ category: "range", maxResults: 1 }));
+      touwa.commands.registerCommand("clinfo.one", async () => touwa.compatibilityLimitInfo.get("range.lengthClauses"));
+      touwa.commands.registerCommand("clinfo.unknown", async () => touwa.compatibilityLimitInfo.get("range.unknown"));
+      touwa.commands.registerCommand("clinfo.format", async () => touwa.compatibilityLimitInfo.getFormat());
+      touwa.commands.registerCommand("clinfo.counts", async () => touwa.compatibilityLimitInfo.getCounts());
+      touwa.commands.registerCommand("clinfo.self", async () => touwa.compatibilityLimitInfo.getSelf());
+      touwa.commands.registerCommand("clinfo.badLimit", async () => touwa.compatibilityLimitInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("clinfo.badCategory", async () => touwa.compatibilityLimitInfo.getAll({ category: "storage" }));
+      touwa.commands.registerCommand("clinfo.badId", async () => touwa.compatibilityLimitInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.69.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 189,
+    onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "clinfo-ext", "clinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "target.engine");
+    assert.equal(all.rules.at(-1).id, "access.readOnly");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const range = await invokeExtensionCommand("user", "clinfo-ext", "clinfo.range");
+    assert.equal(range.total, 3);
+    assert.equal(range.rules.length, 1);
+    assert.equal(range.truncated, true);
+    const one = await invokeExtensionCommand("user", "clinfo-ext", "clinfo.one");
+    assert.equal(one.category, "range");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["rangeChars", 128], ["clauses", 8],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "clinfo-ext", "clinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "clinfo-ext", "clinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "target", "range", "evaluation", "status", "request",
+      "lifecycle", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "clinfo-ext", "clinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      target: 2, range: 3, evaluation: 3, status: 3, request: 2,
+      lifecycle: 1, access: 2,
+    });
+    assert.equal(counts.totalLimits, 16);
+    assert.equal(counts.totalExamples, 0);
+    const self = await invokeExtensionCommand("user", "clinfo-ext", "clinfo.self");
+    assert.deepEqual(Object.keys(self), [
+      "scope", "ready", "running", "hasWorkspace",
+      "canUseCompatibilityInfo", "canUseCompatibilityLimitInfo",
+      "ruleCount", "categoryCount", "targetCount",
+      "declaredRequirementCount", "issueCount", "capabilityCount",
+    ]);
+    assert.equal(self.scope, "user");
+    assert.equal(self.ready, true);
+    assert.equal(self.running, true);
+    assert.equal(self.hasWorkspace, true);
+    assert.equal(self.canUseCompatibilityInfo, true);
+    assert.equal(self.canUseCompatibilityLimitInfo, true);
+    assert.equal(self.ruleCount, 13);
+    assert.equal(self.categoryCount, 3);
+    assert.equal(self.targetCount, 2);
+    assert.equal(self.declaredRequirementCount, 2);
+    assert.equal(self.issueCount, 0);
+    assert.equal(self.capabilityCount, 3);
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(">=1.69.0"), false);
+    await assert.rejects(invokeExtensionCommand("user", "clinfo-ext", "clinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "clinfo-ext", "clinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "clinfo-ext", "clinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "clinfo-ext");
+  }
+});
+
+test("compatibility limit info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noclinfo-ext", version: "1.0.0", apiVersion: "^1.62.0", main: "main.js",
+    contributes: { commands: [
+      { command: "noclinfo.all", title: "All" },
+      { command: "noclinfo.self", title: "Self" },
+      { command: "noclinfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "workbench.compatibilityInfo", "workbench.manifestLimitInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("noclinfo.all", async () => touwa.compatibilityLimitInfo.getAll());
+      touwa.commands.registerCommand("noclinfo.self", async () => touwa.compatibilityLimitInfo.getSelf());
+      touwa.commands.registerCommand("noclinfo.ok", async () => touwa.manifestLimitInfo.getCounts());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.69.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 190, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "noclinfo-ext", "noclinfo.all"), /workbench\.compatibilityLimitInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "noclinfo-ext", "noclinfo.self"), /workbench\.compatibilityLimitInfo/);
+    const counts = await invokeExtensionCommand("user", "noclinfo-ext", "noclinfo.ok");
+    assert.equal(counts.total, 16);
+  } finally {
+    stopExtension("user", "noclinfo-ext");
   }
 });

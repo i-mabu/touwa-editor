@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.69.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.62.0`）: `workbench.compatibilityLimitInfo` 権限に対応する互換制限の情報APIを追加。`touwa.compatibilityLimitInfo.getAll(options?)` は拡張の互換制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.compatibilityLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.compatibilityLimitInfo.getSelf()` はこの拡張自身の互換要件・理由の件数 `{ scope, ready, running, hasWorkspace, canUseCompatibilityInfo, canUseCompatibilityLimitInfo, ruleCount, categoryCount, targetCount, declaredRequirementCount, issueCount, capabilityCount }` を返す。規則は本体版と拡張API版の照合対象、範囲の長さと節・比較子・受け付ける形、未指定・演算子・解釈できない範囲の判定、互換・従来形式・互換なしの状態と理由の上限、参照の頻度と入力検証、無効化・終了時の片付け、自身の件数のみ・参照のみで、宣言した要件・理由文や他の拡張の状態は返さない。参照のみで判定は変更できない。権限カタログは82件
+
+### Changed
+
+- 互換制限まわりの上限（互換判定の規則・分類・照合対象・範囲の書き方・状態の件数・範囲の文字数・節と比較子の件数・互換要件の文字数・権限カタログの件数・返す理由の件数・参照頻度・一覧と規則IDの上限）を `src/shared/compatibility-limit-info.ts` へ集約し、互換判定・バージョン範囲評価・マニフェスト宣言・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.69.0`・拡張API `~1.62.0` / `1.62.x` へ追随
+
 ## [1.68.0] - 2026-12-24
 
 ### Added
