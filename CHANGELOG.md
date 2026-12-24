@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.51.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.44.0`）: `workbench.terminalInfo` 権限に対応するターミナル制限の情報APIを追加。`touwa.terminalInfo.getAll(options?)` は拡張のターミナル制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.terminalInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.terminalInfo.getSelf()` はこの拡張自身のターミナル状況 `{ scope, ready, running, hasWorkspace, canCreateTerminal, canReadTerminals, terminalCount, ptyCount, pipeCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は作成の件数・名前・作業場所、シェルの選択・実行形・指定できない項目、送信文字列と書き込み量、出力の記録と状態参照、終了・破棄・大きさ、権限ごとの分離と所有で、出力・入力・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは64件
+
+### Changed
+
+- ターミナル制限まわりの上限（作成件数・名前・送信文字列・書き込み量・大きさ・終了猶予）を `src/shared/terminal-info.ts` へ集約し、Main 側のターミナルも同じ値を参照するよう統一。互換判定の情報の例を本体 `1.51.0`・拡張API `~1.44.0` / `1.44.x` へ追随
+
 ## [1.50.0] - 2026-12-24
 
 ### Added

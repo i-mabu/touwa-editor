@@ -72,8 +72,9 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.languageFeatureInfo` 権限の拡張の言語機能制限まわりの規則と自身の提供状況の参照、拡張API `1.40.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.diagnosticInfo` 権限の拡張の診断制限まわりの規則と自身の診断状況の参照、拡張API `1.41.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.taskExecutionInfo` 権限の拡張のタスク実行制限まわりの規則と自身のタスク実行状況の参照、拡張API `1.42.0`）
+- ✅ 拡張APIのさらなる拡大（`workbench.terminalInfo` 権限の拡張のターミナル制限まわりの規則と自身のターミナル状況の参照、拡張API `1.44.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.debugExecutionInfo` 権限の拡張のデバッグ実行制限まわりの規則と自身のデバッグ実行状況の参照、拡張API `1.43.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.43.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張 API のバージョニング（拡張API `1.44.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

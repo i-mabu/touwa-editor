@@ -9,6 +9,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { TERMINAL_LIMITS } from "../../shared/terminal-info.ts";
 import {
   assertBareCommand,
   validateArgs,
@@ -46,8 +47,8 @@ export type SessionHandlers = {
   ) => void;
 };
 
-const MAX_WRITE_CHARS = 8_000_000;
-const KILL_GRACE_MS = 1500;
+const MAX_WRITE_CHARS = TERMINAL_LIMITS.pipeWriteCharsTotal;
+const KILL_GRACE_MS = TERMINAL_LIMITS.killGraceMs;
 
 type Session = {
   child: ChildProcess;

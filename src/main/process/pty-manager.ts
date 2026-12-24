@@ -12,16 +12,17 @@ import type {
   SessionExitEvent,
   SessionStartOptions,
 } from "./session-manager.ts";
+import { TERMINAL_LIMITS } from "../../shared/terminal-info.ts";
 import {
   assertBareCommand,
   validateArgs,
   validateCwd,
 } from "./process-runner.ts";
 
-export const DEFAULT_PTY_COLS = 80;
-export const DEFAULT_PTY_ROWS = 24;
-const MAX_WRITE_CHARS = 1_000_000;
-const MAX_DIMENSION = 1000;
+export const DEFAULT_PTY_COLS = TERMINAL_LIMITS.defaultCols;
+export const DEFAULT_PTY_ROWS = TERMINAL_LIMITS.defaultRows;
+const MAX_WRITE_CHARS = TERMINAL_LIMITS.ptyWriteChars;
+const MAX_DIMENSION = TERMINAL_LIMITS.maxDimension;
 
 export type PtyProcessLike = {
   onData: (callback: (data: string) => void) => void;
