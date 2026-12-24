@@ -20,6 +20,10 @@ import {
   readWorkspaceFile,
   writeWorkspaceFile,
 } from "../workspace/workspace-service.ts";
+import {
+  asExtensionStorageKey,
+  type ExtensionStorage,
+} from "./extension-storage.ts";
 import type { ExtensionInfo } from "./extensions-service.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
@@ -268,6 +272,7 @@ type RunningExtension = {
   nextWebviewId: number;
   webviewMessageTimes: Map<string, number[]>;
   services: ExtensionHostServices | null;
+  storage: ExtensionStorage | null;
   logs: string[];
   error: string | null;
   ready: boolean;
@@ -484,6 +489,14 @@ function requireCapability(
       `権限 ${capability} が宣言されていないため実行できません。`,
     );
   }
+}
+
+/** 💡 保管が注入されていない環境では設定・秘密情報を使えない。 */
+function requireStorage(entry: RunningExtension): ExtensionStorage {
+  if (entry.storage === null) {
+    throw new Error("この環境では拡張の設定・秘密情報保管を利用できません。");
+  }
+  return entry.storage;
 }
 
 function requireServices(
@@ -1865,6 +1878,65 @@ async function handleApiCall(
       notifyProgress(entry.ownerId);
       return true;
     }
+    case "configuration.get": {
+      requireCapability(entry, "configuration");
+      const storage = requireStorage(entry);
+      const key = asExtensionStorageKey(args.key, "設定");
+      const result = await storage.getConfiguration(entry.key, key);
+      // 💡 未設定は found=false で伝え、既定値はホスト側で当てる。
+      return result;
+    }
+    case "configuration.update": {
+      requireCapability(entry, "configuration");
+      const storage = requireStorage(entry);
+      const key = asExtensionStorageKey(args.key, "設定");
+      if (args.remove !== undefined && typeof args.remove !== "boolean") {
+        throw new Error("設定の削除指定が不正です。");
+      }
+      return storage.updateConfiguration(
+        entry.key,
+        key,
+        args.value ?? null,
+        args.remove === true,
+      );
+    }
+    case "configuration.has": {
+      requireCapability(entry, "configuration");
+      const storage = requireStorage(entry);
+      const key = asExtensionStorageKey(args.key, "設定");
+      return storage.hasConfiguration(entry.key, key);
+    }
+    case "configuration.keys": {
+      requireCapability(entry, "configuration");
+      const storage = requireStorage(entry);
+      const prefix =
+        args.prefix === undefined || args.prefix === ""
+          ? ""
+          : asExtensionStorageKey(args.prefix, "設定");
+      return storage.configurationKeys(entry.key, prefix);
+    }
+    case "secrets.get": {
+      requireCapability(entry, "secrets");
+      const storage = requireStorage(entry);
+      const key = asExtensionStorageKey(args.key, "秘密情報");
+      // 💡 値は要求した拡張だけへ返し、ログ・画面へは出さない。
+      return storage.getSecret(entry.key, key);
+    }
+    case "secrets.store": {
+      requireCapability(entry, "secrets");
+      const storage = requireStorage(entry);
+      const key = asExtensionStorageKey(args.key, "秘密情報");
+      if (typeof args.value !== "string") {
+        throw new Error("秘密情報の値は文字列で指定してください。");
+      }
+      return storage.storeSecret(entry.key, key, args.value);
+    }
+    case "secrets.delete": {
+      requireCapability(entry, "secrets");
+      const storage = requireStorage(entry);
+      const key = asExtensionStorageKey(args.key, "秘密情報");
+      return storage.deleteSecret(entry.key, key);
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -1952,6 +2024,7 @@ export async function startExtension(options: {
   onWebviewChange?: (change: ExtensionWebviewChange) => void;
   onWebviewMessage?: (message: ExtensionWebviewMessage) => void;
   services?: ExtensionHostServices;
+  storage?: ExtensionStorage;
 }): Promise<ExtensionHostState> {
   const { info } = options;
   const key = extensionKey(info.scope, info.id);
@@ -1988,6 +2061,7 @@ export async function startExtension(options: {
     nextWebviewId: 1,
     webviewMessageTimes: new Map(),
     services: options.services ?? null,
+    storage: options.storage ?? null,
     logs: [],
     error: null,
     ready: false,

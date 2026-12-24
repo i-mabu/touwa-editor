@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.6.0");
+  assert.equal(EXTENSION_API_VERSION, "1.7.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -181,6 +181,8 @@ test("extension API version is independent and capabilities are catalogued", () 
       "output",
       "treeview",
       "webview",
+      "configuration",
+      "secrets",
     ],
   );
   assert.deepEqual(
@@ -219,6 +221,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["webview"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.7.0",
+    ).map((capability) => capability.id),
+    ["configuration", "secrets"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -253,7 +261,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.6\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.7\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -466,6 +474,7 @@ import {
   startExtension,
   stopExtension,
 } from "../src/main/extensions/extension-host-manager.ts";
+import { createExtensionStorage } from "../src/main/extensions/extension-storage.ts";
 
 function writeExtension(base, manifest, code) {
   const dir = path.join(base, manifest.name);
@@ -2001,4 +2010,186 @@ test("webview panel is capability gated", async () => {
   } finally {
     stopExtension("user", "nowebview-ext");
   }
+});
+
+
+// 🔐 設定・秘密情報は拡張ごとに分離し、秘密情報は暗号化して保管する。
+function fakeCipher(available = true) {
+  return {
+    isAvailable: () => available,
+    encrypt: (text) => Buffer.from([...Buffer.from(text, "utf8")].reverse()),
+    decrypt: (buffer) => Buffer.from([...buffer].reverse()).toString("utf8"),
+  };
+}
+
+function storageExtension(base, name, capabilities) {
+  const manifest = {
+    name,
+    version: "1.0.0",
+    apiVersion: "^1.7.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: `${name}.write`, title: "Write" },
+        { command: `${name}.read`, title: "Read" },
+        { command: `${name}.clear`, title: "Clear" },
+        { command: `${name}.badKey`, title: "BadKey" },
+      ],
+    },
+    capabilities,
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = (context) => {
+       touwa.commands.registerCommand("${name}.write", async () => {
+         const config = touwa.workspace.getConfiguration("demo");
+         await config.update("count", 3);
+         await config.update("label", "hello");
+         await context.secrets.store("token", "s3cr3t-value");
+         return "written";
+       });
+       touwa.commands.registerCommand("${name}.read", async () => {
+         const config = touwa.workspace.getConfiguration("demo");
+         return [
+           await config.get("count", 0),
+           await config.get("missing", "fallback"),
+           await config.has("label"),
+           (await config.keys()).join(","),
+           await touwa.secrets.get("token"),
+         ].join(":");
+       });
+       touwa.commands.registerCommand("${name}.clear", async () => {
+         const config = touwa.workspace.getConfiguration("demo");
+         await config.update("count", undefined);
+         const deleted = await touwa.secrets.delete("token");
+         return [
+           await config.get("count", -1),
+           deleted,
+           await touwa.secrets.get("token"),
+         ].join(":");
+       });
+       touwa.commands.registerCommand("${name}.badKey", async () => {
+         await touwa.secrets.store("../escape", "x");
+         return "stored";
+       });
+     };`,
+  );
+  return {
+    dir,
+    info: parseExtensionManifest(
+      JSON.stringify(manifest),
+      "user",
+      name,
+      "1.14.0",
+    ),
+  };
+}
+
+test("extension configuration and secrets are isolated and persistent", async () => {
+  const base = tempDir();
+  const storageDir = path.join(base, "storage");
+  const storage = createExtensionStorage({
+    directory: storageDir,
+    cipher: fakeCipher(),
+  });
+  const first = storageExtension(base, "storage-ext", [
+    "commands",
+    "configuration",
+    "secrets",
+  ]);
+  const other = storageExtension(base, "other-ext", [
+    "commands",
+    "configuration",
+    "secrets",
+  ]);
+  const start = (ext, ownerId) =>
+    startExtension({
+      info: ext.info,
+      extensionDir: ext.dir,
+      workspaceRoot: base,
+      ownerId,
+      onNotification: () => {},
+      storage,
+    });
+  await start(first, 51);
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "storage-ext", "storage-ext.write"),
+      "written",
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "storage-ext", "storage-ext.read"),
+      "3:fallback:true:demo.count,demo.label:s3cr3t-value",
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "storage-ext", "storage-ext.badKey"),
+      /秘密情報のキー/,
+    );
+  } finally {
+    stopExtension("user", "storage-ext");
+  }
+  // 💡 保管ファイルに秘密情報の平文が残らない。
+  const files = fs.readdirSync(storageDir);
+  assert.equal(files.length, 1);
+  const stored = fs.readFileSync(path.join(storageDir, files[0]), "utf8");
+  assert.equal(stored.includes("s3cr3t-value"), false);
+  // 💡 他拡張からは見えず、再起動後も自分の値だけ読める。
+  await start(other, 52);
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "other-ext", "other-ext.read"),
+      "0:fallback:false::",
+    );
+  } finally {
+    stopExtension("user", "other-ext");
+  }
+  await start(first, 53);
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "storage-ext", "storage-ext.read"),
+      "3:fallback:true:demo.count,demo.label:s3cr3t-value",
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "storage-ext", "storage-ext.clear"),
+      "-1:true:",
+    );
+  } finally {
+    stopExtension("user", "storage-ext");
+  }
+});
+
+test("configuration and secrets are capability gated and fail closed", async () => {
+  const base = tempDir();
+  const denied = storageExtension(base, "denied-ext", ["commands"]);
+  await startExtension({
+    info: denied.info,
+    extensionDir: denied.dir,
+    workspaceRoot: base,
+    ownerId: 54,
+    onNotification: () => {},
+    storage: createExtensionStorage({
+      directory: path.join(base, "storage"),
+      cipher: fakeCipher(),
+    }),
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "denied-ext", "denied-ext.write"),
+      /configuration/,
+    );
+  } finally {
+    stopExtension("user", "denied-ext");
+  }
+  // 💡 暗号化できない環境では秘密情報を平文で保存しない。
+  const unavailable = createExtensionStorage({
+    directory: path.join(base, "storage2"),
+    cipher: fakeCipher(false),
+  });
+  await assert.rejects(
+    unavailable.storeSecret("user:x", "token", "value"),
+    /安全な保管/,
+  );
+  assert.equal(fs.existsSync(path.join(base, "storage2")), false);
 });

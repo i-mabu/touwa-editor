@@ -11,6 +11,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  safeStorage,
   type WebContents,
 } from "electron";
 import path from "node:path";
@@ -57,6 +58,7 @@ import {
   type ExtensionWebviewChange,
   type ExtensionWebviewMessage,
 } from "../extensions/extension-host-manager.ts";
+import { createExtensionStorage } from "../extensions/extension-storage.ts";
 import {
   scanExtensions,
   type ExtensionInfo,
@@ -118,6 +120,24 @@ export function registerIpc(options: { userDataPath: string }): void {
     options.userDataPath,
     "extensions-enabled.json",
   );
+  // 💡 設定・秘密情報は拡張ごとに分離してユーザーデータへ保管する。
+  // 💡 秘密情報は OS の安全な保管で暗号化できる場合だけ保存し、
+  // 💡 Linux の平文バックエンド（basic_text）では拒否する。
+  const extensionStorage = createExtensionStorage({
+    directory: path.join(options.userDataPath, "extension-storage"),
+    cipher: {
+      isAvailable: () => {
+        if (!safeStorage.isEncryptionAvailable()) return false;
+        if (process.platform === "linux") {
+          const backend = safeStorage.getSelectedStorageBackend();
+          return backend !== "basic_text" && backend !== "unknown";
+        }
+        return true;
+      },
+      encrypt: (plainText) => safeStorage.encryptString(plainText),
+      decrypt: (cipherText) => safeStorage.decryptString(cipherText),
+    },
+  });
 
   const senders = new Map<number, SenderState>();
   const terminalOwners = new Map<string, number>();
@@ -608,6 +628,7 @@ export function registerIpc(options: { userDataPath: string }): void {
         }
       },
       services: extensionServices(sender),
+      storage: extensionStorage,
     };
   }
   async function listExtensionsWithHostState(sender: WebContents) {

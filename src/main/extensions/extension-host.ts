@@ -577,9 +577,73 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
     return Object.freeze(panel);
   };
 
+  const joinConfigKey = (section, key) => {
+    const name = String(key ?? "");
+    return section === "" ? name : section + "." + name;
+  };
+
+  const getConfiguration = (section) => {
+    requireCapability("configuration");
+    const prefix = section === undefined || section === null ? "" : String(section);
+    return Object.freeze({
+      get: async (key, defaultValue) => {
+        requireCapability("configuration");
+        const result = await callApi("configuration.get", {
+          key: joinConfigKey(prefix, key),
+        });
+        return result && result.found ? result.value : defaultValue;
+      },
+      has: (key) => {
+        requireCapability("configuration");
+        return callApi("configuration.has", {
+          key: joinConfigKey(prefix, key),
+        });
+      },
+      keys: () => {
+        requireCapability("configuration");
+        return callApi("configuration.keys", { prefix });
+      },
+      update: (key, value) => {
+        requireCapability("configuration");
+        return callApi("configuration.update", {
+          key: joinConfigKey(prefix, key),
+          value: value === undefined ? null : value,
+          remove: value === undefined,
+        });
+      },
+      delete: (key) => {
+        requireCapability("configuration");
+        return callApi("configuration.update", {
+          key: joinConfigKey(prefix, key),
+          value: null,
+          remove: true,
+        });
+      },
+    });
+  };
+
+  const secrets = Object.freeze({
+    get: (key) => {
+      requireCapability("secrets");
+      return callApi("secrets.get", { key: String(key ?? "") });
+    },
+    store: (key, value) => {
+      requireCapability("secrets");
+      if (typeof value !== "string") {
+        throw new Error("秘密情報の値は文字列で指定してください。");
+      }
+      return callApi("secrets.store", { key: String(key ?? ""), value });
+    },
+    delete: (key) => {
+      requireCapability("secrets");
+      return callApi("secrets.delete", { key: String(key ?? "") });
+    },
+  });
+
   const touwa = Object.freeze({
     apiVersion: meta.apiVersion,
     extension: Object.freeze({ id: meta.extensionId }),
+    secrets,
     commands: Object.freeze({
       registerCommand: (command, handler) => {
         requireCapability("commands");
@@ -737,6 +801,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         subscribeEvent("didRenameFiles", handler),
       onDidChangeWorkspace: (handler) =>
         subscribeEvent("didChangeWorkspace", handler),
+      getConfiguration: (section) => getConfiguration(section),
     }),
   });
 
@@ -796,6 +861,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
       extensionId: meta.extensionId,
       apiVersion: meta.apiVersion,
       subscriptions: [],
+      secrets,
     }),
     globals: {
       module: moduleObject,
@@ -827,6 +893,7 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           extensionId: meta.extensionId,
           apiVersion: meta.apiVersion,
           subscriptions: [],
+          secrets,
         }),
       );
       // 💡 activate 中の登録（コマンド・イベント購読）が Main 側へ

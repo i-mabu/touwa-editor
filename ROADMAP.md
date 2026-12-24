@@ -36,7 +36,8 @@
 - ✅ 拡張APIのさらなる拡大（`output` 権限の出力チャンネルとボタン付き通知、拡張API `1.4.0`）
 - ✅ 拡張APIのさらなる拡大（`treeview` 権限のツリービュー、拡張API `1.5.0`）
 - ✅ 拡張APIのさらなる拡大（`webview` 権限の Webview パネル、拡張API `1.6.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.6.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`configuration` / `secrets` 権限の設定読み書き・秘密情報保管、拡張API `1.7.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.7.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

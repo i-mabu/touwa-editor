@@ -53,6 +53,8 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "withProgress",
   "createOutputChannel",
   "createWebviewPanel",
+  "getConfiguration",
+  "secrets",
   "showWarningMessage",
   "showErrorMessage",
   "onDidSaveTextDocument",
@@ -81,12 +83,21 @@ requireTokens("src/main/extensions/extension-host-manager.ts", [
   "invokeTreeItem",
   "webview",
   "deliverWebviewMessage",
+  "configuration",
+  "secrets",
   "resolveNotification",
   "emitExtensionEvent",
   "ExtensionHostServices",
 ]);
 
+requireTokens("src/main/extensions/extension-storage.ts", [
+  "createExtensionStorage",
+  "asExtensionStorageKey",
+]);
+
 requireTokens("src/main/ipc/register-ipc.ts", [
+  "safeStorage",
+  "extension-storage",
   "extensions:list",
   "extensions:setEnabled",
   "extensions:runCommand",

@@ -2,6 +2,19 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.14.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.7.0`）: `configuration` 権限に対応する `touwa.workspace.getConfiguration(section)` を追加。戻り値の `get(key, defaultValue)` / `has(key)` / `keys()` / `update(key, value)`（`value` が `undefined` で削除）/ `delete(key)` で、拡張ごとの設定を読み書きできる
+- `secrets` 権限に対応する `touwa.secrets`（`context.secrets` でも同じ）を追加。`get(key)` / `store(key, value)` / `delete(key)` で、拡張ごとの秘密情報を保管できる
+
+### Changed
+
+- 設定と秘密情報はスコープ＋拡張IDごとに別ファイルへ分離してユーザーデータへ保管し、他拡張・レンダラー・ログ・画面へ値を出さない。ファイル名は同一性キーのハッシュで、キー形式・件数・値の大きさ・入れ子を検証する（設定256件・値16384文字、秘密情報64件・値8192文字まで）
+- 秘密情報は Electron `safeStorage`（OS の安全な保管）で暗号化できた場合だけ保存し、暗号化できない環境（Linux の平文バックエンド含む）では平文で残さず拒否する。保管ファイルは所有者のみ読み書き可（0600）で、同時更新は直列化して原子的に置き換える
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.13.0] - 2026-12-24
 
 ### Added
