@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.67.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.60.0`）: `workbench.permissionLimitInfo` 権限に対応する権限制限の情報APIを追加。`touwa.permissionLimitInfo.getAll(options?)` は拡張の権限制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.permissionLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.permissionLimitInfo.getSelf()` はこの拡張自身の宣言件数 `{ scope, ready, running, hasWorkspace, canUsePermissionInfo, canUsePermissionLimitInfo, catalogCount, categoryCount, namespaceCount, workbenchDeclaredCount, otherDeclaredCount, capabilityCount }` を返す。規則は権限カタログの件数・分類・名前空間、マニフェストでの宣言・宣言の形・未知の権限・実行時の付与剥奪不可、権限の二重検証・分離・境界検証・fail-closed、参照の頻度と入力検証、無効化・終了時の片付け、自身の件数のみ・参照のみで、他の拡張の状態は返さない。参照のみで権限の付与・剥奪はできない。権限カタログは80件
+
+### Changed
+
+- 権限制限まわりの上限（カタログ・分類・名前空間・workbench分類の件数・権限IDと説明の文字数・マニフェストの大きさ・参照頻度・一覧と規則IDの上限）を `src/shared/permission-limit-info.ts` へ集約し、権限カタログ・分類・マニフェスト・ワークベンチ操作の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.67.0`・拡張API `~1.60.0` / `1.60.x` へ追随
+
 ## [1.66.0] - 2026-12-24
 
 ### Added
