@@ -122,6 +122,15 @@ import {
   type ThemeIconRuleInfo,
 } from "../../shared/theme-icon-info.ts";
 import {
+  EDITOR_OPERATION_CATEGORY_VALUES,
+  EDITOR_OPERATION_LIMITS,
+  EDITOR_OPERATION_RULES,
+  EDITOR_OPERATION_RULE_FIELDS,
+  editorOperationRuleForId,
+  type EditorOperationCategoryId,
+  type EditorOperationRuleInfo,
+} from "../../shared/editor-operation-info.ts";
+import {
   SETTING_CATEGORY_VALUES,
   SETTING_DEFINITION_FIELDS,
   SETTING_SCOPE_VALUES,
@@ -2759,6 +2768,45 @@ export type ExtensionThemeIconSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 エディタ操作制限まわりの規則の一覧。 */
+export type ExtensionEditorOperationListResult = {
+  rules: EditorOperationRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 エディタ操作制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionEditorOperationFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: EditorOperationCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 エディタ操作制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionEditorOperationCounts = {
+  total: number;
+  byCategory: Record<EditorOperationCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のエディタ操作の要求状況。相対パス・本文・選択内容・
+ * 💡 他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionEditorOperationSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseEditor: boolean;
+  canUseTabs: boolean;
+  pendingRequestCount: number;
+  editorOperationCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3303,6 +3351,9 @@ const MAX_KEYBINDING_SNIPPET_RULE_TEXT_CHARS = 512;
 const MAX_THEME_ICON_RULES_RETURNED = 100;
 const MAX_THEME_ICON_RULE_ID_CHARS = 64;
 const MAX_THEME_ICON_RULE_TEXT_CHARS = 512;
+const MAX_EDITOR_OPERATION_RULES_RETURNED = 100;
+const MAX_EDITOR_OPERATION_RULE_ID_CHARS = 64;
+const MAX_EDITOR_OPERATION_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -13503,6 +13554,152 @@ function getThemeIconSelf(
   };
 }
 
+/** 💡 エディタ操作制限まわりの規則を公開用に整える。 */
+function asEditorOperationRuleInfo(
+  rule: EditorOperationRuleInfo,
+): EditorOperationRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_EDITOR_OPERATION_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_EDITOR_OPERATION_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 エディタ操作制限まわりの規則の一覧上限を検証する。 */
+function editorOperationRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_EDITOR_OPERATION_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_EDITOR_OPERATION_RULES_RETURNED
+  ) {
+    throw new Error(
+      `エディタ操作制限まわりの規則の上限は1〜${MAX_EDITOR_OPERATION_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 エディタ操作制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getEditorOperationRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionEditorOperationListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.editorOperationInfo");
+  const maxResults = editorOperationRuleListLimit(args.maxResults);
+  let category: EditorOperationCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = EDITOR_OPERATION_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as EditorOperationCategoryId)
+    ) {
+      throw new Error("エディタ操作制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as EditorOperationCategoryId;
+  }
+  const filtered = EDITOR_OPERATION_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asEditorOperationRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでエディタ操作制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getEditorOperationRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): EditorOperationRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.editorOperationInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_EDITOR_OPERATION_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("エディタ操作制限まわりの規則のIDが不正です。");
+  }
+  const rule = editorOperationRuleForId(id.trim());
+  return rule === null ? null : asEditorOperationRuleInfo(rule);
+}
+
+/** 💡 エディタ操作制限まわりの形式と上限を返す。 */
+function getEditorOperationFormat(
+  entry: RunningExtension,
+): ExtensionEditorOperationFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.editorOperationInfo");
+  return {
+    fields: EDITOR_OPERATION_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: EDITOR_OPERATION_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_EDITOR_OPERATION_RULES_RETURNED,
+    maxRuleIdChars: MAX_EDITOR_OPERATION_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 エディタ操作制限まわりの規則の件数を分類で集計する。 */
+function getEditorOperationCounts(
+  entry: RunningExtension,
+): ExtensionEditorOperationCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.editorOperationInfo");
+  const counts: ExtensionEditorOperationCounts = {
+    total: EDITOR_OPERATION_RULES.length,
+    byCategory: {
+      target: 0, read: 0, edit: 0, selection: 0, request: 0,
+      lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of EDITOR_OPERATION_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のエディタ操作の要求状況を返す。相対パス・本文・選択内容・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getEditorOperationSelf(
+  entry: RunningExtension,
+): ExtensionEditorOperationSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.editorOperationInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseEditor: entry.info.capabilities.includes("editor"),
+    canUseTabs: entry.info.capabilities.includes("tabs"),
+    pendingRequestCount: entry.pendingEditorRequests.size,
+    editorOperationCount: EDITOR_OPERATION_LIMITS.editorOperations,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -15371,6 +15568,21 @@ async function handleApiCall(
     }
     case "workbench.getThemeIconSelf": {
       return getThemeIconSelf(entry);
+    }
+    case "workbench.getEditorOperationRules": {
+      return getEditorOperationRules(entry, args);
+    }
+    case "workbench.getEditorOperationRule": {
+      return getEditorOperationRule(entry, args);
+    }
+    case "workbench.getEditorOperationFormat": {
+      return getEditorOperationFormat(entry);
+    }
+    case "workbench.getEditorOperationCounts": {
+      return getEditorOperationCounts(entry);
+    }
+    case "workbench.getEditorOperationSelf": {
+      return getEditorOperationSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

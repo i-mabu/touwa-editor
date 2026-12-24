@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.56.0");
+  assert.equal(EXTENSION_API_VERSION, "1.57.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -244,6 +244,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.commandInfo",
       "workbench.keybindingSnippetInfo",
       "workbench.themeIconInfo",
+      "workbench.editorOperationInfo",
     ],
   );
   assert.deepEqual(
@@ -576,6 +577,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.themeIconInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.57.0",
+    ).map((capability) => capability.id),
+    ["workbench.editorOperationInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -610,7 +617,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.56.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.57.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5599,9 +5606,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.56.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.57.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.themeIconInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.editorOperationInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7128,18 +7135,18 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 76);
+    assert.equal(all.total, 77);
     assert.equal(all.truncated, false);
-    assert.equal(all.permissions.length, 76);
+    assert.equal(all.permissions.length, 77);
     assert.equal(all.permissions[0].id, "commands");
     assert.equal(all.permissions[0].category, "contribution");
     assert.equal(all.permissions[0].namespace, "commands");
     assert.equal(all.permissions[0].declared, true);
-    assert.equal(all.permissions.at(-1).id, "workbench.themeIconInfo");
-    assert.equal(all.permissions.at(-1).since, "1.56.0");
+    assert.equal(all.permissions.at(-1).id, "workbench.editorOperationInfo");
+    assert.equal(all.permissions.at(-1).since, "1.57.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 48);
+    assert.equal(workbench.total, 49);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7167,10 +7174,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 76);
+    assert.equal(counts.total, 77);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 48,
+      storage: 2, editor: 3, workbench: 49,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7200,6 +7207,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.54.0"], 1);
     assert.equal(counts.bySince["1.55.0"], 1);
     assert.equal(counts.bySince["1.56.0"], 1);
+    assert.equal(counts.bySince["1.57.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7470,7 +7478,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.56.0",
+      extensionApiVersion: "1.57.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -11382,5 +11390,151 @@ test("theme icon info is capability gated separately from other permissions", as
     assert.equal(counts.total, 16);
   } finally {
     stopExtension("user", "notiinfo-ext");
+  }
+});
+
+// 📝 エディタ操作制限の情報（拡張API 1.57.0）。拡張のエディタ操作
+// 📝 制限まわりの規則とこの拡張自身の要求状況の参照のみで、
+// 📝 相対パス・本文・選択内容や他の拡張の状態は返さず、
+// 📝 制限も変更できないこと。
+test("editor operation info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "eoinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.57.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "eoinfo.all", title: "All" },
+        { command: "eoinfo.request", title: "Request" },
+        { command: "eoinfo.one", title: "One" },
+        { command: "eoinfo.unknown", title: "Unknown" },
+        { command: "eoinfo.format", title: "Format" },
+        { command: "eoinfo.counts", title: "Counts" },
+        { command: "eoinfo.self", title: "Self" },
+        { command: "eoinfo.badLimit", title: "Bad Limit" },
+        { command: "eoinfo.badCategory", title: "Bad Category" },
+        { command: "eoinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: [
+      "commands", "editor", "tabs", "workbench.editorOperationInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("eoinfo.all", async () => touwa.editorOperationInfo.getAll());
+      touwa.commands.registerCommand("eoinfo.request", async () => touwa.editorOperationInfo.getAll({ category: "request", maxResults: 2 }));
+      touwa.commands.registerCommand("eoinfo.one", async () => touwa.editorOperationInfo.get("request.pending"));
+      touwa.commands.registerCommand("eoinfo.unknown", async () => touwa.editorOperationInfo.get("edit.unknown"));
+      touwa.commands.registerCommand("eoinfo.format", async () => touwa.editorOperationInfo.getFormat());
+      touwa.commands.registerCommand("eoinfo.counts", async () => touwa.editorOperationInfo.getCounts());
+      touwa.commands.registerCommand("eoinfo.self", async () => touwa.editorOperationInfo.getSelf());
+      touwa.commands.registerCommand("eoinfo.badLimit", async () => touwa.editorOperationInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("eoinfo.badCategory", async () => touwa.editorOperationInfo.getAll({ category: "storage" }));
+      touwa.commands.registerCommand("eoinfo.badId", async () => touwa.editorOperationInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.64.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 179,
+    onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "target.activeOnly");
+    assert.equal(all.rules.at(-1).id, "access.isolation");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const request = await invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.request");
+    assert.equal(request.total, 4);
+    assert.equal(request.rules.length, 2);
+    assert.equal(request.truncated, true);
+    const one = await invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.one");
+    assert.equal(one.category, "request");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["pendingRequestsPerExtension", 4],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "target", "read", "edit", "selection", "request", "lifecycle",
+      "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      target: 3, read: 1, edit: 3, selection: 2, request: 4,
+      lifecycle: 1, access: 2,
+    });
+    assert.equal(counts.totalLimits, 18);
+    assert.equal(counts.totalExamples, 1);
+    const self = await invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.self");
+    assert.deepEqual(Object.keys(self), [
+      "scope", "ready", "running", "hasWorkspace", "canUseEditor",
+      "canUseTabs", "pendingRequestCount", "editorOperationCount",
+      "capabilityCount",
+    ]);
+    assert.equal(self.scope, "user");
+    assert.equal(self.ready, true);
+    assert.equal(self.running, true);
+    assert.equal(self.hasWorkspace, true);
+    assert.equal(self.canUseEditor, true);
+    assert.equal(self.canUseTabs, true);
+    assert.equal(self.pendingRequestCount, 0);
+    assert.equal(self.editorOperationCount, 4);
+    assert.equal(self.capabilityCount, 4);
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    await assert.rejects(invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "eoinfo-ext", "eoinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "eoinfo-ext");
+  }
+});
+
+test("editor operation info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noeoinfo-ext", version: "1.0.0", apiVersion: "^1.57.0", main: "main.js",
+    contributes: { commands: [
+      { command: "noeoinfo.all", title: "All" },
+      { command: "noeoinfo.self", title: "Self" },
+      { command: "noeoinfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "editor", "tabs", "workbench.themeIconInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("noeoinfo.all", async () => touwa.editorOperationInfo.getAll());
+      touwa.commands.registerCommand("noeoinfo.self", async () => touwa.editorOperationInfo.getSelf());
+      touwa.commands.registerCommand("noeoinfo.ok", async () => touwa.themeIconInfo.getCounts());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.64.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 180, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "noeoinfo-ext", "noeoinfo.all"), /workbench\.editorOperationInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "noeoinfo-ext", "noeoinfo.self"), /workbench\.editorOperationInfo/);
+    const counts = await invokeExtensionCommand("user", "noeoinfo-ext", "noeoinfo.ok");
+    assert.equal(counts.total, 16);
+  } finally {
+    stopExtension("user", "noeoinfo-ext");
   }
 });

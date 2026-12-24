@@ -46,6 +46,7 @@ import {
   resolveColorTheme,
 } from "../shared/color-themes.ts";
 import { isWorkbenchCommandId } from "../shared/workbench-commands.ts";
+import { EDITOR_TAB_LIMITS } from "../shared/editor-tab-info.ts";
 import {
   activateNextTab,
   activateTab,
@@ -1395,8 +1396,8 @@ export default function App() {
             startColumn: selection.startColumn,
             endLine: selection.endLineNumber,
             endColumn: selection.endColumn,
-            text: text.slice(0, 100_000),
-            textTruncated: text.length > 100_000,
+            text: text.slice(0, EDITOR_TAB_LIMITS.textChars),
+            textTruncated: text.length > EDITOR_TAB_LIMITS.textChars,
           };
         };
         let result: unknown = empty;

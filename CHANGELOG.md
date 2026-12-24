@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.64.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.57.0`）: `workbench.editorOperationInfo` 権限に対応するエディタ操作制限の情報APIを追加。`touwa.editorOperationInfo.getAll(options?)` は拡張のエディタ操作制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.editorOperationInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.editorOperationInfo.getSelf()` はこの拡張自身の要求状況 `{ scope, ready, running, hasWorkspace, canUseEditor, canUseTabs, pendingRequestCount, editorOperationCount, capabilityCount }` を返す。規則は現在のエディタだけが対象・ワークスペース必須・ワークスペース切り替わり時の扱い、現在のエディタの取得、書き込む文字列・置き換える範囲・保存は行わないこと、選択範囲の設定・指定行の表示、同時応答待ち・要求頻度・応答待ち上限・応答の検証、無効化・終了時の片付け、権限ごとの分離と所有で、相対パス・本文・選択内容・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは77件
+
+### Changed
+
+- エディタ操作制限まわりの上限（書き込み・選択文字列の文字数・位置の最大値・相対パスと言語IDの文字数・同時応答待ち・要求頻度・応答待ち時間）を `src/shared/editor-operation-info.ts` へ集約し、エディター・タブ操作の正本と同じ値を参照するよう統一。レンダラー側の選択文字列の切り取りも同じ正本を参照するよう統一。互換判定の情報の例を本体 `1.64.0`・拡張API `~1.57.0` / `1.57.x` へ追随
+
 ## [1.63.0] - 2026-12-24
 
 ### Added
