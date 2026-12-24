@@ -8,6 +8,16 @@
 
 - 開発依存（electron-builder配下）の脆弱性対応: `tar` 7.5.24→8.2.0、`minimatch` 9.0.9 / 10.2.6→11.0.22、`semver` 7.7.4→7.8.6 を `package.json` のスコープ付き `overrides`（app-builder-lib / @electron/universal / node-gyp 配下のみ）で固定。本番依存に脆弱性はなく、対象はいずれもビルド時のみの間接依存。OSV照会で脆弱性0件を確認
 
+## [1.74.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.67.0`）: `workbench.storageLimitInfo` 権限に対応する保存制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答の制限情報）で次に来る保存側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、保存の情報（`workbench.storageInfo`）とは分離した。`touwa.storageLimitInfo.getAll(options?)` は拡張の保存制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.storageLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.storageLimitInfo.getSelf()` はこの拡張自身の保存状態・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseStorageInfo, canUseStorageLimitInfo, ruleCount, categoryCount, storageAvailable, cipherAvailable, configurationCount, secretCount, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は設定の件数・値の大きさと形・キーの形式、秘密情報の件数・大きさとキー・暗号化と削除、保管ファイルの分離と権限・直列化と原子的な置き換え・大きさ、壊れた保管と利用できない環境の扱い、参照の頻度と入力検証、値の分離・権限ごとの分離・参照のみで、キー・値・保管場所や他の拡張の状態は返さない。参照のみで保存条件は変更できない。権限カタログは87件
+
+### Changed
+
+- 保存制限まわりの上限（保存まわりの規則・分類・設定と秘密情報と保管ファイルと分離の件数・キーの文字数・設定の件数と値の文字数と入れ子の深さと階層ごとの要素・秘密情報の件数と値の文字数・保管ファイルの文字数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/storage-limit-info.ts` へ集約し、保存・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。保存の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.74.0`・拡張API `~1.67.0` / `1.67.x` へ追随
+
 ## [1.73.0] - 2026-12-25
 
 ### Added

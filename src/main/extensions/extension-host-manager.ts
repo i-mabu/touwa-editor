@@ -449,6 +449,15 @@ import {
   type StorageRuleInfo,
 } from "../../shared/storage-info.ts";
 import {
+  STORAGE_LIMIT_CATEGORY_VALUES,
+  STORAGE_LIMIT_LIMITS,
+  STORAGE_LIMIT_RULES,
+  STORAGE_LIMIT_RULE_FIELDS,
+  storageLimitRuleForId,
+  type StorageLimitCategoryId,
+  type StorageLimitRuleInfo,
+} from "../../shared/storage-limit-info.ts";
+import {
   STARTUP_CATEGORY_VALUES,
   STARTUP_LIMITS,
   STARTUP_RULES,
@@ -3278,6 +3287,51 @@ export type ExtensionResponseLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 保存制限まわりの規則の一覧。 */
+export type ExtensionStorageLimitRuleListResult = {
+  rules: StorageLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 保存制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionStorageLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: StorageLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 保存制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionStorageLimitCounts = {
+  total: number;
+  byCategory: Record<StorageLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の保存状態と宣言・登録の件数。キー・値・保管場所・
+ * 💡 他の拡張の状態は含めない。参照のみで保存条件や上限は変更できない。
+ */
+export type ExtensionStorageLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseStorageInfo: boolean;
+  canUseStorageLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  storageAvailable: boolean;
+  cipherAvailable: boolean | null;
+  configurationCount: number | null;
+  secretCount: number | null;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3766,8 +3820,10 @@ const MAX_RESPONSE_RULES_RETURNED =
 const MAX_RESPONSE_RULE_ID_CHARS =
   RESPONSE_LIMIT_LIMITS.ruleIdChars;
 const MAX_RESPONSE_TEXT_CHARS = 512;
-const MAX_STORAGE_RULES_RETURNED = 100;
-const MAX_STORAGE_RULE_ID_CHARS = 64;
+const MAX_STORAGE_RULES_RETURNED =
+  STORAGE_LIMIT_LIMITS.rulesReturned;
+const MAX_STORAGE_RULE_ID_CHARS =
+  STORAGE_LIMIT_LIMITS.ruleIdChars;
 const MAX_STORAGE_TEXT_CHARS = 512;
 const MAX_FILE_OPERATION_RULES_RETURNED = 100;
 const MAX_FILE_OPERATION_RULE_ID_CHARS = 64;
@@ -3868,6 +3924,11 @@ const MAX_RESPONSE_LIMIT_RULES_RETURNED =
 const MAX_RESPONSE_LIMIT_RULE_ID_CHARS =
   RESPONSE_LIMIT_LIMITS.ruleIdChars;
 const MAX_RESPONSE_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_STORAGE_LIMIT_RULES_RETURNED =
+  STORAGE_LIMIT_LIMITS.rulesReturned;
+const MAX_STORAGE_LIMIT_RULE_ID_CHARS =
+  STORAGE_LIMIT_LIMITS.ruleIdChars;
+const MAX_STORAGE_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -15616,6 +15677,186 @@ function getResponseLimitSelf(
   };
 }
 
+/** 💡 保存制限まわりの規則を公開用に整える。 */
+function asStorageLimitRuleInfo(
+  rule: StorageLimitRuleInfo,
+): StorageLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_STORAGE_LIMIT_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_STORAGE_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 保存制限まわりの規則の一覧上限を検証する。 */
+function storageLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_STORAGE_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_STORAGE_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `保存制限まわりの規則の上限は1〜${MAX_STORAGE_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 保存制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで保存条件や上限は変更できない。
+ */
+function getStorageLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionStorageLimitRuleListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.storageLimitInfo");
+  const maxResults = storageLimitRuleListLimit(args.maxResults);
+  let category: StorageLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = STORAGE_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as StorageLimitCategoryId)
+    ) {
+      throw new Error("保存制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as StorageLimitCategoryId;
+  }
+  const filtered = STORAGE_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asStorageLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで保存制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getStorageLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): StorageLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.storageLimitInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_STORAGE_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("保存制限まわりの規則のIDが不正です。");
+  }
+  const rule = storageLimitRuleForId(id.trim());
+  return rule === null ? null : asStorageLimitRuleInfo(rule);
+}
+
+/** 💡 保存制限まわりの形式と上限を返す。 */
+function getStorageLimitFormat(
+  entry: RunningExtension,
+): ExtensionStorageLimitFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.storageLimitInfo");
+  return {
+    fields: STORAGE_LIMIT_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: STORAGE_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_STORAGE_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_STORAGE_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 保存制限まわりの規則の件数を分類で集計する。 */
+function getStorageLimitCounts(
+  entry: RunningExtension,
+): ExtensionStorageLimitCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.storageLimitInfo");
+  const counts: ExtensionStorageLimitCounts = {
+    total: STORAGE_LIMIT_RULES.length,
+    byCategory: {
+      configuration: 0, secrets: 0, file: 0, integrity: 0,
+      request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of STORAGE_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の保存状態と宣言・登録の件数を返す。キー・値・
+ * 💡 保管場所・他の拡張の状態は返さない。参照のみで保存条件は
+ * 💡 変更できない。
+ */
+async function getStorageLimitSelf(
+  entry: RunningExtension,
+): Promise<ExtensionStorageLimitSelfInfo> {
+  requireWorkbenchInfoOperation(entry, "workbench.storageLimitInfo");
+  const base = {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseStorageInfo:
+      entry.info.capabilities.includes("workbench.storageInfo"),
+    canUseStorageLimitInfo: entry.info.capabilities.includes(
+      "workbench.storageLimitInfo",
+    ),
+    ruleCount: STORAGE_LIMIT_LIMITS.ruleCount,
+    categoryCount: STORAGE_LIMIT_LIMITS.categoryCount,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+  const { declaredCommandCount, registeredCommandCount, capabilityCount,
+    ...head } = base;
+  if (entry.storage === null) {
+    return {
+      ...head,
+      storageAvailable: false,
+      cipherAvailable: null,
+      configurationCount: null,
+      secretCount: null,
+      declaredCommandCount,
+      registeredCommandCount,
+      capabilityCount,
+    };
+  }
+  const counts = await entry.storage.counts(entry.key);
+  return {
+    ...head,
+    storageAvailable: true,
+    cipherAvailable: counts.cipherAvailable,
+    configurationCount: counts.configurationCount,
+    secretCount: counts.secretCount,
+    declaredCommandCount,
+    registeredCommandCount,
+    capabilityCount,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -17634,6 +17875,21 @@ async function handleApiCall(
     }
     case "workbench.getResponseLimitSelf": {
       return getResponseLimitSelf(entry);
+    }
+    case "workbench.getStorageLimitRules": {
+      return getStorageLimitRules(entry, args);
+    }
+    case "workbench.getStorageLimitRule": {
+      return getStorageLimitRule(entry, args);
+    }
+    case "workbench.getStorageLimitFormat": {
+      return getStorageLimitFormat(entry);
+    }
+    case "workbench.getStorageLimitCounts": {
+      return getStorageLimitCounts(entry);
+    }
+    case "workbench.getStorageLimitSelf": {
+      return getStorageLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
