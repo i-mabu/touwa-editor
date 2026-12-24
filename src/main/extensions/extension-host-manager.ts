@@ -176,6 +176,15 @@ import {
   type CompatibilityLimitRuleInfo,
 } from "../../shared/compatibility-limit-info.ts";
 import {
+  ACTIVATION_LIMIT_CATEGORY_VALUES,
+  ACTIVATION_LIMIT_LIMITS,
+  ACTIVATION_LIMIT_RULES,
+  ACTIVATION_LIMIT_RULE_FIELDS,
+  activationLimitRuleForId,
+  type ActivationLimitCategoryId,
+  type ActivationLimitRuleInfo,
+} from "../../shared/activation-limit-info.ts";
+import {
   SETTING_CATEGORY_VALUES,
   SETTING_DEFINITION_FIELDS,
   SETTING_SCOPE_VALUES,
@@ -3063,6 +3072,49 @@ export type ExtensionCompatibilityLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 起動制限まわりの規則の一覧。 */
+export type ExtensionActivationLimitRuleListResult = {
+  rules: ActivationLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 起動制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionActivationLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: ActivationLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 起動制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionActivationLimitCounts = {
+  total: number;
+  byCategory: Record<ActivationLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の宣言・登録の件数。他の拡張の状態は含めない。
+ * 💡 参照のみで起動条件は変更できない。
+ */
+export type ExtensionActivationLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseActivationInfo: boolean;
+  canUseActivationLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  compatible: boolean;
+  activationEventCount: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3538,7 +3590,8 @@ const MAX_COMPATIBILITY_ISSUES_RETURNED =
 const MAX_ACTIVATION_RULES_RETURNED = 100;
 const MAX_ACTIVATION_RULE_ID_CHARS = 64;
 const MAX_ACTIVATION_TEXT_CHARS = 512;
-const MAX_ACTIVATION_EVENTS_RETURNED = 32;
+const MAX_ACTIVATION_EVENTS_RETURNED =
+  ACTIVATION_LIMIT_LIMITS.activationEventsReturned;
 const MAX_ISOLATION_RULES_RETURNED = 100;
 const MAX_ISOLATION_RULE_ID_CHARS = 64;
 const MAX_ISOLATION_TEXT_CHARS = 512;
@@ -3630,6 +3683,11 @@ const MAX_COMPATIBILITY_LIMIT_RULES_RETURNED =
 const MAX_COMPATIBILITY_LIMIT_RULE_ID_CHARS =
   COMPATIBILITY_LIMIT_LIMITS.ruleIdChars;
 const MAX_COMPATIBILITY_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_ACTIVATION_LIMIT_RULES_RETURNED =
+  ACTIVATION_LIMIT_LIMITS.rulesReturned;
+const MAX_ACTIVATION_LIMIT_RULE_ID_CHARS =
+  ACTIVATION_LIMIT_LIMITS.ruleIdChars;
+const MAX_ACTIVATION_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -14748,6 +14806,161 @@ function getCompatibilityLimitSelf(
   };
 }
 
+/** 💡 起動制限まわりの規則を公開用に整える。 */
+function asActivationLimitRuleInfo(
+  rule: ActivationLimitRuleInfo,
+): ActivationLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_ACTIVATION_LIMIT_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_ACTIVATION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 起動制限まわりの規則の一覧上限を検証する。 */
+function activationLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_ACTIVATION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_ACTIVATION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `起動制限まわりの規則の上限は1〜${MAX_ACTIVATION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 起動制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで起動条件は変更できない。
+ */
+function getActivationLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionActivationLimitRuleListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.activationLimitInfo");
+  const maxResults = activationLimitRuleListLimit(args.maxResults);
+  let category: ActivationLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = ACTIVATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as ActivationLimitCategoryId)
+    ) {
+      throw new Error("起動制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ActivationLimitCategoryId;
+  }
+  const filtered = ACTIVATION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asActivationLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで起動制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getActivationLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ActivationLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.activationLimitInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_ACTIVATION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("起動制限まわりの規則のIDが不正です。");
+  }
+  const rule = activationLimitRuleForId(id.trim());
+  return rule === null ? null : asActivationLimitRuleInfo(rule);
+}
+
+/** 💡 起動制限まわりの形式と上限を返す。 */
+function getActivationLimitFormat(
+  entry: RunningExtension,
+): ExtensionActivationLimitFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.activationLimitInfo");
+  return {
+    fields: ACTIVATION_LIMIT_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: ACTIVATION_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_ACTIVATION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_ACTIVATION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 起動制限まわりの規則の件数を分類で集計する。 */
+function getActivationLimitCounts(
+  entry: RunningExtension,
+): ExtensionActivationLimitCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.activationLimitInfo");
+  const counts: ExtensionActivationLimitCounts = {
+    total: ACTIVATION_LIMIT_RULES.length,
+    byCategory: {
+      trigger: 0, gate: 0, lifecycle: 0, state: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of ACTIVATION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の宣言・登録の件数を返す。他の拡張の状態は
+ * 💡 返さない。参照のみで起動条件は変更できない。
+ */
+function getActivationLimitSelf(
+  entry: RunningExtension,
+): ExtensionActivationLimitSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.activationLimitInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseActivationInfo:
+      entry.info.capabilities.includes("workbench.activationInfo"),
+    canUseActivationLimitInfo: entry.info.capabilities.includes(
+      "workbench.activationLimitInfo",
+    ),
+    ruleCount: ACTIVATION_LIMIT_LIMITS.ruleCount,
+    categoryCount: ACTIVATION_LIMIT_LIMITS.categoryCount,
+    compatible: entry.info.compatible,
+    activationEventCount: entry.info.activationEvents.length,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -16706,6 +16919,21 @@ async function handleApiCall(
     }
     case "workbench.getCompatibilityLimitSelf": {
       return getCompatibilityLimitSelf(entry);
+    }
+    case "workbench.getActivationLimitRules": {
+      return getActivationLimitRules(entry, args);
+    }
+    case "workbench.getActivationLimitRule": {
+      return getActivationLimitRule(entry, args);
+    }
+    case "workbench.getActivationLimitFormat": {
+      return getActivationLimitFormat(entry);
+    }
+    case "workbench.getActivationLimitCounts": {
+      return getActivationLimitCounts(entry);
+    }
+    case "workbench.getActivationLimitSelf": {
+      return getActivationLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

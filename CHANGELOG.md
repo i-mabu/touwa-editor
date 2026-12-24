@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.70.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.63.0`）: `workbench.activationLimitInfo` 権限に対応する起動制限の情報APIを追加。`touwa.activationLimitInfo.getAll(options?)` は拡張の起動制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.activationLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.activationLimitInfo.getSelf()` はこの拡張自身の宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseActivationInfo, canUseActivationLimitInfo, ruleCount, categoryCount, compatible, activationEventCount, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は明示的有効化と保存済み有効化と activationEvents の宣言、互換・未知の権限・入口の起動を止める条件、activate と実行の待ち時間、失敗とログ、無効化・停止と片付け、無効・未実行・実行中の状態、参照の頻度と入力検証、自身の件数のみ・参照のみで、宣言した activationEvents・入口の場所・ログ本文・理由文や他の拡張の状態は返さない。参照のみで起動条件は変更できない。権限カタログは83件
+
+### Changed
+
+- 起動制限まわりの上限（有効化まわりの規則・分類・起動契機と起動を止める条件と流れと状態の件数・保存済み有効化と activationEvents と提供コマンドの件数・権限カタログの件数・activate と実行と停止の待ち時間・ログの件数と文字数・参照頻度・一覧と規則IDの上限）を `src/shared/activation-limit-info.ts` へ集約し、有効化・マニフェスト宣言・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。有効化の情報で返す activationEvents の上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.70.0`・拡張API `~1.63.0` / `1.63.x` へ追随
+
 ## [1.69.0] - 2026-12-24
 
 ### Added
