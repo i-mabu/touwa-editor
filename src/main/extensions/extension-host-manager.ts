@@ -131,6 +131,15 @@ import {
   type EditorOperationRuleInfo,
 } from "../../shared/editor-operation-info.ts";
 import {
+  TAB_WORKSPACE_CATEGORY_VALUES,
+  TAB_WORKSPACE_LIMITS,
+  TAB_WORKSPACE_RULES,
+  TAB_WORKSPACE_RULE_FIELDS,
+  tabWorkspaceRuleForId,
+  type TabWorkspaceCategoryId,
+  type TabWorkspaceRuleInfo,
+} from "../../shared/tab-workspace-info.ts";
+import {
   SETTING_CATEGORY_VALUES,
   SETTING_DEFINITION_FIELDS,
   SETTING_SCOPE_VALUES,
@@ -2807,6 +2816,45 @@ export type ExtensionEditorOperationSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 タブ・ワークスペース制限まわりの規則の一覧。 */
+export type ExtensionTabWorkspaceListResult = {
+  rules: TabWorkspaceRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 タブ・ワークスペース制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionTabWorkspaceFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: TabWorkspaceCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 タブ・ワークスペース制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionTabWorkspaceCounts = {
+  total: number;
+  byCategory: Record<TabWorkspaceCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のタブ・ワークスペースの要求状況。本文・絶対パス・
+ * 💡 他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionTabWorkspaceSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseTabs: boolean;
+  canUseWorkspace: boolean;
+  pendingRequestCount: number;
+  tabOperationCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3354,6 +3402,9 @@ const MAX_THEME_ICON_RULE_TEXT_CHARS = 512;
 const MAX_EDITOR_OPERATION_RULES_RETURNED = 100;
 const MAX_EDITOR_OPERATION_RULE_ID_CHARS = 64;
 const MAX_EDITOR_OPERATION_RULE_TEXT_CHARS = 512;
+const MAX_TAB_WORKSPACE_RULES_RETURNED = 100;
+const MAX_TAB_WORKSPACE_RULE_ID_CHARS = 64;
+const MAX_TAB_WORKSPACE_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -13700,6 +13751,153 @@ function getEditorOperationSelf(
   };
 }
 
+/** 💡 タブ・ワークスペース制限まわりの規則を公開用に整える。 */
+function asTabWorkspaceRuleInfo(
+  rule: TabWorkspaceRuleInfo,
+): TabWorkspaceRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_TAB_WORKSPACE_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_TAB_WORKSPACE_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 タブ・ワークスペース制限まわりの規則の一覧上限を検証する。 */
+function tabWorkspaceRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_TAB_WORKSPACE_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_TAB_WORKSPACE_RULES_RETURNED
+  ) {
+    throw new Error(
+      `タブ・ワークスペース制限まわりの規則の上限は1〜${MAX_TAB_WORKSPACE_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 タブ・ワークスペース制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getTabWorkspaceRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionTabWorkspaceListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.tabWorkspaceInfo");
+  const maxResults = tabWorkspaceRuleListLimit(args.maxResults);
+  let category: TabWorkspaceCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = TAB_WORKSPACE_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as TabWorkspaceCategoryId)
+    ) {
+      throw new Error("タブ・ワークスペース制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as TabWorkspaceCategoryId;
+  }
+  const filtered = TAB_WORKSPACE_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asTabWorkspaceRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでタブ・ワークスペース制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getTabWorkspaceRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): TabWorkspaceRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.tabWorkspaceInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_TAB_WORKSPACE_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("タブ・ワークスペース制限まわりの規則のIDが不正です。");
+  }
+  const rule = tabWorkspaceRuleForId(id.trim());
+  return rule === null ? null : asTabWorkspaceRuleInfo(rule);
+}
+
+/** 💡 タブ・ワークスペース制限まわりの形式と上限を返す。 */
+function getTabWorkspaceFormat(
+  entry: RunningExtension,
+): ExtensionTabWorkspaceFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.tabWorkspaceInfo");
+  return {
+    fields: TAB_WORKSPACE_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: TAB_WORKSPACE_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_TAB_WORKSPACE_RULES_RETURNED,
+    maxRuleIdChars: MAX_TAB_WORKSPACE_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 タブ・ワークスペース制限まわりの規則の件数を分類で集計する。 */
+function getTabWorkspaceCounts(
+  entry: RunningExtension,
+): ExtensionTabWorkspaceCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.tabWorkspaceInfo");
+  const counts: ExtensionTabWorkspaceCounts = {
+    total: TAB_WORKSPACE_RULES.length,
+    byCategory: {
+      tab: 0, open: 0, workspace: 0, request: 0,
+      lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of TAB_WORKSPACE_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のタブ・ワークスペースの要求状況を返す。本文・絶対パス・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getTabWorkspaceSelf(
+  entry: RunningExtension,
+): ExtensionTabWorkspaceSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.tabWorkspaceInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseTabs: entry.info.capabilities.includes("tabs"),
+    canUseWorkspace: entry.info.capabilities.includes("workbench.workspace"),
+    pendingRequestCount: entry.pendingEditorRequests.size,
+    tabOperationCount: TAB_WORKSPACE_LIMITS.tabOperations,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -15583,6 +15781,21 @@ async function handleApiCall(
     }
     case "workbench.getEditorOperationSelf": {
       return getEditorOperationSelf(entry);
+    }
+    case "workbench.getTabWorkspaceRules": {
+      return getTabWorkspaceRules(entry, args);
+    }
+    case "workbench.getTabWorkspaceRule": {
+      return getTabWorkspaceRule(entry, args);
+    }
+    case "workbench.getTabWorkspaceFormat": {
+      return getTabWorkspaceFormat(entry);
+    }
+    case "workbench.getTabWorkspaceCounts": {
+      return getTabWorkspaceCounts(entry);
+    }
+    case "workbench.getTabWorkspaceSelf": {
+      return getTabWorkspaceSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

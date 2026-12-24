@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.65.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.58.0`）: `workbench.tabWorkspaceInfo` 権限に対応するタブ・ワークスペース制限の情報APIを追加。`touwa.tabWorkspaceInfo.getAll(options?)` は拡張のタブ・ワークスペース制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.tabWorkspaceInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.tabWorkspaceInfo.getSelf()` はこの拡張自身の要求状況 `{ scope, ready, running, hasWorkspace, canUseTabs, canUseWorkspace, pendingRequestCount, tabOperationCount, capabilityCount }` を返す。規則は開いているタブの一覧・タブの切り替え・タブの状態の表し方・タブを閉じる経路が無いこと、ワークスペースファイルを開くこと・開いた後の移動位置・開いているファイルの扱い、ワークスペース必須・ワークスペース概要の上限・ワークスペース切り替わり時の扱い、同時応答待ち・要求頻度・応答待ち上限と応答の検証、無効化・終了時の片付け、権限ごとの分離と所有で、本文・絶対パス・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは78件
+
+### Changed
+
+- タブ・ワークスペース制限まわりの上限（返すタブ件数・相対パスと言語IDの文字数・グループ番号と位置の最大値・ワークスペース名と概要の件数・同時応答待ち・要求頻度・応答待ち時間）を `src/shared/tab-workspace-info.ts` へ集約し、エディター・タブ操作とワークベンチ操作の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.65.0`・拡張API `~1.58.0` / `1.58.x` へ追随
+
 ## [1.64.0] - 2026-12-24
 
 ### Added
