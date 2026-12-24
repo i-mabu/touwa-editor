@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.44.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.37.0`）: `workbench.storageInfo` 権限に対応する保存制限の情報APIを追加。`touwa.storageInfo.getAll(options?)` は拡張の保存制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.storageInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.storageInfo.getSelf()` はこの拡張自身の保存状態 `{ scope, ready, running, storageAvailable, cipherAvailable, configurationCount, secretCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は設定の件数・値の大きさと形・キーの形式、秘密情報の件数・大きさ・暗号化と削除、保管ファイルの分離・権限・直列化と原子的な置き換え・大きさ、値の分離・権限ごとの分離・壊れた保管と利用できない環境の扱いで、キー・値・保管場所・他の拡張の状態は返さない。参照のみで保存条件や上限は変更できない。権限カタログは57件
+
+### Changed
+
+- 保存制限まわりの上限（キー・設定と秘密情報の件数と値・入れ子・保管ファイル）を `src/shared/storage-info.ts` へ集約し、Main 側の保管も同じ値を参照するよう統一。互換判定の情報の例を本体 `1.44.0`・拡張API `~1.37.0` / `1.37.x` へ追随
+
 ## [1.43.0] - 2026-12-24
 
 ### Added

@@ -8,6 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { STORAGE_LIMITS } from "../../shared/storage-info.ts";
 
 /** 💡 秘密情報の暗号化・復号。Electron safeStorage を想定する。 */
 export type ExtensionSecretCipher = {
@@ -40,15 +41,20 @@ export type ExtensionStorage = {
     value: string,
   ) => Promise<boolean>;
   deleteSecret: (extensionKey: string, key: string) => Promise<boolean>;
+  counts: (extensionKey: string) => Promise<{
+    configurationCount: number;
+    secretCount: number;
+    cipherAvailable: boolean;
+  }>;
 };
 
-const MAX_CONFIGURATION_ENTRIES = 256;
-const MAX_CONFIGURATION_VALUE_CHARS = 16_384;
-const MAX_CONFIGURATION_DEPTH = 8;
-const MAX_CONFIGURATION_KEYS = 256;
-const MAX_SECRET_ENTRIES = 64;
-const MAX_SECRET_VALUE_CHARS = 8_192;
-const MAX_STORAGE_FILE_CHARS = 1_048_576;
+const MAX_CONFIGURATION_ENTRIES = STORAGE_LIMITS.configurationEntries;
+const MAX_CONFIGURATION_VALUE_CHARS = STORAGE_LIMITS.configurationValueChars;
+const MAX_CONFIGURATION_DEPTH = STORAGE_LIMITS.configurationDepth;
+const MAX_CONFIGURATION_KEYS = STORAGE_LIMITS.configurationKeysPerLevel;
+const MAX_SECRET_ENTRIES = STORAGE_LIMITS.secretEntries;
+const MAX_SECRET_VALUE_CHARS = STORAGE_LIMITS.secretValueChars;
+const MAX_STORAGE_FILE_CHARS = STORAGE_LIMITS.storageFileChars;
 const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const RESERVED_KEY_SEGMENTS = new Set([
   "__proto__",
@@ -331,6 +337,22 @@ export function createExtensionStorage(options: {
         delete data.secrets[key];
         await writeData(extensionKey, data);
         return existed;
+      }),
+    // 💡 件数だけを返し、キーや値は返さない。暗号化の可否も値なしで知らせる。
+    counts: (extensionKey) =>
+      enqueue(extensionKey, async () => {
+        const data = await readData(extensionKey);
+        let cipherAvailable = false;
+        try {
+          cipherAvailable = options.cipher.isAvailable();
+        } catch {
+          cipherAvailable = false;
+        }
+        return {
+          configurationCount: Object.keys(data.configuration).length,
+          secretCount: Object.keys(data.secrets).length,
+          cipherAvailable,
+        };
       }),
   };
 }
