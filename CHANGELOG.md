@@ -8,6 +8,16 @@
 
 - 開発依存（electron-builder配下）の脆弱性対応: `tar` 7.5.24→8.2.0、`minimatch` 9.0.9 / 10.2.6→11.0.22、`semver` 7.7.4→7.8.6 を `package.json` のスコープ付き `overrides`（app-builder-lib / @electron/universal / node-gyp 配下のみ）で固定。本番依存に脆弱性はなく、対象はいずれもビルド時のみの間接依存。OSV照会で脆弱性0件を確認
 
+## [1.71.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.64.0`）: `workbench.isolationLimitInfo` 権限に対応する隔離制限の情報APIを追加。`touwa.isolationLimitInfo.getAll(options?)` は拡張の隔離制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.isolationLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.isolationLimitInfo.getSelf()` はこの拡張自身の隔離の形・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseIsolationInfo, canUseIsolationLimitInfo, ruleCount, categoryCount, isolationMode, codeGeneration, requireScope, processAccess, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は拡張ごとの子プロセスと最小限の起動環境と入口の上限、vm コンテキストへの閉じ込めとコード生成の無効化、渡すグローバルと require の範囲とタイマーの上限、JSON での受け渡しと権限の二重検証と境界検証と凍結されたAPI面、参照の頻度と入力検証、自身の状態と件数のみ・参照のみで、入口の場所・本文・環境変数の値・ログ本文や他の拡張の状態は返さない。参照のみで隔離の形は変更できない。権限カタログは84件
+
+### Changed
+
+- 隔離制限まわりの上限（隔離まわりの規則・分類・子プロセスとコンテキストとグローバルと受け渡しの件数・入口の大きさ・タイマーの待ち時間・異常時と停止時の終了の猶予・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/isolation-limit-info.ts` へ集約し、隔離・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。隔離の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.71.0`・拡張API `~1.64.0` / `1.64.x` へ追随
+
 ## [1.70.0] - 2026-12-24
 
 ### Added

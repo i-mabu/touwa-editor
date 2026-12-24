@@ -267,6 +267,15 @@ import {
   type IsolationRuleInfo,
 } from "../../shared/isolation-info.ts";
 import {
+  ISOLATION_LIMIT_CATEGORY_VALUES,
+  ISOLATION_LIMIT_LIMITS,
+  ISOLATION_LIMIT_RULES,
+  ISOLATION_LIMIT_RULE_FIELDS,
+  isolationLimitRuleForId,
+  type IsolationLimitCategoryId,
+  type IsolationLimitRuleInfo,
+} from "../../shared/isolation-limit-info.ts";
+import {
   RESPONSE_CATEGORY_VALUES,
   RESPONSE_LIMITS,
   RESPONSE_RULES,
@@ -3115,6 +3124,51 @@ export type ExtensionActivationLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 隔離制限まわりの規則の一覧。 */
+export type ExtensionIsolationLimitRuleListResult = {
+  rules: IsolationLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 隔離制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionIsolationLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: IsolationLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 隔離制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionIsolationLimitCounts = {
+  total: number;
+  byCategory: Record<IsolationLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の隔離の形と宣言・登録の件数。他の拡張の状態は
+ * 💡 含めない。参照のみで隔離の形は変更できない。
+ */
+export type ExtensionIsolationLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseIsolationInfo: boolean;
+  canUseIsolationLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  isolationMode: string;
+  codeGeneration: string;
+  requireScope: string;
+  processAccess: boolean;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -3592,8 +3646,8 @@ const MAX_ACTIVATION_RULE_ID_CHARS = 64;
 const MAX_ACTIVATION_TEXT_CHARS = 512;
 const MAX_ACTIVATION_EVENTS_RETURNED =
   ACTIVATION_LIMIT_LIMITS.activationEventsReturned;
-const MAX_ISOLATION_RULES_RETURNED = 100;
-const MAX_ISOLATION_RULE_ID_CHARS = 64;
+const MAX_ISOLATION_RULES_RETURNED = ISOLATION_LIMIT_LIMITS.rulesReturned;
+const MAX_ISOLATION_RULE_ID_CHARS = ISOLATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_ISOLATION_TEXT_CHARS = 512;
 const MAX_STARTUP_RULES_RETURNED = 100;
 const MAX_STARTUP_RULE_ID_CHARS = 64;
@@ -3688,6 +3742,11 @@ const MAX_ACTIVATION_LIMIT_RULES_RETURNED =
 const MAX_ACTIVATION_LIMIT_RULE_ID_CHARS =
   ACTIVATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_ACTIVATION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_ISOLATION_LIMIT_RULES_RETURNED =
+  ISOLATION_LIMIT_LIMITS.rulesReturned;
+const MAX_ISOLATION_LIMIT_RULE_ID_CHARS =
+  ISOLATION_LIMIT_LIMITS.ruleIdChars;
+const MAX_ISOLATION_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -14961,6 +15020,163 @@ function getActivationLimitSelf(
   };
 }
 
+/** 💡 隔離制限まわりの規則を公開用に整える。 */
+function asIsolationLimitRuleInfo(
+  rule: IsolationLimitRuleInfo,
+): IsolationLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_ISOLATION_LIMIT_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_ISOLATION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 隔離制限まわりの規則の一覧上限を検証する。 */
+function isolationLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_ISOLATION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_ISOLATION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `隔離制限まわりの規則の上限は1〜${MAX_ISOLATION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 隔離制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで隔離の形は変更できない。
+ */
+function getIsolationLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionIsolationLimitRuleListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.isolationLimitInfo");
+  const maxResults = isolationLimitRuleListLimit(args.maxResults);
+  let category: IsolationLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = ISOLATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as IsolationLimitCategoryId)
+    ) {
+      throw new Error("隔離制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as IsolationLimitCategoryId;
+  }
+  const filtered = ISOLATION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asIsolationLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで隔離制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getIsolationLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): IsolationLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.isolationLimitInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_ISOLATION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("隔離制限まわりの規則のIDが不正です。");
+  }
+  const rule = isolationLimitRuleForId(id.trim());
+  return rule === null ? null : asIsolationLimitRuleInfo(rule);
+}
+
+/** 💡 隔離制限まわりの形式と上限を返す。 */
+function getIsolationLimitFormat(
+  entry: RunningExtension,
+): ExtensionIsolationLimitFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.isolationLimitInfo");
+  return {
+    fields: ISOLATION_LIMIT_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: ISOLATION_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_ISOLATION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_ISOLATION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 隔離制限まわりの規則の件数を分類で集計する。 */
+function getIsolationLimitCounts(
+  entry: RunningExtension,
+): ExtensionIsolationLimitCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.isolationLimitInfo");
+  const counts: ExtensionIsolationLimitCounts = {
+    total: ISOLATION_LIMIT_RULES.length,
+    byCategory: {
+      process: 0, context: 0, globals: 0, bridge: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of ISOLATION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の隔離の形と宣言・登録の件数を返す。他の拡張の
+ * 💡 状態は返さない。参照のみで隔離の形は変更できない。
+ */
+function getIsolationLimitSelf(
+  entry: RunningExtension,
+): ExtensionIsolationLimitSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.isolationLimitInfo");
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseIsolationInfo:
+      entry.info.capabilities.includes("workbench.isolationInfo"),
+    canUseIsolationLimitInfo: entry.info.capabilities.includes(
+      "workbench.isolationLimitInfo",
+    ),
+    ruleCount: ISOLATION_LIMIT_LIMITS.ruleCount,
+    categoryCount: ISOLATION_LIMIT_LIMITS.categoryCount,
+    isolationMode: "child-process+vm",
+    codeGeneration: "disabled",
+    requireScope: "touwa-only",
+    processAccess: false,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -16934,6 +17150,21 @@ async function handleApiCall(
     }
     case "workbench.getActivationLimitSelf": {
       return getActivationLimitSelf(entry);
+    }
+    case "workbench.getIsolationLimitRules": {
+      return getIsolationLimitRules(entry, args);
+    }
+    case "workbench.getIsolationLimitRule": {
+      return getIsolationLimitRule(entry, args);
+    }
+    case "workbench.getIsolationLimitFormat": {
+      return getIsolationLimitFormat(entry);
+    }
+    case "workbench.getIsolationLimitCounts": {
+      return getIsolationLimitCounts(entry);
+    }
+    case "workbench.getIsolationLimitSelf": {
+      return getIsolationLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
