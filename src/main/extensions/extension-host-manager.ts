@@ -7,7 +7,7 @@
 
 import { fork, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -15,7 +15,10 @@ import {
   isKnownExtensionEventType,
   type ExtensionEventType,
 } from "../../shared/extension-api.ts";
-import { assertWorkspacePath } from "../workspace/path-security.ts";
+import {
+  assertExistingWorkspacePath,
+  assertWorkspacePath,
+} from "../workspace/path-security.ts";
 import {
   listWorkspaceFiles,
   readWorkspaceFile,
@@ -587,12 +590,37 @@ export type ExtensionActiveEditor = {
   selection: ExtensionEditorSelection;
 };
 
+/** 💡 開いているタブ1件の情報。本文や絶対パスは含めない。 */
+export type ExtensionTabInfo = {
+  relativePath: string;
+  languageId: string;
+  isDirty: boolean;
+  isActive: boolean;
+  groupIndex: number;
+  tabIndex: number;
+};
+
+/** 💡 開いているタブの一覧。上限で切った場合に truncated が立つ。 */
+export type ExtensionTabsResult = {
+  tabs: ExtensionTabInfo[];
+  truncated: boolean;
+};
+
+/** 💡 タブ操作の結果。対象が無い場合は applied が false になる。 */
+export type ExtensionTabOperationResult = {
+  applied: boolean;
+  tab: ExtensionTabInfo | null;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
   | "editActive"
   | "setSelection"
-  | "revealLine";
+  | "revealLine"
+  | "listTabs"
+  | "activateTab"
+  | "openFile";
 
 /**
  * 💡 所有ウィンドウへのエディタ操作要求。workspaceRoot は Main 側で
@@ -608,6 +636,8 @@ export type ExtensionEditorRequest = {
   text: string | null;
   range: ExtensionEditorRange | null;
   line: number | null;
+  relativePath: string | null;
+  column: number | null;
 };
 
 /** 💡 エディタ操作の結果。対象が無い場合は applied が false になる。 */
@@ -939,6 +969,7 @@ const MAX_PENDING_EDITOR_REQUESTS_PER_EXTENSION = 4;
 const MAX_EDITOR_REQUESTS_PER_WINDOW = 100;
 const EDITOR_REQUEST_WINDOW_MS = 10_000;
 const EDITOR_REQUEST_TIMEOUT_MS = 5_000;
+const MAX_TABS_RETURNED = 200;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
   /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -3874,22 +3905,93 @@ function asEditorSelection(
   return { ...range, text: record.text, textTruncated: record.textTruncated };
 }
 
+/**
+ * 💡 ワークスペース内の相対パスとして使える形か。絶対パス・ドライブ
+ * 💡 指定・`..`・空要素・制御文字を含むものは受け付けない。
+ */
+function isWorkspaceRelativePath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value !== "" &&
+    value.length <= MAX_PATH_CHARS &&
+    !value.startsWith("/") &&
+    !value.includes("\\") &&
+    !/^[a-zA-Z]:/.test(value) &&
+    // eslint-disable-next-line no-control-regex
+    !/[\u0000-\u001f\u007f]/.test(value) &&
+    !value
+      .split("/")
+      .some((part) => part === "" || part === "." || part === "..")
+  );
+}
+
+/** 💡 拡張が指定したタブ対象パスを検証する。不正なら例外。 */
+function asTabRelativePath(value: unknown, label: string): string {
+  if (!isWorkspaceRelativePath(value)) {
+    throw new Error(
+      `タブ操作の ${label} はワークスペース内の相対パスで指定してください。`,
+    );
+  }
+  return value;
+}
+
+/** 💡 所有ウィンドウから返ったタブ情報を検証する。不正なら null。 */
+function asTabInfo(value: unknown): ExtensionTabInfo | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (
+    !isWorkspaceRelativePath(record.relativePath) ||
+    typeof record.languageId !== "string" ||
+    !LANGUAGE_ID_PATTERN.test(record.languageId) ||
+    typeof record.isDirty !== "boolean" ||
+    typeof record.isActive !== "boolean" ||
+    typeof record.groupIndex !== "number" ||
+    !Number.isInteger(record.groupIndex) ||
+    record.groupIndex < 0 ||
+    record.groupIndex > 7 ||
+    typeof record.tabIndex !== "number" ||
+    !Number.isInteger(record.tabIndex) ||
+    record.tabIndex < 0 ||
+    record.tabIndex > MAX_EDITOR_POSITION
+  ) {
+    return null;
+  }
+  return {
+    relativePath: record.relativePath,
+    languageId: record.languageId,
+    isDirty: record.isDirty,
+    isActive: record.isActive,
+    groupIndex: record.groupIndex,
+    tabIndex: record.tabIndex,
+  };
+}
+
+/** 💡 所有ウィンドウから返ったタブ一覧を検証する。不正なら空一覧。 */
+function asTabsResult(value: unknown): ExtensionTabsResult {
+  if (typeof value !== "object" || value === null) {
+    return { tabs: [], truncated: false };
+  }
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.tabs)) return { tabs: [], truncated: false };
+  const tabs: ExtensionTabInfo[] = [];
+  for (const entry of record.tabs.slice(0, MAX_TABS_RETURNED)) {
+    const tab = asTabInfo(entry);
+    if (tab === null) return { tabs: [], truncated: false };
+    tabs.push(tab);
+  }
+  return {
+    tabs,
+    truncated:
+      record.truncated === true || record.tabs.length > MAX_TABS_RETURNED,
+  };
+}
+
 /** 💡 所有ウィンドウから返ったエディタ情報を検証する。不正なら null。 */
 function asActiveEditor(value: unknown): ExtensionActiveEditor | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   const relativePath = record.relativePath;
-  // 💡 絶対パスとワークスペースの外を指す相対パスは受け付けない。
-  if (
-    typeof relativePath !== "string" ||
-    relativePath === "" ||
-    relativePath.length > MAX_PATH_CHARS ||
-    relativePath.startsWith("/") ||
-    relativePath.includes("\\") ||
-    relativePath
-      .split("/")
-      .some((part) => part === "" || part === "." || part === "..")
-  ) {
+  if (!isWorkspaceRelativePath(relativePath)) {
     return null;
   }
   if (
@@ -3923,11 +4025,16 @@ function asActiveEditor(value: unknown): ExtensionActiveEditor | null {
 function requestEditorOperation(
   entry: RunningExtension,
   kind: ExtensionEditorRequestKind,
-  text: string | null,
-  range: ExtensionEditorRange | null,
-  line: number | null,
+  options: {
+    capability: "editor" | "tabs";
+    text?: string | null;
+    range?: ExtensionEditorRange | null;
+    line?: number | null;
+    relativePath?: string | null;
+    column?: number | null;
+  },
 ): Promise<unknown> {
-  requireCapability(entry, "editor");
+  requireCapability(entry, options.capability);
   const workspaceRoot = requireWorkspaceRoot(entry);
   if (entry.onEditorRequest === null) {
     throw new Error("この環境ではエディタ操作を利用できません。");
@@ -3967,9 +4074,11 @@ function requestEditorOperation(
         scope: entry.info.scope,
         workspaceRoot,
         kind,
-        text,
-        range,
-        line,
+        text: options.text ?? null,
+        range: options.range ?? null,
+        line: options.line ?? null,
+        relativePath: options.relativePath ?? null,
+        column: options.column ?? null,
       });
     } catch (error) {
       entry.pendingEditorRequests.delete(requestId);
@@ -5092,7 +5201,9 @@ async function handleApiCall(
       return true;
     }
     case "editor.getActive": {
-      return requestEditorOperation(entry, "getActive", null, null, null);
+      return requestEditorOperation(entry, "getActive", {
+        capability: "editor",
+      });
     }
     case "editor.editActive": {
       requireCapability(entry, "editor");
@@ -5111,18 +5222,19 @@ async function handleApiCall(
         args.range === null || args.range === undefined
           ? null
           : asEditorRange(args.range, "range");
-      return requestEditorOperation(entry, "editActive", args.text, range, null);
+      return requestEditorOperation(entry, "editActive", {
+        capability: "editor",
+        text: args.text,
+        range,
+      });
     }
     case "editor.setSelection": {
       requireCapability(entry, "editor");
       const selection = asEditorRange(args.selection, "selection");
-      return requestEditorOperation(
-        entry,
-        "setSelection",
-        null,
-        selection,
-        null,
-      );
+      return requestEditorOperation(entry, "setSelection", {
+        capability: "editor",
+        range: selection,
+      });
     }
     case "editor.revealLine": {
       requireCapability(entry, "editor");
@@ -5134,7 +5246,71 @@ async function handleApiCall(
       ) {
         throw new Error("エディタ操作の line が不正です。");
       }
-      return requestEditorOperation(entry, "revealLine", null, null, args.line);
+      return requestEditorOperation(entry, "revealLine", {
+        capability: "editor",
+        line: args.line,
+      });
+    }
+    case "tabs.list": {
+      return requestEditorOperation(entry, "listTabs", {
+        capability: "tabs",
+      });
+    }
+    case "tabs.activate": {
+      requireCapability(entry, "tabs");
+      const relativePath = asTabRelativePath(
+        args.relativePath,
+        "relativePath",
+      );
+      return requestEditorOperation(entry, "activateTab", {
+        capability: "tabs",
+        relativePath,
+      });
+    }
+    case "tabs.open": {
+      requireCapability(entry, "tabs");
+      const relativePath = asTabRelativePath(
+        args.relativePath,
+        "relativePath",
+      );
+      const position = (value: unknown, label: string): number | null => {
+        if (value === null || value === undefined) return null;
+        if (
+          typeof value !== "number" ||
+          !Number.isInteger(value) ||
+          value < 1 ||
+          value > MAX_EDITOR_POSITION
+        ) {
+          throw new Error(`タブ操作の ${label} が不正です。`);
+        }
+        return value;
+      };
+      const line = position(args.line, "line");
+      const column = position(args.column, "column");
+      // 💡 開く前に実在とワークスペース境界（シンボリックリンク経由の
+      // 💡 外向きを含む）を Main で確かめる。読み込み自体は所有
+      // 💡 ウィンドウが既存の境界検証を通る経路で行う。
+      const workspaceRoot = requireWorkspaceRoot(entry);
+      let absolute: string;
+      try {
+        absolute = await assertExistingWorkspacePath(
+          workspaceRoot,
+          relativePath,
+        );
+        if (!(await stat(absolute)).isFile()) {
+          throw new Error("not a file");
+        }
+      } catch {
+        throw new Error(
+          `開くファイルがワークスペース内に見つかりません: ${relativePath}`,
+        );
+      }
+      return requestEditorOperation(entry, "openFile", {
+        capability: "tabs",
+        relativePath,
+        line,
+        column,
+      });
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
@@ -5799,6 +5975,22 @@ export function resolveEditorRequest(
     clearTimeout(pending.timer);
     if (pending.kind === "getActive") {
       pending.resolve(result === null ? null : asActiveEditor(result));
+    } else if (pending.kind === "listTabs") {
+      pending.resolve(asTabsResult(result));
+    } else if (
+      pending.kind === "activateTab" ||
+      pending.kind === "openFile"
+    ) {
+      const record =
+        typeof result === "object" && result !== null
+          ? (result as Record<string, unknown>)
+          : null;
+      const tab =
+        record?.applied === true ? asTabInfo(record.tab) : null;
+      pending.resolve({
+        applied: tab !== null,
+        tab,
+      } satisfies ExtensionTabOperationResult);
     } else {
       const record =
         typeof result === "object" && result !== null

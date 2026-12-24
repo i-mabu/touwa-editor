@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.22.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.15.0`）: `tabs` 権限に対応するタブとワークスペース操作APIを追加。`touwa.window.getOpenTabs()` は開いているタブの一覧 `{ tabs, truncated }`（各タブは `{ relativePath, languageId, isDirty, isActive, groupIndex, tabIndex }`、最大200件）を返し、`touwa.window.activateTab(relativePath)` は指定したタブへ切り替え、`touwa.window.openWorkspaceFile(relativePath, { line?, column? })` はワークスペース内のファイルを開く（既に開いていればそのタブへ切り替え、`line` / `column` 指定時はその位置へ移動）。どちらも `{ applied, tab }` を返し、対象が無い場合は `applied: false`
+
+### Changed
+
+- タブ操作の対象は所有ウィンドウのタブだけで、ワークスペースが切り替わっていたら操作しない。一覧は相対パス・言語ID・未保存／アクティブ状態・位置だけで、本文や絶対パスは拡張へ渡さない。開くファイルはワークスペース内の実在ファイルだけで、Main 側で相対パスの形と境界（シンボリックリンク経由の外向きを含む）を確かめてから所有ウィンドウへ要求し、読み込みは既存の境界検証を通る経路で行う。絶対パス・`..`・制御文字を含むパスは拒否する
+- 上限: 一覧は最大200件、パスは1024文字まで、操作は拡張ごとに10秒100回・同時応答待ち4件・応答5秒まで（エディタ操作と共通）。無効化・ホスト終了で応答待ちは打ち切る。タブを閉じる・並び替える・分割する操作は含まない
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.21.0] - 2026-12-24
 
 ### Added

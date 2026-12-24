@@ -1213,16 +1213,144 @@ export default function App() {
     [],
   );
 
-  // 🧩 拡張からのエディタ操作。対象はこのウィンドウで現在開いている
-  // 💡 エディタだけで、編集はタブの内容へ反映する（保存は利用者の
-  // 💡 保存操作に委ね、既存の境界検証を通る経路だけがファイルへ書く）。
+  // 🧩 拡張からのエディタ・タブ操作。対象はこのウィンドウだけで、
+  // 💡 編集はタブの内容へ反映する（保存は利用者の保存操作に委ね、
+  // 💡 既存の境界検証を通る経路だけがファイルへ書く）。ファイルを開く
+  // 💡 ときも読み込みは既存の境界検証を通る経路だけを使う。
   useEffect(
     () =>
       window.touwa.extensions.onEditorRequest((request) => {
         const empty =
           request.kind === "getActive"
             ? null
-            : { applied: false, selection: null };
+            : request.kind === "listTabs"
+              ? { tabs: [], truncated: false }
+              : request.kind === "activateTab" ||
+                  request.kind === "openFile"
+                ? { applied: false, tab: null }
+                : { applied: false, selection: null };
+        const reply = (result: unknown): void => {
+          void window.touwa.extensions
+            .editorResult(request.requestId, result)
+            .catch(() => undefined);
+        };
+        const tabInfoOf = (
+          groupIndex: number,
+          tabIndex: number,
+          tab: TabState,
+          isActive: boolean,
+        ) => ({
+          relativePath: tab.relativePath,
+          languageId: languageForPath(tab.relativePath),
+          isDirty: tab.content !== tab.savedContent,
+          isActive,
+          groupIndex,
+          tabIndex,
+        });
+        if (request.kind === "listTabs") {
+          const state = groupsRef.current;
+          const all = state.groups.flatMap((entry, groupIndex) =>
+            entry.tabs.map((tab, tabIndex) =>
+              tabInfoOf(
+                groupIndex,
+                tabIndex,
+                tab,
+                entry.id === state.activeGroupId &&
+                  tab.id === entry.activeTabId,
+              ),
+            ),
+          );
+          reply({
+            tabs: all.slice(0, 200),
+            truncated: all.length > 200,
+          });
+          return;
+        }
+        if (request.kind === "activateTab" && request.relativePath) {
+          const state = groupsRef.current;
+          const found = findTab(state, request.relativePath);
+          if (!found) {
+            reply(empty);
+            return;
+          }
+          setGroups((current) =>
+            activateTab(current, found.group.id, found.tab.id),
+          );
+          reply({
+            applied: true,
+            tab: tabInfoOf(
+              state.groups.indexOf(found.group),
+              found.group.tabs.indexOf(found.tab),
+              found.tab,
+              true,
+            ),
+          });
+          return;
+        }
+        if (request.kind === "openFile" && request.relativePath) {
+          const relativePath = request.relativePath;
+          void (async () => {
+            const state = groupsRef.current;
+            const found = findTab(state, relativePath);
+            if (found) {
+              setGroups((current) =>
+                activateTab(current, found.group.id, found.tab.id),
+              );
+              reply({
+                applied: true,
+                tab: tabInfoOf(
+                  state.groups.indexOf(found.group),
+                  found.group.tabs.indexOf(found.tab),
+                  found.tab,
+                  true,
+                ),
+              });
+            } else {
+              try {
+                const snapshot =
+                  await window.touwa.file.read(relativePath);
+                const opened = createTab(
+                  relativePath,
+                  snapshot.content,
+                  snapshot,
+                );
+                const group = activeGroup(groupsRef.current);
+                const groupIndex =
+                  groupsRef.current.groups.indexOf(group);
+                const tabIndex = group.tabs.length;
+                setGroups((current) =>
+                  openTabInGroup(current, current.activeGroupId, opened),
+                );
+                if (isLspLanguagePath(relativePath)) {
+                  void window.touwa.lsp
+                    .open(relativePath, snapshot.content)
+                    .catch(() => undefined);
+                }
+                reply({
+                  applied: true,
+                  tab: tabInfoOf(
+                    groupIndex,
+                    tabIndex,
+                    opened,
+                    true,
+                  ),
+                });
+              } catch {
+                reply(empty);
+                return;
+              }
+            }
+            if (request.line !== null) {
+              setPendingJump({
+                relativePath,
+                line: request.line,
+                column: request.column ?? 1,
+                nonce: Date.now(),
+              });
+            }
+          })();
+          return;
+        }
         const group = activeGroup(groupsRef.current);
         const tab = group?.tabs.find(
           (entry) => entry.id === group.activeTabId,

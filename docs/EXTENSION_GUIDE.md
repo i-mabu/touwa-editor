@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.14.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.15.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -69,6 +69,7 @@ extensions/
 - `themes` 権限（拡張API 1.13.0）では `touwa.window.registerColorThemes([{ id: "midnight", label: "Midnight", colorScheme: "dark", colors: { background: "#101820", text: "#e8f0f8", accent: "#44cccc", editorBackground: "#0d141c", editorForeground: "#e8f0f8" }, tokenColors: [{ token: "keyword", foreground: "#c792ea", fontStyle: "italic" }] }])` のようにカラーテーマを提供できます。色は16進表記だけで、CSSや外部リソースは使えません。登録は Promise で返り、解決値の `dispose()` で解除します
 - `icons` 権限（拡張API 1.13.0）では `touwa.window.registerFileIconThemes([{ id: "flat", label: "Flat", icons: [{ id: "typescript", glyph: "TS", color: "#3178c6", extensions: ["ts", "tsx"] }, { id: "file", glyph: "·", defaultFile: true }] }])` のようにファイルアイコンテーマを提供できます。アイコンは画像ではなく短い文字列グリフで、ファイル名・拡張子・言語ID・フォルダー名に関連付けられます
 - `editor` 権限（拡張API 1.14.0）では `const editor = await touwa.window.getActiveTextEditor()` で現在開いているエディタと選択範囲を取得し、`await touwa.window.editActiveTextEditor({ text: editor.selection.text.toUpperCase() })` のように選択範囲を置換できます。`setEditorSelection(range)` で選択範囲の設定、`revealEditorLine(line)` で指定行の表示もできます。対象は現在のエディタだけで、編集はタブの内容への反映までです（ファイルへの保存は利用者の保存操作に委ねられます）
+- `tabs` 権限（拡張API 1.15.0）では `const { tabs } = await touwa.window.getOpenTabs()` で開いているタブの一覧（相対パス・言語ID・未保存／アクティブ状態・グループとタブの位置、最大200件）を取得し、`await touwa.window.activateTab("src/main.ts")` でタブを切り替え、`await touwa.window.openWorkspaceFile("README.md", { line: 1 })` でワークスペース内のファイルを開けます（既に開いていればそのタブへ切り替えます）。どちらも `{ applied, tab }` を返し、対象が無ければ `applied: false` です。開くファイルはワークスペース内の実在ファイルだけです
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

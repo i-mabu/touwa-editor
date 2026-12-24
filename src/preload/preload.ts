@@ -212,10 +212,19 @@ export type ExtensionEditorRequest = {
   requestId: number;
   extensionId: string;
   scope: "user" | "workspace";
-  kind: "getActive" | "editActive" | "setSelection" | "revealLine";
+  kind:
+    | "getActive"
+    | "editActive"
+    | "setSelection"
+    | "revealLine"
+    | "listTabs"
+    | "activateTab"
+    | "openFile";
   text: string | null;
   range: ExtensionEditorRange | null;
   line: number | null;
+  relativePath: string | null;
+  column: number | null;
 };
 
 export type ExtensionProgressItem = {

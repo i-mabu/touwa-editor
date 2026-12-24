@@ -705,7 +705,12 @@ export function registerIpc(options: { userDataPath: string }): void {
             request.requestId,
             request.kind === "getActive"
               ? null
-              : { applied: false, selection: null },
+              : request.kind === "listTabs"
+                ? { tabs: [], truncated: false }
+                : request.kind === "activateTab" ||
+                    request.kind === "openFile"
+                  ? { applied: false, tab: null }
+                  : { applied: false, selection: null },
           );
           return;
         }

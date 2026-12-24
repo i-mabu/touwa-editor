@@ -1291,6 +1291,24 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         requireCapability("editor");
         return callApi("editor.revealLine", { line });
       },
+      getOpenTabs: () => {
+        requireCapability("tabs");
+        return callApi("tabs.list", {});
+      },
+      activateTab: (relativePath) => {
+        requireCapability("tabs");
+        return callApi("tabs.activate", { relativePath });
+      },
+      openWorkspaceFile: (relativePath, options) => {
+        requireCapability("tabs");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("tabs.open", {
+          relativePath,
+          line: opts.line === undefined ? null : opts.line,
+          column: opts.column === undefined ? null : opts.column,
+        });
+      },
       createTerminal: async (options) => {
         requireCapability("terminal.create");
         const name =

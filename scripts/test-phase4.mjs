@@ -163,7 +163,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.14.0");
+  assert.equal(EXTENSION_API_VERSION, "1.15.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -194,6 +194,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "themes",
       "icons",
       "editor",
+      "tabs",
     ],
   );
   assert.deepEqual(
@@ -280,6 +281,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["editor"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.15.0",
+    ).map((capability) => capability.id),
+    ["tabs"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -314,7 +321,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.14\.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.15\.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -3747,5 +3754,220 @@ test("editor operations are capability gated and fail closed", async () => {
     );
   } finally {
     stopExtension("user", "gated-ext");
+  }
+});
+
+// 🧩 タブとワークスペース操作（拡張API 1.15.0）。対象は所有ウィンドウ
+// 💡 だけで、開くファイルはワークスペース内の実在ファイルに限る。
+test("tab operations reach only the owning window", async () => {
+  const base = tempDir();
+  fs.writeFileSync(path.join(base, "note.txt"), "hello\n");
+  const manifest = {
+    name: "tabs-ext",
+    version: "1.0.0",
+    apiVersion: "^1.15.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "tabs.list", title: "List" },
+        { command: "tabs.activate", title: "Activate" },
+        { command: "tabs.open", title: "Open" },
+        { command: "tabs.openMissing", title: "Open missing" },
+        { command: "tabs.openOutside", title: "Open outside" },
+        { command: "tabs.activateOutside", title: "Activate outside" },
+      ],
+    },
+    capabilities: ["commands", "tabs"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("tabs.list", async () =>
+         touwa.window.getOpenTabs());
+       touwa.commands.registerCommand("tabs.activate", async () =>
+         touwa.window.activateTab("note.txt"));
+       touwa.commands.registerCommand("tabs.open", async () =>
+         touwa.window.openWorkspaceFile("note.txt", { line: 2, column: 3 }));
+       touwa.commands.registerCommand("tabs.openMissing", async () =>
+         touwa.window.openWorkspaceFile("missing.txt"));
+       touwa.commands.registerCommand("tabs.openOutside", async () =>
+         touwa.window.openWorkspaceFile("../outside.txt"));
+       touwa.commands.registerCommand("tabs.activateOutside", async () =>
+         touwa.window.activateTab("/etc/passwd"));
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "tabs-ext",
+    "1.22.0",
+  );
+  const requests = [];
+  const tab = {
+    relativePath: "note.txt",
+    languageId: "plaintext",
+    isDirty: false,
+    isActive: true,
+    groupIndex: 0,
+    tabIndex: 0,
+  };
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 76,
+    onNotification: () => {},
+    onEditorRequest: (request) => {
+      requests.push(request);
+      const result =
+        request.kind === "listTabs"
+          ? { tabs: [tab], truncated: false }
+          : { applied: true, tab };
+      // 💡 他ウィンドウからの結果は受け付けない。
+      assert.equal(
+        resolveEditorRequest(99, request.requestId, result),
+        false,
+      );
+      assert.equal(
+        resolveEditorRequest(76, request.requestId, result),
+        true,
+      );
+    },
+  });
+  try {
+    const listed = await invokeExtensionCommand(
+      "user",
+      "tabs-ext",
+      "tabs.list",
+    );
+    assert.equal(listed.tabs.length, 1);
+    assert.equal(listed.tabs[0].relativePath, "note.txt");
+    assert.equal(listed.truncated, false);
+    const activated = await invokeExtensionCommand(
+      "user",
+      "tabs-ext",
+      "tabs.activate",
+    );
+    assert.equal(activated.applied, true);
+    assert.equal(requests.at(-1).relativePath, "note.txt");
+    const opened = await invokeExtensionCommand(
+      "user",
+      "tabs-ext",
+      "tabs.open",
+    );
+    assert.equal(opened.applied, true);
+    assert.equal(requests.at(-1).line, 2);
+    assert.equal(requests.at(-1).column, 3);
+    await assert.rejects(
+      invokeExtensionCommand("user", "tabs-ext", "tabs.openMissing"),
+      /見つかりません/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "tabs-ext", "tabs.openOutside"),
+      /相対パス/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "tabs-ext", "tabs.activateOutside"),
+      /相対パス/,
+    );
+  } finally {
+    stopExtension("user", "tabs-ext");
+  }
+});
+
+test("tab operations are capability gated and fail closed", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "notabs-ext",
+    version: "1.0.0",
+    apiVersion: "^1.15.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "notabs.list", title: "List" },
+        { command: "notabs.ok", title: "OK" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("notabs.list", async () =>
+         touwa.window.getOpenTabs());
+       touwa.commands.registerCommand("notabs.ok", async () => "ok");
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "notabs-ext",
+    "1.22.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 77,
+    onNotification: () => {},
+    onEditorRequest: () => {
+      throw new Error("must not be called");
+    },
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "notabs-ext", "notabs.list"),
+      /tabs/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "notabs-ext", "notabs.ok"),
+      "ok",
+    );
+  } finally {
+    stopExtension("user", "notabs-ext");
+  }
+
+  // 💡 権限があっても所有ウィンドウへの経路が無ければ使えない。
+  const gated = {
+    ...manifest,
+    name: "gatedtabs-ext",
+    capabilities: ["commands", "tabs"],
+    contributes: {
+      commands: [{ command: "gatedtabs.list", title: "List" }],
+    },
+  };
+  const gatedDir = writeExtension(
+    base,
+    gated,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("gatedtabs.list", async () =>
+         touwa.window.getOpenTabs());
+     };`,
+  );
+  const gatedInfo = parseExtensionManifest(
+    JSON.stringify(gated),
+    "user",
+    "gatedtabs-ext",
+    "1.22.0",
+  );
+  await startExtension({
+    info: gatedInfo,
+    extensionDir: gatedDir,
+    workspaceRoot: base,
+    ownerId: 78,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "gatedtabs-ext", "gatedtabs.list"),
+      /エディタ操作を利用できません/,
+    );
+  } finally {
+    stopExtension("user", "gatedtabs-ext");
   }
 });
