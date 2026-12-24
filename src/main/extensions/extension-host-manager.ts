@@ -289,6 +289,15 @@ import {
   type InputBoxRuleInfo,
 } from "../../shared/inputbox-info.ts";
 import {
+  STATUSBAR_CATEGORY_VALUES,
+  STATUSBAR_LIMITS,
+  STATUSBAR_RULES,
+  STATUSBAR_RULE_FIELDS,
+  statusBarRuleForId,
+  type StatusBarCategoryId,
+  type StatusBarRuleInfo,
+} from "../../shared/statusbar-info.ts";
+import {
   TASK_EXECUTION_CATEGORY_VALUES,
   TASK_EXECUTION_LIMITS,
   TASK_EXECUTION_RULES,
@@ -2400,6 +2409,47 @@ export type ExtensionInputBoxSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 ステータスバー制限まわりの規則の一覧。 */
+export type ExtensionStatusBarListResult = {
+  rules: StatusBarRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ステータスバー制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionStatusBarFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: StatusBarCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 ステータスバー制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionStatusBarCounts = {
+  total: number;
+  byCategory: Record<StatusBarCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のステータスバー状況。表示文字列・ツールチップ・
+ * 💡 コマンド名・他の拡張の状態は含めない。参照のみで制限は変更できない。
+ */
+export type ExtensionStatusBarSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canCreateStatusBarItem: boolean;
+  itemCount: number;
+  visibleCount: number;
+  commandItemCount: number;
+  registeredCommandCount: number;
+  declaredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -2629,11 +2679,11 @@ const MAX_BREAKPOINTS = DEBUG_EXECUTION_LIMITS.breakpoints;
 const MAX_BREAKPOINT_LINE = DEBUG_EXECUTION_LIMITS.breakpointLineMax;
 const MAX_PATH_CHARS = EDITOR_TAB_LIMITS.pathChars;
 const MAX_STATUS_BAR_ITEMS_PER_EXTENSION =
-  DISPLAY_LIMITS.statusBarItemsPerExtension;
-const MAX_STATUS_BAR_TEXT_CHARS = DISPLAY_LIMITS.statusBarTextChars;
-const MAX_STATUS_BAR_TOOLTIP_CHARS = DISPLAY_LIMITS.statusBarTooltipChars;
+  STATUSBAR_LIMITS.itemsPerExtension;
+const MAX_STATUS_BAR_TEXT_CHARS = STATUSBAR_LIMITS.textChars;
+const MAX_STATUS_BAR_TOOLTIP_CHARS = STATUSBAR_LIMITS.tooltipChars;
 const MAX_EVENT_SUBSCRIPTIONS_PER_TYPE = 32;
-const MAX_COMMAND_CHARS = 256;
+const MAX_COMMAND_CHARS = STATUSBAR_LIMITS.commandChars;
 const MAX_QUICK_PICK_ITEMS = DISPLAY_LIMITS.quickPickItems;
 const MAX_QUICK_PICK_LABEL_CHARS = DISPLAY_LIMITS.quickPickLabelChars;
 const MAX_QUICK_PICK_DESCRIPTION_CHARS =
@@ -2908,6 +2958,9 @@ const MAX_QUICKPICK_RULE_TEXT_CHARS = 512;
 const MAX_INPUTBOX_RULES_RETURNED = 100;
 const MAX_INPUTBOX_RULE_ID_CHARS = 64;
 const MAX_INPUTBOX_RULE_TEXT_CHARS = 512;
+const MAX_STATUSBAR_RULES_RETURNED = 100;
+const MAX_STATUSBAR_RULE_ID_CHARS = 64;
+const MAX_STATUSBAR_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -12075,6 +12128,155 @@ function getInputBoxSelf(
   };
 }
 
+/** 💡 ステータスバー制限まわりの規則を公開用に整える。 */
+function asStatusBarRuleInfo(rule: StatusBarRuleInfo): StatusBarRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(value, MAX_STATUSBAR_RULE_TEXT_CHARS).trim();
+  return {
+    id: rule.id.slice(0, MAX_STATUSBAR_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 ステータスバー制限まわりの規則の一覧上限を検証する。 */
+function statusBarListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_STATUSBAR_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_STATUSBAR_RULES_RETURNED
+  ) {
+    throw new Error(
+      `ステータスバー制限まわりの規則の上限は1〜${MAX_STATUSBAR_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 ステータスバー制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで制限は変更できない。
+ */
+function getStatusBarRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionStatusBarListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.statusBarInfo");
+  const maxResults = statusBarListLimit(args.maxResults);
+  let category: StatusBarCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = STATUSBAR_CATEGORY_VALUES.map((value) => value.id);
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as StatusBarCategoryId)
+    ) {
+      throw new Error("ステータスバー制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as StatusBarCategoryId;
+  }
+  const filtered = STATUSBAR_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asStatusBarRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでステータスバー制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getStatusBarRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): StatusBarRuleInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.statusBarInfo");
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_STATUSBAR_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("ステータスバー制限まわりの規則のIDが不正です。");
+  }
+  const rule = statusBarRuleForId(id.trim());
+  return rule === null ? null : asStatusBarRuleInfo(rule);
+}
+
+/** 💡 ステータスバー制限まわりの形式と上限を返す。 */
+function getStatusBarFormat(
+  entry: RunningExtension,
+): ExtensionStatusBarFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.statusBarInfo");
+  return {
+    fields: STATUSBAR_RULE_FIELDS.map((field) => ({ ...field })),
+    categories: STATUSBAR_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxRulesReturned: MAX_STATUSBAR_RULES_RETURNED,
+    maxRuleIdChars: MAX_STATUSBAR_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 ステータスバー制限まわりの規則の件数を分類で集計する。 */
+function getStatusBarCounts(
+  entry: RunningExtension,
+): ExtensionStatusBarCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.statusBarInfo");
+  const counts: ExtensionStatusBarCounts = {
+    total: STATUSBAR_RULES.length,
+    byCategory: {
+      item: 0,
+      text: 0,
+      command: 0,
+      delivery: 0,
+      lifecycle: 0,
+      access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of STATUSBAR_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のステータスバー状況を返す。表示文字列・ツールチップ・コマンド名・他の拡張の状態は返さない。参照のみで制限は変更できない。
+ */
+function getStatusBarSelf(
+  entry: RunningExtension,
+): ExtensionStatusBarSelfInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.statusBarInfo");
+  const items = [...entry.statusBarItems.values()];
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canCreateStatusBarItem: entry.info.capabilities.includes("statusbar"),
+    itemCount: items.length,
+    visibleCount: items.filter((item) => item.visible).length,
+    commandItemCount: items.filter((item) => item.command !== null).length,
+    registeredCommandCount: entry.registeredCommands.size,
+    declaredCommandCount: entry.info.commands.length,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -13838,6 +14040,21 @@ async function handleApiCall(
     }
     case "workbench.getInputBoxSelf": {
       return getInputBoxSelf(entry);
+    }
+    case "workbench.getStatusBarRules": {
+      return getStatusBarRules(entry, args);
+    }
+    case "workbench.getStatusBarRule": {
+      return getStatusBarRule(entry, args);
+    }
+    case "workbench.getStatusBarFormat": {
+      return getStatusBarFormat(entry);
+    }
+    case "workbench.getStatusBarCounts": {
+      return getStatusBarCounts(entry);
+    }
+    case "workbench.getStatusBarSelf": {
+      return getStatusBarSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

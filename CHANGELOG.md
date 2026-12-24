@@ -2,6 +2,16 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.57.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.50.0`）: `workbench.statusBarInfo` 権限に対応するステータスバー制限の情報APIを追加。`touwa.statusBarInfo.getAll(options?)` は拡張のステータスバー制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.statusBarInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.statusBarInfo.getSelf()` はこの拡張自身のステータスバー状況 `{ scope, ready, running, hasWorkspace, canCreateStatusBarItem, itemCount, visibleCount, commandItemCount, registeredCommandCount, declaredCommandCount, capabilityCount }` を返す。規則は項目の件数・作成・更新、表示文字列・ツールチップ・空表示、宣言済みコマンドとクリック実行、所有ウィンドウへの配信と表示切り替え、破棄と片付け、権限ごとの分離と所有で、表示文字列・ツールチップ・コマンド名・他の拡張の状態は返さない。参照のみで制限は変更できない。権限カタログは70件
+
+### Changed
+
+- ステータスバー制限まわりの上限（項目数・表示文字列・ツールチップ・コマンド名）を `src/shared/statusbar-info.ts` へ集約し、表示系の正本と同じ値を参照するよう統一。互換判定の情報の例を本体 `1.57.0`・拡張API `~1.50.0` / `1.50.x` へ追随
+
 ## [1.56.0] - 2026-12-24
 
 ### Added

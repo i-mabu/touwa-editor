@@ -1933,6 +1933,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getInputBoxSelf", {});
       },
     }),
+    statusBarInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.statusBarInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getStatusBarRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.statusBarInfo");
+        return callApi("workbench.getStatusBarRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.statusBarInfo");
+        return callApi("workbench.getStatusBarFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.statusBarInfo");
+        return callApi("workbench.getStatusBarCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.statusBarInfo");
+        return callApi("workbench.getStatusBarSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),
