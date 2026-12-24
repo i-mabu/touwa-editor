@@ -1230,6 +1230,32 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
           key: String(key ?? ""),
         });
       },
+      getDefinitions: (options) => {
+        requireCapability("workbench.settingDefinitions");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getSettingDefinitions", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+          scope: opts.scope === undefined ? undefined : String(opts.scope),
+          type: opts.type === undefined ? undefined : String(opts.type),
+        });
+      },
+      getDefinition: (key) => {
+        requireCapability("workbench.settingDefinitions");
+        return callApi("workbench.getSettingDefinition", {
+          key: String(key ?? ""),
+        });
+      },
+      getDefinitionFormat: () => {
+        requireCapability("workbench.settingDefinitions");
+        return callApi("workbench.getSettingDefinitionFormat", {});
+      },
+      getDefinitionCounts: () => {
+        requireCapability("workbench.settingDefinitions");
+        return callApi("workbench.getSettingDefinitionCounts", {});
+      },
     }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>

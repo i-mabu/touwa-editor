@@ -103,6 +103,16 @@ import {
   MONACO_BASE_VALUES,
   builtinIconThemeInfos,
 } from "../../shared/theme-icon-info.ts";
+import {
+  SETTING_CATEGORY_VALUES,
+  SETTING_DEFINITION_FIELDS,
+  SETTING_SCOPE_VALUES,
+  SETTING_TYPE_VALUES,
+  settingCategoryOf,
+  type SettingCategoryId,
+  type SettingScopeId,
+  type SettingTypeId,
+} from "../../shared/setting-info.ts";
 
 /** 💡 拡張が作成したターミナルの情報。 */
 export type ExtensionTerminalInfo = {
@@ -1252,6 +1262,51 @@ export type ExtensionCurrentIconTheme = {
   theme: ExtensionIconThemeInfo | null;
 };
 
+/**
+ * 💡 設定項目1件の定義情報。現在値は含めず、型・既定値・説明・
+ * 💡 制約だけを返す。変更経路は提供しない。
+ */
+export type ExtensionSettingDefinitionInfo = {
+  key: string;
+  title: string;
+  description: string;
+  category: SettingCategoryId;
+  type: SettingTypeId;
+  default: SettingValue;
+  min: number | null;
+  max: number | null;
+  maxLength: number | null;
+  values: string[];
+  pattern: string | null;
+  scope: SettingScopeId;
+  workspaceAllowed: boolean;
+};
+
+/** 💡 設定項目の定義の一覧。 */
+export type ExtensionSettingDefinitionListResult = {
+  definitions: ExtensionSettingDefinitionInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 設定項目の定義形式の情報。型・範囲・分類の説明つき。 */
+export type ExtensionSettingDefinitionFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  types: { id: SettingTypeId; description: string }[];
+  scopes: { id: SettingScopeId; description: string }[];
+  categories: { id: SettingCategoryId; description: string }[];
+  maxDefinitionsReturned: number;
+  maxKeyChars: number;
+};
+
+/** 💡 設定項目の定義の件数集計。型・範囲・分類別。 */
+export type ExtensionSettingDefinitionCounts = {
+  total: number;
+  byType: Record<SettingTypeId, number>;
+  byScope: Record<SettingScopeId, number>;
+  byCategory: Record<SettingCategoryId, number>;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -1650,6 +1705,8 @@ const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const MAX_THEME_INFO_RETURNED = 100;
 const MAX_THEME_INFO_ID_CHARS = 256;
 const MAX_ICON_INFO_RETURNED = 100;
+const MAX_SETTING_DEFINITIONS_RETURNED = 100;
+const MAX_SETTING_DEFINITION_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = 10_000;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -7126,6 +7183,166 @@ async function getCurrentIconTheme(
   return { id, available: theme !== null, theme };
 }
 
+/** 💡 設定スキーマの定義を公開情報へ整える。現在値は含めない。 */
+function asSettingDefinitionInfo(
+  def: (typeof SETTING_DEFS)[number],
+): ExtensionSettingDefinitionInfo {
+  const category = settingCategoryOf(def.key);
+  if (category === null) {
+    throw new Error(`設定項目の分類が不正です: ${def.key}`);
+  }
+  return {
+    key: def.key.slice(0, MAX_SETTING_KEY_CHARS),
+    title: sanitizeStatusBarText(
+      def.title,
+      MAX_SETTING_DEFINITION_TEXT_CHARS,
+    ).trim(),
+    description: sanitizeStatusBarText(
+      def.description,
+      MAX_SETTING_DEFINITION_TEXT_CHARS,
+    ).trim(),
+    category,
+    type: def.type,
+    default: def.default,
+    min: def.min ?? null,
+    max: def.max ?? null,
+    maxLength: def.maxLength ?? null,
+    values: (def.values ?? []).slice(0, 32),
+    pattern:
+      def.pattern === undefined
+        ? null
+        : def.pattern.source.slice(0, MAX_SETTING_DEFINITION_TEXT_CHARS),
+    scope: def.scope,
+    workspaceAllowed: def.scope === "both",
+  };
+}
+
+/** 💡 設定項目の定義の一覧上限を検証する。 */
+function settingDefinitionListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_SETTING_DEFINITIONS_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_SETTING_DEFINITIONS_RETURNED
+  ) {
+    throw new Error(
+      `設定項目の定義の上限は1〜${MAX_SETTING_DEFINITIONS_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/** 💡 設定項目の定義の絞り込み値を検証する。未指定は null（全件）。 */
+function settingDefinitionFilter<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  label: string,
+): T | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !allowed.includes(value as T)) {
+    throw new Error(`設定項目の定義の${label}が不正です。`);
+  }
+  return value as T;
+}
+
+/**
+ * 💡 設定項目の定義の一覧を返す。分類・範囲・型で絞り込める。
+ * 💡 参照のみで現在値の変更はできない。
+ */
+function getSettingDefinitions(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionSettingDefinitionListResult {
+  requireWorkbenchInfoOperation(entry, "workbench.settingDefinitions");
+  const maxResults = settingDefinitionListLimit(args.maxResults);
+  const category = settingDefinitionFilter(
+    args.category,
+    SETTING_CATEGORY_VALUES.map((value) => value.id),
+    "分類",
+  );
+  const scope = settingDefinitionFilter(
+    args.scope,
+    SETTING_SCOPE_VALUES.map((value) => value.id),
+    "範囲",
+  );
+  const type = settingDefinitionFilter(
+    args.type,
+    SETTING_TYPE_VALUES.map((value) => value.id),
+    "型",
+  );
+  const filtered = SETTING_DEFS.map(asSettingDefinitionInfo).filter(
+    (definition) =>
+      (category === null || definition.category === category) &&
+      (scope === null || definition.scope === scope) &&
+      (type === null || definition.type === type),
+  );
+  return {
+    definitions: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 キーで設定項目の定義1件を返す。未知のキーは null、形式が
+ * 💡 不正なキーは拒否する。
+ */
+function getSettingDefinition(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionSettingDefinitionInfo | null {
+  requireWorkbenchInfoOperation(entry, "workbench.settingDefinitions");
+  const key = args.key;
+  if (
+    typeof key !== "string" ||
+    key.trim() === "" ||
+    key.length > MAX_SETTING_KEY_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(key)
+  ) {
+    throw new Error("設定項目のキーが不正です。");
+  }
+  const def = settingDef(key.trim());
+  return def === undefined ? null : asSettingDefinitionInfo(def);
+}
+
+/** 💡 設定項目の定義形式と上限を返す。 */
+function getSettingDefinitionFormat(
+  entry: RunningExtension,
+): ExtensionSettingDefinitionFormatInfo {
+  requireWorkbenchInfoOperation(entry, "workbench.settingDefinitions");
+  return {
+    fields: SETTING_DEFINITION_FIELDS.map((field) => ({ ...field })),
+    types: SETTING_TYPE_VALUES.map((value) => ({ ...value })),
+    scopes: SETTING_SCOPE_VALUES.map((value) => ({ ...value })),
+    categories: SETTING_CATEGORY_VALUES.map((value) => ({ ...value })),
+    maxDefinitionsReturned: MAX_SETTING_DEFINITIONS_RETURNED,
+    maxKeyChars: MAX_SETTING_KEY_CHARS,
+  };
+}
+
+/** 💡 設定項目の定義の件数を型・範囲・分類で集計する。 */
+function getSettingDefinitionCounts(
+  entry: RunningExtension,
+): ExtensionSettingDefinitionCounts {
+  requireWorkbenchInfoOperation(entry, "workbench.settingDefinitions");
+  const counts: ExtensionSettingDefinitionCounts = {
+    total: SETTING_DEFS.length,
+    byType: { number: 0, string: 0, boolean: 0, enum: 0 },
+    byScope: { both: 0, user: 0 },
+    byCategory: { editor: 0, workbench: 0 },
+  };
+  for (const def of SETTING_DEFS) {
+    const definition = asSettingDefinitionInfo(def);
+    counts.byType[definition.type] += 1;
+    counts.byScope[definition.scope] += 1;
+    counts.byCategory[definition.category] += 1;
+  }
+  return counts;
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -8539,6 +8756,18 @@ async function handleApiCall(
     }
     case "workbench.getCurrentIconTheme": {
       return getCurrentIconTheme(entry);
+    }
+    case "workbench.getSettingDefinitions": {
+      return getSettingDefinitions(entry, args);
+    }
+    case "workbench.getSettingDefinition": {
+      return getSettingDefinition(entry, args);
+    }
+    case "workbench.getSettingDefinitionFormat": {
+      return getSettingDefinitionFormat(entry);
+    }
+    case "workbench.getSettingDefinitionCounts": {
+      return getSettingDefinitionCounts(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

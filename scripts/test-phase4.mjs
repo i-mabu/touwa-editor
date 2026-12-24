@@ -164,7 +164,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.25.0");
+  assert.equal(EXTENSION_API_VERSION, "1.26.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -213,6 +213,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.snippets",
       "workbench.colorThemes",
       "workbench.iconThemes",
+      "workbench.settingDefinitions",
     ],
   );
   assert.deepEqual(
@@ -365,6 +366,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.colorThemes", "workbench.iconThemes"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.26.0",
+    ).map((capability) => capability.id),
+    ["workbench.settingDefinitions"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -399,7 +406,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.25.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.26.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5388,9 +5395,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.25.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.26.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.iconThemes");
+    assert.equal(app.capabilities.at(-1).id, "workbench.settingDefinitions");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -6276,5 +6283,157 @@ test("theme and icon info are capability gated separately from registration", as
     assert.equal(colorThemes.total, 3);
   } finally {
     stopExtension("user", "gatedthemeinfo-ext");
+  }
+});
+
+// ⚙️ 設定項目の定義情報（拡張API 1.26.0）。型・既定値・説明だけを
+// 💡 返し、現在値の変更はできない。
+test("setting definition info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "settinginfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.26.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "settinginfo.all", title: "All" },
+        { command: "settinginfo.editor", title: "Editor" },
+        { command: "settinginfo.userScope", title: "User Scope" },
+        { command: "settinginfo.one", title: "One" },
+        { command: "settinginfo.unknown", title: "Unknown" },
+        { command: "settinginfo.format", title: "Format" },
+        { command: "settinginfo.counts", title: "Counts" },
+        { command: "settinginfo.badLimit", title: "Bad Limit" },
+        { command: "settinginfo.badCategory", title: "Bad Category" },
+        { command: "settinginfo.badScope", title: "Bad Scope" },
+        { command: "settinginfo.badType", title: "Bad Type" },
+        { command: "settinginfo.badKey", title: "Bad Key" },
+      ],
+    },
+    capabilities: ["commands", "workbench.settingDefinitions"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("settinginfo.all", async () => touwa.settings.getDefinitions());
+      touwa.commands.registerCommand("settinginfo.editor", async () => touwa.settings.getDefinitions({ category: "editor", maxResults: 2 }));
+      touwa.commands.registerCommand("settinginfo.userScope", async () => touwa.settings.getDefinitions({ scope: "user" }));
+      touwa.commands.registerCommand("settinginfo.one", async () => touwa.settings.getDefinition("editor.wordWrap"));
+      touwa.commands.registerCommand("settinginfo.unknown", async () => touwa.settings.getDefinition("editor.unknown"));
+      touwa.commands.registerCommand("settinginfo.format", async () => touwa.settings.getDefinitionFormat());
+      touwa.commands.registerCommand("settinginfo.counts", async () => touwa.settings.getDefinitionCounts());
+      touwa.commands.registerCommand("settinginfo.badLimit", async () => touwa.settings.getDefinitions({ maxResults: 101 }));
+      touwa.commands.registerCommand("settinginfo.badCategory", async () => touwa.settings.getDefinitions({ category: "terminal" }));
+      touwa.commands.registerCommand("settinginfo.badScope", async () => touwa.settings.getDefinitions({ scope: "workspace" }));
+      touwa.commands.registerCommand("settinginfo.badType", async () => touwa.settings.getDefinitions({ type: "array" }));
+      touwa.commands.registerCommand("settinginfo.badKey", async () => touwa.settings.getDefinition(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.33.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 108, onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.all");
+    assert.equal(all.total, 7);
+    assert.equal(all.truncated, false);
+    assert.deepEqual(all.definitions.map((item) => item.key), [
+      "editor.fontSize",
+      "editor.fontFamily",
+      "editor.tabSize",
+      "editor.wordWrap",
+      "editor.minimap.enabled",
+      "workbench.colorTheme",
+      "workbench.iconTheme",
+    ]);
+    const fontSize = all.definitions[0];
+    assert.equal(fontSize.title, "フォントサイズ");
+    assert.equal(fontSize.category, "editor");
+    assert.equal(fontSize.type, "number");
+    assert.equal(fontSize.default, 14);
+    assert.equal(fontSize.min, 8);
+    assert.equal(fontSize.max, 72);
+    assert.equal(fontSize.workspaceAllowed, true);
+    const colorTheme = all.definitions[5];
+    assert.equal(colorTheme.scope, "user");
+    assert.equal(colorTheme.workspaceAllowed, false);
+    assert.equal(colorTheme.maxLength, 256);
+    assert.equal(typeof colorTheme.pattern, "string");
+    const editor = await invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.editor");
+    assert.equal(editor.total, 5);
+    assert.equal(editor.definitions.length, 2);
+    assert.equal(editor.truncated, true);
+    const userScope = await invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.userScope");
+    assert.deepEqual(userScope.definitions.map((item) => item.key), [
+      "workbench.colorTheme",
+      "workbench.iconTheme",
+    ]);
+    const wordWrap = await invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.one");
+    assert.equal(wordWrap.type, "enum");
+    assert.deepEqual(wordWrap.values, ["off", "on"]);
+    assert.equal(wordWrap.default, "off");
+    assert.equal(
+      await invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "key", "title", "description", "category", "type", "default",
+      "min", "max", "maxLength", "values", "pattern", "scope",
+      "workspaceAllowed",
+    ]);
+    assert.deepEqual(format.types.map((item) => item.id), [
+      "number", "string", "boolean", "enum",
+    ]);
+    assert.deepEqual(format.scopes.map((item) => item.id), ["both", "user"]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "editor", "workbench",
+    ]);
+    assert.equal(format.maxDefinitionsReturned, 100);
+    assert.deepEqual(
+      await invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.counts"),
+      {
+        total: 7,
+        byType: { number: 2, string: 3, boolean: 1, enum: 1 },
+        byScope: { both: 5, user: 2 },
+        byCategory: { editor: 5, workbench: 2 },
+      },
+    );
+    await assert.rejects(invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.badScope"), /範囲が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.badType"), /型が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "settinginfo-ext", "settinginfo.badKey"), /キーが不正/);
+  } finally {
+    stopExtension("user", "settinginfo-ext");
+  }
+});
+
+test("setting definition info is capability gated separately from settings", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nosettinginfo-ext", version: "1.0.0", apiVersion: "^1.26.0", main: "main.js",
+    contributes: { commands: [
+      { command: "nosettinginfo.all", title: "All" },
+      { command: "nosettinginfo.one", title: "One" },
+      { command: "nosettinginfo.ok", title: "OK" },
+    ] },
+    capabilities: ["commands", "workbench.settings"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("nosettinginfo.all", async () => touwa.settings.getDefinitions());
+      touwa.commands.registerCommand("nosettinginfo.one", async () => touwa.settings.getDefinition("editor.fontSize"));
+      touwa.commands.registerCommand("nosettinginfo.ok", async () => "ok");
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.33.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 109, onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "nosettinginfo-ext", "nosettinginfo.all"), /workbench\.settingDefinitions/);
+    await assert.rejects(invokeExtensionCommand("user", "nosettinginfo-ext", "nosettinginfo.one"), /workbench\.settingDefinitions/);
+    assert.equal(await invokeExtensionCommand("user", "nosettinginfo-ext", "nosettinginfo.ok"), "ok");
+  } finally {
+    stopExtension("user", "nosettinginfo-ext");
   }
 });

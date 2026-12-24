@@ -15,6 +15,8 @@ export type SettingValue = boolean | number | string;
 
 export type SettingDef = {
   key: string;
+  title: string;
+  description: string;
   type: "number" | "string" | "boolean" | "enum";
   default: SettingValue;
   min?: number;
@@ -28,6 +30,8 @@ export type SettingDef = {
 export const SETTING_DEFS: SettingDef[] = [
   {
     key: "editor.fontSize",
+    title: "フォントサイズ",
+    description: "エディタ本文の文字サイズ（ピクセル）。",
     type: "number",
     default: 14,
     min: 8,
@@ -36,6 +40,8 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   {
     key: "editor.fontFamily",
+    title: "フォントファミリー",
+    description: "エディタ本文のフォント指定。空文字は既定のフォント。",
     type: "string",
     default: "",
     maxLength: 200,
@@ -43,6 +49,8 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   {
     key: "editor.tabSize",
+    title: "タブ幅",
+    description: "タブ1つ分の表示幅（文字数）。",
     type: "number",
     default: 2,
     min: 1,
@@ -51,6 +59,8 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   {
     key: "editor.wordWrap",
+    title: "折り返し",
+    description: "長い行を画面幅で折り返すか（on / off）。",
     type: "enum",
     default: "off",
     values: ["off", "on"],
@@ -58,12 +68,16 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   {
     key: "editor.minimap.enabled",
+    title: "ミニマップ",
+    description: "エディタ右端のミニマップを表示するか。",
     type: "boolean",
     default: false,
     scope: "both",
   },
   {
     key: "workbench.colorTheme",
+    title: "カラーテーマ",
+    description: "画面とエディタの配色テーマ。ユーザー設定でのみ指定できる。",
     type: "string",
     default: DEFAULT_COLOR_THEME_ID,
     maxLength: 256,
@@ -73,6 +87,8 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   {
     key: "workbench.iconTheme",
+    title: "ファイルアイコンテーマ",
+    description: "エクスプローラーのファイルアイコンのテーマ。ユーザー設定でのみ指定できる。",
     type: "string",
     default: DEFAULT_ICON_THEME_ID,
     maxLength: 256,

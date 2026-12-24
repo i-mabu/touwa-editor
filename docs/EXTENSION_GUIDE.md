@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.25.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.26.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -87,6 +87,7 @@ extensions/
 - `workbench.snippets` 権限（拡張API 1.24.0）では `await touwa.snippets.getAll()` で登録済みスニペットの一覧（対象言語で絞り込み可、最大100件）を、`await touwa.snippets.getFormat()` で登録形式と上限を、`await touwa.snippets.getCounts()` で対象言語別の件数集計を取得できます。本文は返らず、文字数とタブストップの有無だけが分かります
 - `workbench.colorThemes` 権限（拡張API 1.25.0）では `await touwa.themes.getColorThemes()` で組み込みと登録済みのカラーテーマ一覧（最大100件）を、`await touwa.themes.getColorTheme("touwa-dark")` で1件の詳細を、`await touwa.themes.getColorThemeFormat()` で登録形式と許可色キーを、`await touwa.themes.getCurrentColorTheme()` で現在選択中のテーマを取得できます。選択変更はできません
 - `workbench.iconThemes` 権限（拡張API 1.25.0）では `await touwa.icons.getIconThemes()` で組み込みと登録済みのファイルアイコンテーマ一覧（最大100件）を、`await touwa.icons.getIconTheme("touwa-default")` で1件の詳細を、`await touwa.icons.getIconThemeFormat()` で登録形式と上限を、`await touwa.icons.getCurrentIconTheme()` で現在選択中のテーマを取得できます。選択変更はできません
+- `workbench.settingDefinitions` 権限（拡張API 1.26.0）では `await touwa.settings.getDefinitions()` で設定項目の定義一覧（型・既定値・説明・制約、最大100件）を、`await touwa.settings.getDefinition("editor.fontSize")` で1件の定義を、`await touwa.settings.getDefinitionFormat()` で定義形式を取得できます。現在値は含まれず、変更もできません（現在値の参照は `workbench.settings` 権限）
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

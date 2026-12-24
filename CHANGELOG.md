@@ -2,6 +2,18 @@
 
 このプロジェクトの変更履歴です。書式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に沿い、バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.33.0] - 2026-12-24
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.26.0`）: `workbench.settingDefinitions` 権限に対応する設定項目の定義情報APIを追加。`touwa.settings.getDefinitions(options?)` は設定項目7件の定義一覧 `{ definitions, truncated, total }`（各項目は `{ key, title, description, category, type, default, min, max, maxLength, values, pattern, scope, workspaceAllowed }`、分類・範囲・型で絞り込み可）を返し、`touwa.settings.getDefinition(key)` / `getDefinitionFormat()` / `getDefinitionCounts()` はキーで1件（未知のキーは `null`）・定義形式（項目説明・型・範囲・分類の説明と上限）・型／範囲／分類別の件数集計を返す
+
+### Changed
+
+- 設定項目の表示名と説明を設定スキーマ（`src/main/settings/settings-schema.ts`）へ集約し、定義形式の情報は `src/shared/setting-info.ts` が正本になった。参照のみで、現在値の変更はできず、定義情報に現在値は含めない。`workbench.settings` 権限（現在値の参照）とは分離した権限ゲートにした
+- 上限: 一覧は最大100件、キーは128文字、操作は拡張ごとに10秒100回まで（ワークベンチ操作と共通）。権限は計46個
+- 既定無効・明示的有効化、子プロセス＋vm隔離、fail-closed、権限の二重検証、contextIsolation / sandbox、`shell: false` のセキュリティ方針は変更なし
+
 ## [1.32.0] - 2026-12-24
 
 ### Added
