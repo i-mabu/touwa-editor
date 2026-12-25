@@ -13,6 +13,10 @@
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
+import {
+  DEBUG_ADAPTER_DETECTION_DEFAULT_PATHEXT,
+  DEBUG_ADAPTER_DETECTION_LIMIT_LIMITS,
+} from "../../shared/debug-adapter-detection-limit-info.ts";
 import type { DebugAdapterDef } from "./debug-config.ts";
 
 export type KnownAdapterCandidate = {
@@ -111,7 +115,7 @@ export async function commandOnPath(
   const directories = pathValue.split(path.delimiter).filter(Boolean);
   const extensions =
     platform === "win32"
-      ? (env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM")
+      ? (env.PATHEXT ?? DEBUG_ADAPTER_DETECTION_DEFAULT_PATHEXT)
           .split(";")
           .filter(Boolean)
           .map((ext) => ext.toLowerCase())
@@ -135,7 +139,8 @@ export async function commandOnPath(
 
 // 💡 既定の検出結果は短時間だけ再利用する。一覧表示のたびに
 // 💡 PATH 全体を走査しないためのもので、環境変化は数秒で追随する。
-const DETECTION_CACHE_MS = 5_000;
+const DETECTION_CACHE_MS =
+  DEBUG_ADAPTER_DETECTION_LIMIT_LIMITS.detectionCacheMs;
 let detectionCache: {
   at: number;
   statuses: DebugAdapterStatus[];

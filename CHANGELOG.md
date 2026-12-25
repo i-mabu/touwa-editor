@@ -8,6 +8,16 @@
 
 - 依存関係の安定化（#115）。CI にロック済み依存の監査（`npm audit --audit-level=high`）を追加し、Dependabot を週次化して minor/patch を生態系ごとにグループ化した（major は個別 PR のまま）。更新・戻し手順を CONTRIBUTING（英日）に明記。ロック内容とバージョン表記は不変
 
+## [1.114.0] - 2026-12-25
+
+### 追加
+
+- 拡張APIのさらなる拡大（拡張API `1.106.0`）: `workbench.debugAdapterDetectionLimitInfo` 権限に対応するデバッグアダプタ検出制限の情報の追随APIを追加（#128）。既存の情報APIと制限情報APIを棚卸しし、未整備だった既知アダプタの検出まわりを新権限・名前空間で補う判断とし、デバッグ実行制限の情報の参照（`workbench.debugExecutionLimitInfo`）・実行構成制限の情報の参照（`workbench.runConfigurationLimitInfo`）とは分離した。workbench は各領域の制限情報で既に覆われているため選ばなかった。`touwa.debugAdapterDetectionLimitInfo.getAll(options?)` は拡張のデバッグアダプタ検出制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.debugAdapterDetectionLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.debugAdapterDetectionLimitInfo.getSelf()` はこの拡張自身のデバッグアダプタ検出参照可否・件数・上限を返す。規則はカタログ件数・方式・対応拡張子の件数、PATH確認の形式・候補の選び方・キャッシュ時間、拡張子による対応付けと自動・手動の振り分け、候補コマンド・引数・起動設定の件数と形式、この情報の参照頻度・一覧とIDの入力検証・自身の件数の参照、権限ごとの分離と参照のみで、パス・本文・設定値・秘密情報や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは126件
+
+### 変更
+
+- デバッグアダプタ検出制限まわりの上限を `src/shared/debug-adapter-detection-limit-info.ts` へ集約し、検出キャッシュ時間・Windowsの既定の実行ファイル拡張子もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.114.0`・拡張API `~1.106.0` へ追随
+
 ## [1.113.0] - 2026-12-25
 
 ### 追加
