@@ -10,6 +10,16 @@
 - Releaseワークフローの失敗修正: 上記の `tar` 8系固定が、ストリーム展開APIの変更により `node-gyp` 12系のNodeヘッダ展開（`extract needs input or file`）と非互換で、`npm ci` 中の `node-pty` ビルドが失敗していた。`overrides` を `node-gyp` 自体の13系固定（`tar` 8系へ正式対応）へ差し替え、ワークフローのNodeを22.24.0へ更新。旧タグへの手動実行（workflow_dispatch）時は、チェックアウト後に同じ固定を当てるステップを追加し、既存リリースへのインストーラー・AppImage添付を補完できるようにした。脆弱性はOSV照会で0件を維持
 - CI・互換性まわりの抜け穴修正: CIをWindows＋Ubuntuマトリクス化し失敗時の診断注釈・ログartifact・ビルド成果物検証（verify-dist）を追加、定期CIにNode 24を追加、lockfile更新PRは作成前に検証を実行、リリースはタグ形式・版一致の事前検証と添付物欠落検知（fail_on_unmatched_files＋最終確認ジョブ）・チェックサムのLF統一を実施。設定ファイルは未知キー・不正値をキー単位で読み飛ばして警告し書き込み時に保持（前方互換）、BOM付きJSONを設定・マニフェスト・タスク・デバッグ・拡張保存・有効化保存で受理。拡張のバージョン範囲は部分版（`^1`、`>=1.2` 等）・演算子の空白・`v`接頭辞・`!=`・プレリリース版を受理し、`apiVersion`未指定の従来形式は拡張API 2.0以降で互換なし、権限の追加版より古い版を許す宣言には警告を表示。マニフェストの重複宣言を排除しpublisher形式とcapabilities型を検証、不正な互換宣言は一覧から消さず互換なしで表示。非UTF-8ファイルは置換文字で開かず明示エラー（UTF-16 BOMは読み取り）、検索のCRLF行末・`.GIT`保護・除外フォルダーの大小文字を是正。タスク／デバッグ構成の取得失敗時に前回一覧を保持し、拡張の並行起動・設定と有効化保存の並行書き込みを直列化、有効化保存は原子化＋バックアップ復旧。パッケージ版LSPはasarUnpack＋同梱実行ファイルで起動。tsconfigに`erasableSyntaxOnly`を追加し、ドキュメントの拡張API版表記を現行版へ是正
 
+## [1.81.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.74.0`）: `workbench.terminalLimitInfo` 権限に対応するターミナル制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索・言語機能・診断・タスク実行・デバッグ実行の制限情報）で次に来るターミナル側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、ターミナルの情報（`workbench.terminalInfo`）とは分離した。`touwa.terminalLimitInfo.getAll(options?)` は拡張のターミナル制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.terminalLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.terminalLimitInfo.getSelf()` はこの拡張自身のターミナルの作成・参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseTerminalInfo, canUseTerminalLimitInfo, ruleCount, categoryCount, canCreateTerminal, canReadTerminals, terminalCount, ptyCount, pipeCount, terminalsPerExtension, sendTextChars, killGraceMs, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則はターミナルの作成件数上限・名前の上限・ワークスペースと作業場所、アプリが選ぶシェル・pty と pipe の実行形・指定できない項目、送信文字列の上限・改行の付与・書き込み量の上限、出力の記録上限・状態参照の上限、破棄できる範囲・終了の扱いと猶予・ターミナルの大きさ、所有の分離・権限ごとの分離と参照のみで、出力・入力や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは94件
+
+### Changed
+
+- ターミナル制限まわりの上限（ターミナルまわりの規則・分類・作成とシェルと入力と出力と終了・破棄と分離の件数・ターミナルと状態参照とログの件数・名前と送信文字列と書き込みとIDとシェル名とログの文字数・列数と行数の既定と上限・終了猶予の時間・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/terminal-limit-info.ts` へ集約し、ターミナル・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。ターミナルの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.81.0`・拡張API `~1.74.0` / `1.74.x` へ追随
+
 ## [1.80.0] - 2026-12-25
 
 ### Added

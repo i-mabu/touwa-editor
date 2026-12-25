@@ -412,6 +412,15 @@ import {
   type TerminalRuleInfo,
 } from "../../shared/terminal-info.ts";
 import {
+  TERMINAL_LIMIT_CATEGORY_VALUES,
+  TERMINAL_LIMIT_LIMITS,
+  TERMINAL_LIMIT_RULES,
+  TERMINAL_LIMIT_RULE_FIELDS,
+  terminalLimitRuleForId,
+  type TerminalLimitCategoryId,
+  type TerminalLimitRuleInfo,
+} from "../../shared/terminal-limit-info.ts";
+import {
   OUTPUT_CATEGORY_VALUES,
   OUTPUT_RULES,
   OUTPUT_RULE_FIELDS,
@@ -3701,6 +3710,56 @@ export type ExtensionDebugExecutionLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 ターミナル制限まわりの規則の一覧。 */
+export type ExtensionTerminalLimitRuleListResult = {
+  rules: TerminalLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ターミナル制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionTerminalLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: TerminalLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 ターミナル制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionTerminalLimitCounts = {
+  total: number;
+  byCategory: Record<TerminalLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のターミナルの作成・参照可否と件数・上限・宣言・
+ * 💡 登録の件数。出力・入力・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionTerminalLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseTerminalInfo: boolean;
+  canUseTerminalLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canCreateTerminal: boolean;
+  canReadTerminals: boolean;
+  terminalCount: number;
+  ptyCount: number;
+  pipeCount: number;
+  terminalsPerExtension: number;
+  sendTextChars: number;
+  killGraceMs: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -4224,8 +4283,10 @@ const MAX_DEBUG_EXECUTION_RULES_RETURNED =
 const MAX_DEBUG_EXECUTION_RULE_ID_CHARS =
   DEBUG_EXECUTION_LIMIT_LIMITS.ruleIdChars;
 const MAX_DEBUG_EXECUTION_TEXT_CHARS = 512;
-const MAX_TERMINAL_RULES_RETURNED = 100;
-const MAX_TERMINAL_RULE_ID_CHARS = 64;
+const MAX_TERMINAL_RULES_RETURNED =
+  TERMINAL_LIMIT_LIMITS.rulesReturned;
+const MAX_TERMINAL_RULE_ID_CHARS =
+  TERMINAL_LIMIT_LIMITS.ruleIdChars;
 const MAX_TERMINAL_RULE_TEXT_CHARS = 512;
 const MAX_OUTPUT_RULES_RETURNED = 100;
 const MAX_OUTPUT_RULE_ID_CHARS = 64;
@@ -4340,6 +4401,11 @@ const MAX_DEBUG_EXECUTION_LIMIT_RULES_RETURNED =
 const MAX_DEBUG_EXECUTION_LIMIT_RULE_ID_CHARS =
   DEBUG_EXECUTION_LIMIT_LIMITS.ruleIdChars;
 const MAX_DEBUG_EXECUTION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_TERMINAL_LIMIT_RULES_RETURNED =
+  TERMINAL_LIMIT_LIMITS.rulesReturned;
+const MAX_TERMINAL_LIMIT_RULE_ID_CHARS =
+  TERMINAL_LIMIT_LIMITS.ruleIdChars;
+const MAX_TERMINAL_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -17449,6 +17515,193 @@ function getDebugExecutionLimitSelf(
   };
 }
 
+/** 💡 ターミナル制限まわりの規則を公開用に整える。 */
+function asTerminalLimitRuleInfo(
+  rule: TerminalLimitRuleInfo,
+): TerminalLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_TERMINAL_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_TERMINAL_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 ターミナル制限まわりの規則の一覧上限を検証する。 */
+function terminalLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_TERMINAL_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_TERMINAL_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `ターミナル制限まわりの規則の上限は1〜${MAX_TERMINAL_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 ターミナル制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getTerminalLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionTerminalLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.terminalLimitInfo",
+  );
+  const maxResults = terminalLimitRuleListLimit(args.maxResults);
+  let category: TerminalLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = TERMINAL_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as TerminalLimitCategoryId)
+    ) {
+      throw new Error("ターミナル制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as TerminalLimitCategoryId;
+  }
+  const filtered = TERMINAL_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asTerminalLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでターミナル制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getTerminalLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): TerminalLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.terminalLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_TERMINAL_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("ターミナル制限まわりの規則のIDが不正です。");
+  }
+  const rule = terminalLimitRuleForId(id.trim());
+  return rule === null ? null : asTerminalLimitRuleInfo(rule);
+}
+
+/** 💡 ターミナル制限まわりの形式と上限を返す。 */
+function getTerminalLimitFormat(
+  entry: RunningExtension,
+): ExtensionTerminalLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.terminalLimitInfo",
+  );
+  return {
+    fields: TERMINAL_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: TERMINAL_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_TERMINAL_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_TERMINAL_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 ターミナル制限まわりの規則の件数を分類で集計する。 */
+function getTerminalLimitCounts(
+  entry: RunningExtension,
+): ExtensionTerminalLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.terminalLimitInfo",
+  );
+  const counts: ExtensionTerminalLimitCounts = {
+    total: TERMINAL_LIMIT_RULES.length,
+    byCategory: {
+      creation: 0, shell: 0, input: 0,
+      output: 0, lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of TERMINAL_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のターミナルの作成・参照可否と件数・上限・宣言・
+ * 💡 登録の件数を返す。出力・入力・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getTerminalLimitSelf(
+  entry: RunningExtension,
+): ExtensionTerminalLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.terminalLimitInfo",
+  );
+  const terminals = [...entry.terminals.values()];
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseTerminalInfo: entry.info.capabilities.includes(
+      "workbench.terminalInfo",
+    ),
+    canUseTerminalLimitInfo: entry.info.capabilities.includes(
+      "workbench.terminalLimitInfo",
+    ),
+    ruleCount: TERMINAL_LIMIT_LIMITS.ruleCount,
+    categoryCount: TERMINAL_LIMIT_LIMITS.categoryCount,
+    canCreateTerminal: entry.info.capabilities.includes("terminal.create"),
+    canReadTerminals: entry.info.capabilities.includes("workbench.terminals"),
+    terminalCount: terminals.length,
+    ptyCount: terminals.filter((terminal) => terminal.mode === "pty").length,
+    pipeCount: terminals.filter((terminal) => terminal.mode === "pipe")
+      .length,
+    terminalsPerExtension:
+      TERMINAL_LIMIT_LIMITS.terminalsPerExtension,
+    sendTextChars: TERMINAL_LIMIT_LIMITS.sendTextChars,
+    killGraceMs: TERMINAL_LIMIT_LIMITS.killGraceMs,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -19572,6 +19825,21 @@ async function handleApiCall(
     }
     case "workbench.getDebugExecutionLimitSelf": {
       return getDebugExecutionLimitSelf(entry);
+    }
+    case "workbench.getTerminalLimitRules": {
+      return getTerminalLimitRules(entry, args);
+    }
+    case "workbench.getTerminalLimitRule": {
+      return getTerminalLimitRule(entry, args);
+    }
+    case "workbench.getTerminalLimitFormat": {
+      return getTerminalLimitFormat(entry);
+    }
+    case "workbench.getTerminalLimitCounts": {
+      return getTerminalLimitCounts(entry);
+    }
+    case "workbench.getTerminalLimitSelf": {
+      return getTerminalLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
