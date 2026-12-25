@@ -8,6 +8,7 @@
 // handed to mutations are re-validated against the workspace
 // boundary in Main and always passed after `--`.
 
+import { GIT_OPERATION_LIMIT_LIMITS } from "../../shared/git-operation-limit-info.ts";
 import { runProcess } from "../process/process-runner.ts";
 import { assertWorkspacePath } from "../workspace/path-security.ts";
 
@@ -38,11 +39,13 @@ export type GitCommit = {
 };
 
 const GIT_BASE_ARGS = ["--no-optional-locks", "-c", "core.quotepath=false"];
-const DEFAULT_LOG_LIMIT = 30;
-const MAX_LOG_LIMIT = 100;
-const MAX_MUTATION_PATHS = 200;
-const MAX_STATUS_ENTRIES = 2000;
-const SYNC_TIMEOUT_MS = 60_000;
+const DEFAULT_LOG_LIMIT = GIT_OPERATION_LIMIT_LIMITS.logDefault;
+const MAX_LOG_LIMIT = GIT_OPERATION_LIMIT_LIMITS.logMax;
+const MAX_MUTATION_PATHS = GIT_OPERATION_LIMIT_LIMITS.mutationPaths;
+const MAX_STATUS_ENTRIES = GIT_OPERATION_LIMIT_LIMITS.statusEntries;
+const SYNC_TIMEOUT_MS = GIT_OPERATION_LIMIT_LIMITS.syncTimeoutMs;
+const MAX_COMMIT_MESSAGE_CHARS =
+  GIT_OPERATION_LIMIT_LIMITS.commitMessageChars;
 
 async function runGit(
   root: string,
@@ -287,7 +290,7 @@ export async function commitChanges(
   if (typeof message !== "string" || message.trim().length === 0) {
     throw new Error("A commit message is required.");
   }
-  if (message.length > 4000) {
+  if (message.length > MAX_COMMIT_MESSAGE_CHARS) {
     throw new Error("Commit message is too long.");
   }
   return mutate(root, ["commit", "-m", message], "git commit failed");
