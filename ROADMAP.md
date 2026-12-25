@@ -105,7 +105,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.debugExecutionLimitInfo` 権限の拡張のデバッグ実行制限まわりの規則と自身の開始・提供・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.73.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.terminalLimitInfo` 権限の拡張のターミナル制限まわりの規則と自身の作成・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.74.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.outputLimitInfo` 権限の拡張の出力制限まわりの規則と自身の書き込み・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.75.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.75.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.notificationLimitInfo` 権限の拡張の通知制限まわりの規則と自身の表示・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.76.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.76.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

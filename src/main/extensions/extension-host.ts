@@ -2713,6 +2713,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getOutputLimitSelf", {});
       },
     }),
+    notificationLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.notificationLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getNotificationLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.notificationLimitInfo");
+        return callApi("workbench.getNotificationLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.notificationLimitInfo");
+        return callApi("workbench.getNotificationLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.notificationLimitInfo");
+        return callApi("workbench.getNotificationLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.notificationLimitInfo");
+        return callApi("workbench.getNotificationLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

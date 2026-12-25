@@ -446,6 +446,15 @@ import {
   type NotificationRuleInfo,
 } from "../../shared/notification-info.ts";
 import {
+  NOTIFICATION_LIMIT_CATEGORY_VALUES,
+  NOTIFICATION_LIMIT_LIMITS,
+  NOTIFICATION_LIMIT_RULES,
+  NOTIFICATION_LIMIT_RULE_FIELDS,
+  notificationLimitRuleForId,
+  type NotificationLimitCategoryId,
+  type NotificationLimitRuleInfo,
+} from "../../shared/notification-limit-info.ts";
+import {
   PROGRESS_CATEGORY_VALUES,
   PROGRESS_RULES,
   PROGRESS_RULE_FIELDS,
@@ -3819,6 +3828,56 @@ export type ExtensionOutputLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 通知制限まわりの規則の一覧。 */
+export type ExtensionNotificationLimitRuleListResult = {
+  rules: NotificationLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 通知制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionNotificationLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: NotificationLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 通知制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionNotificationLimitCounts = {
+  total: number;
+  byCategory: Record<NotificationLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の通知の表示・参照可否と件数・上限・宣言・
+ * 💡 登録の件数。本文・ボタン表示名・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionNotificationLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseNotificationInfo: boolean;
+  canUseNotificationLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canNotify: boolean;
+  pendingCount: number;
+  pendingActionCount: number;
+  messageChars: number;
+  actions: number;
+  actionTitleChars: number;
+  pendingPerExtension: number;
+  timeoutMs: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -4352,8 +4411,15 @@ const MAX_OUTPUT_RULES_RETURNED =
 const MAX_OUTPUT_RULE_ID_CHARS =
   OUTPUT_LIMIT_LIMITS.ruleIdChars;
 const MAX_OUTPUT_RULE_TEXT_CHARS = 512;
-const MAX_NOTIFICATION_RULES_RETURNED = 100;
-const MAX_NOTIFICATION_RULE_ID_CHARS = 64;
+const MAX_NOTIFICATION_LIMIT_RULES_RETURNED =
+  NOTIFICATION_LIMIT_LIMITS.rulesReturned;
+const MAX_NOTIFICATION_LIMIT_RULE_ID_CHARS =
+  NOTIFICATION_LIMIT_LIMITS.ruleIdChars;
+const MAX_NOTIFICATION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_NOTIFICATION_RULES_RETURNED =
+  NOTIFICATION_LIMIT_LIMITS.rulesReturned;
+const MAX_NOTIFICATION_RULE_ID_CHARS =
+  NOTIFICATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_NOTIFICATION_RULE_TEXT_CHARS = 512;
 const MAX_PROGRESS_RULES_RETURNED = 100;
 const MAX_PROGRESS_RULE_ID_CHARS = 64;
@@ -17957,6 +18023,195 @@ function getOutputLimitSelf(
   };
 }
 
+/** 💡 通知制限まわりの規則を公開用に整える。 */
+function asNotificationLimitRuleInfo(
+  rule: NotificationLimitRuleInfo,
+): NotificationLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_NOTIFICATION_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_NOTIFICATION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 通知制限まわりの規則の一覧上限を検証する。 */
+function notificationLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_NOTIFICATION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_NOTIFICATION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `通知制限まわりの規則の上限は1〜${MAX_NOTIFICATION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 通知制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getNotificationLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionNotificationLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.notificationLimitInfo",
+  );
+  const maxResults = notificationLimitRuleListLimit(args.maxResults);
+  let category: NotificationLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = NOTIFICATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as NotificationLimitCategoryId)
+    ) {
+      throw new Error("通知制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as NotificationLimitCategoryId;
+  }
+  const filtered = NOTIFICATION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asNotificationLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで通知制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getNotificationLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): NotificationLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.notificationLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_NOTIFICATION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("通知制限まわりの規則のIDが不正です。");
+  }
+  const rule = notificationLimitRuleForId(id.trim());
+  return rule === null ? null : asNotificationLimitRuleInfo(rule);
+}
+
+/** 💡 通知制限まわりの形式と上限を返す。 */
+function getNotificationLimitFormat(
+  entry: RunningExtension,
+): ExtensionNotificationLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.notificationLimitInfo",
+  );
+  return {
+    fields: NOTIFICATION_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: NOTIFICATION_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_NOTIFICATION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_NOTIFICATION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 通知制限まわりの規則の件数を分類で集計する。 */
+function getNotificationLimitCounts(
+  entry: RunningExtension,
+): ExtensionNotificationLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.notificationLimitInfo",
+  );
+  const counts: ExtensionNotificationLimitCounts = {
+    total: NOTIFICATION_LIMIT_RULES.length,
+    byCategory: {
+      message: 0, actions: 0, pending: 0,
+      delivery: 0, lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of NOTIFICATION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の通知の表示・参照可否と件数・上限・宣言・
+ * 💡 登録の件数を返す。本文・ボタン表示名・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getNotificationLimitSelf(
+  entry: RunningExtension,
+): ExtensionNotificationLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.notificationLimitInfo",
+  );
+  const pending = [...entry.pendingNotifications.values()];
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseNotificationInfo: entry.info.capabilities.includes(
+      "workbench.notificationInfo",
+    ),
+    canUseNotificationLimitInfo: entry.info.capabilities.includes(
+      "workbench.notificationLimitInfo",
+    ),
+    ruleCount: NOTIFICATION_LIMIT_LIMITS.ruleCount,
+    categoryCount: NOTIFICATION_LIMIT_LIMITS.categoryCount,
+    canNotify: entry.info.capabilities.includes("notifications"),
+    pendingCount: pending.length,
+    pendingActionCount: pending.reduce(
+      (total, item) => total + item.actions.length,
+      0,
+    ),
+    messageChars: NOTIFICATION_LIMIT_LIMITS.messageChars,
+    actions: NOTIFICATION_LIMIT_LIMITS.actions,
+    actionTitleChars: NOTIFICATION_LIMIT_LIMITS.actionTitleChars,
+    pendingPerExtension:
+      NOTIFICATION_LIMIT_LIMITS.pendingPerExtension,
+    timeoutMs: NOTIFICATION_LIMIT_LIMITS.timeoutMs,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -20110,6 +20365,21 @@ async function handleApiCall(
     }
     case "workbench.getOutputLimitSelf": {
       return getOutputLimitSelf(entry);
+    }
+    case "workbench.getNotificationLimitRules": {
+      return getNotificationLimitRules(entry, args);
+    }
+    case "workbench.getNotificationLimitRule": {
+      return getNotificationLimitRule(entry, args);
+    }
+    case "workbench.getNotificationLimitFormat": {
+      return getNotificationLimitFormat(entry);
+    }
+    case "workbench.getNotificationLimitCounts": {
+      return getNotificationLimitCounts(entry);
+    }
+    case "workbench.getNotificationLimitSelf": {
+      return getNotificationLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
