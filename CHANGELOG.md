@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.96.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.89.0`）: `workbench.displayLimitInfo` 権限に対応する表示制限の情報の追随APIを追加。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だった表示系を新権限・名前空間で補う判断とし、表示の情報（`workbench.displayInfo`）とは分離した。`touwa.displayLimitInfo.getAll(options?)` は拡張の表示制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.displayLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.displayLimitInfo.getSelf()` はこの拡張自身の表示の参照可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseDisplayInfo, canUseDisplayLimitInfo, ruleCount, categoryCount, surfaceCount, canUseNotifications, canUseOutput, canUseStatusBar, canUseQuickPick, canUseInputBox, canUseProgress, canUseTreeView, canUseWebview, pendingNotificationCount, pendingNotificationRemaining, outputChannelCount, outputChannelRemaining, statusBarItemCount, statusBarItemRemaining, pendingQuickPickCount, pendingInputBoxCount, progressItemCount, progressItemRemaining, treeViewCount, treeViewRemaining, webviewPanelCount, webviewPanelRemaining, notificationMessageChars, notificationActions, notificationActionTitleChars, pendingNotificationsPerExtension, notificationTimeoutMs, outputChannelsPerExtension, outputNameChars, outputAppendChars, outputRetainedChars, statusBarItemsPerExtension, statusBarTextChars, statusBarTooltipChars, quickPickItems, quickPickLabelChars, quickPickDescriptionChars, quickPickDetailChars, quickPickPlaceHolderChars, quickPickValueChars, quickPickTimeoutMs, inputBoxPromptChars, inputBoxPlaceHolderChars, inputBoxInitialValueChars, inputBoxResultChars, inputBoxTimeoutMs, progressItemsPerExtension, progressTitleChars, progressMessageChars, treeViewsPerExtension, treeTitleChars, treeItems, treeDepth, treeLabelChars, treeDescriptionChars, treeTooltipChars, treeCommandArgs, treeCommandArgChars, webviewPanelsPerExtension, webviewTitleChars, webviewHtmlChars, webviewMessageChars, webviewMessageDepth, webviewMessageKeys, webviewMessagesPerWindow, webviewMessageWindowMs, registeredCommandCount, capabilityCount }` を返す。規則は通知の本文とボタン・同時表示と期限、出力チャンネルと本文、ツリービューと項目、Webview パネルとメッセージ、ステータスバー項目、クイックピック候補と応答待ち、入力ボックスの文字と応答待ち、進捗表示の上限、無効化・終了時の片付け、権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、表示本文・候補・入力値や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは109件
+
+### Changed
+
+- 表示制限まわりの上限（通知・出力・ツリービュー・Webview・ステータスバー・クイックピック・入力ボックス・進捗・終了・片付け・分離の規則と分類と表示系の件数・各表示系の件数と文字数と時間と深さ・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/display-limit-info.ts` へ集約し、表示系・ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。表示の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.96.0`・拡張API `~1.89.0` / `1.89.x` へ追随
+
 ## [1.95.0] - 2026-12-25
 
 ### Added

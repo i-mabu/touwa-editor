@@ -195,6 +195,15 @@ import {
   type ThemeIconLimitRuleInfo,
 } from "../../shared/theme-icon-limit-info.ts";
 import {
+  DISPLAY_LIMIT_CATEGORY_VALUES,
+  DISPLAY_LIMIT_LIMITS,
+  DISPLAY_LIMIT_RULES,
+  DISPLAY_LIMIT_RULE_FIELDS,
+  displayLimitRuleForId,
+  type DisplayLimitCategoryId,
+  type DisplayLimitRuleInfo,
+} from "../../shared/display-limit-info.ts";
+import {
   WORKBENCH_OPERATION_CATEGORY_VALUES,
   WORKBENCH_OPERATION_LIMITS,
   WORKBENCH_OPERATION_RULES,
@@ -3485,6 +3494,116 @@ export type ExtensionThemeIconLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 表示制限まわりの規則の一覧。 */
+export type ExtensionDisplayLimitRuleListResult = {
+  rules: DisplayLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 表示制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionDisplayLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: DisplayLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 表示制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionDisplayLimitCounts = {
+  total: number;
+  byCategory: Record<DisplayLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の表示の参照可否と件数・上限。
+ * 💡 表示本文・候補・入力値・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionDisplayLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseDisplayInfo: boolean;
+  canUseDisplayLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  surfaceCount: number;
+  canUseNotifications: boolean;
+  canUseOutput: boolean;
+  canUseStatusBar: boolean;
+  canUseQuickPick: boolean;
+  canUseInputBox: boolean;
+  canUseProgress: boolean;
+  canUseTreeView: boolean;
+  canUseWebview: boolean;
+  pendingNotificationCount: number;
+  pendingNotificationRemaining: number;
+  outputChannelCount: number;
+  outputChannelRemaining: number;
+  statusBarItemCount: number;
+  statusBarItemRemaining: number;
+  pendingQuickPickCount: number;
+  pendingInputBoxCount: number;
+  progressItemCount: number;
+  progressItemRemaining: number;
+  treeViewCount: number;
+  treeViewRemaining: number;
+  webviewPanelCount: number;
+  webviewPanelRemaining: number;
+  notificationMessageChars: number;
+  notificationActions: number;
+  notificationActionTitleChars: number;
+  pendingNotificationsPerExtension: number;
+  notificationTimeoutMs: number;
+  outputChannelsPerExtension: number;
+  outputNameChars: number;
+  outputAppendChars: number;
+  outputRetainedChars: number;
+  statusBarItemsPerExtension: number;
+  statusBarTextChars: number;
+  statusBarTooltipChars: number;
+  quickPickItems: number;
+  quickPickLabelChars: number;
+  quickPickDescriptionChars: number;
+  quickPickDetailChars: number;
+  quickPickPlaceHolderChars: number;
+  quickPickValueChars: number;
+  quickPickTimeoutMs: number;
+  inputBoxPromptChars: number;
+  inputBoxPlaceHolderChars: number;
+  inputBoxInitialValueChars: number;
+  inputBoxResultChars: number;
+  inputBoxTimeoutMs: number;
+  progressItemsPerExtension: number;
+  progressTitleChars: number;
+  progressMessageChars: number;
+  treeViewsPerExtension: number;
+  treeTitleChars: number;
+  treeItems: number;
+  treeDepth: number;
+  treeLabelChars: number;
+  treeDescriptionChars: number;
+  treeTooltipChars: number;
+  treeCommandArgs: number;
+  treeCommandArgChars: number;
+  webviewPanelsPerExtension: number;
+  webviewTitleChars: number;
+  webviewHtmlChars: number;
+  webviewMessageChars: number;
+  webviewMessageDepth: number;
+  webviewMessageKeys: number;
+  webviewMessagesPerWindow: number;
+  webviewMessageWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 ワークベンチ操作制限まわりの規則の一覧。 */
 export type ExtensionWorkbenchOperationRuleListResult = {
   rules: WorkbenchOperationRuleInfo[];
@@ -5164,9 +5283,16 @@ const MAX_THEME_INFO_ID_CHARS = 256;
 const MAX_ICON_INFO_RETURNED = 100;
 const MAX_SETTING_DEFINITIONS_RETURNED = 100;
 const MAX_SETTING_DEFINITION_TEXT_CHARS = 512;
-const MAX_DISPLAY_SURFACES_RETURNED = 100;
-const MAX_DISPLAY_SURFACE_ID_CHARS = 64;
+const MAX_DISPLAY_SURFACES_RETURNED =
+  DISPLAY_LIMIT_LIMITS.rulesReturned;
+const MAX_DISPLAY_SURFACE_ID_CHARS =
+  DISPLAY_LIMIT_LIMITS.ruleIdChars;
 const MAX_DISPLAY_TEXT_CHARS = 512;
+const MAX_DISPLAY_LIMIT_RULES_RETURNED =
+  DISPLAY_LIMIT_LIMITS.rulesReturned;
+const MAX_DISPLAY_LIMIT_RULE_ID_CHARS =
+  DISPLAY_LIMIT_LIMITS.ruleIdChars;
+const MAX_DISPLAY_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_EDITOR_TAB_OPERATIONS_RETURNED = 100;
 const MAX_EDITOR_TAB_OPERATION_ID_CHARS = 64;
 const MAX_EDITOR_TAB_TEXT_CHARS = 512;
@@ -17151,6 +17277,321 @@ function getThemeIconLimitSelf(
   };
 }
 
+
+/** 💡 表示制限まわりの規則を公開用に整える。 */
+function asDisplayLimitRuleInfo(
+  rule: DisplayLimitRuleInfo,
+): DisplayLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_DISPLAY_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_DISPLAY_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 表示制限まわりの規則の一覧上限を検証する。 */
+function displayLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_DISPLAY_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_DISPLAY_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `表示制限まわりの規則の上限は1〜${MAX_DISPLAY_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 表示制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getDisplayLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionDisplayLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.displayLimitInfo",
+  );
+  const maxResults = displayLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: DisplayLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = DISPLAY_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as DisplayLimitCategoryId)
+    ) {
+      throw new Error(
+        "表示制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as DisplayLimitCategoryId;
+  }
+  const filtered = DISPLAY_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asDisplayLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで表示制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getDisplayLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): DisplayLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.displayLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_DISPLAY_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "表示制限まわりの規則のIDが不正です。");
+  }
+  const rule = displayLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asDisplayLimitRuleInfo(rule);
+}
+
+/** 💡 表示制限まわりの形式と上限を返す。 */
+function getDisplayLimitFormat(
+  entry: RunningExtension,
+): ExtensionDisplayLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.displayLimitInfo",
+  );
+  return {
+    fields: DISPLAY_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: DISPLAY_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_DISPLAY_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_DISPLAY_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 表示制限まわりの規則の件数を分類で集計する。 */
+function getDisplayLimitCounts(
+  entry: RunningExtension,
+): ExtensionDisplayLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.displayLimitInfo",
+  );
+  const counts: ExtensionDisplayLimitCounts = {
+    total: DISPLAY_LIMIT_RULES.length,
+    byCategory: {
+      message: 0, panel: 0, bar: 0,
+      modal: 0, indicator: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of DISPLAY_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の表示の参照可否と件数・上限を返す。
+ * 💡 表示本文・候補・入力値・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getDisplayLimitSelf(
+  entry: RunningExtension,
+): ExtensionDisplayLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.displayLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseDisplayInfo: entry.info.capabilities.includes(
+      "workbench.displayInfo",
+    ),
+    canUseDisplayLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.displayLimitInfo",
+      ),
+    ruleCount: DISPLAY_LIMIT_LIMITS.ruleCount,
+    categoryCount: DISPLAY_LIMIT_LIMITS.categoryCount,
+    surfaceCount: DISPLAY_LIMIT_LIMITS.displayInfoSurfaceCount,
+    canUseNotifications:
+      entry.info.capabilities.includes("notifications"),
+    canUseOutput: entry.info.capabilities.includes("output"),
+    canUseStatusBar:
+      entry.info.capabilities.includes("statusbar"),
+    canUseQuickPick:
+      entry.info.capabilities.includes("quickpick"),
+    canUseInputBox:
+      entry.info.capabilities.includes("inputbox"),
+    canUseProgress:
+      entry.info.capabilities.includes("progress"),
+    canUseTreeView:
+      entry.info.capabilities.includes("treeview"),
+    canUseWebview: entry.info.capabilities.includes("webview"),
+    pendingNotificationCount: entry.pendingNotifications.size,
+    pendingNotificationRemaining: remaining(
+      DISPLAY_LIMIT_LIMITS.pendingNotificationsPerExtension,
+      entry.pendingNotifications.size,
+    ),
+    outputChannelCount: entry.outputChannels.size,
+    outputChannelRemaining: remaining(
+      DISPLAY_LIMIT_LIMITS.outputChannelsPerExtension,
+      entry.outputChannels.size,
+    ),
+    statusBarItemCount: entry.statusBarItems.size,
+    statusBarItemRemaining: remaining(
+      DISPLAY_LIMIT_LIMITS.statusBarItemsPerExtension,
+      entry.statusBarItems.size,
+    ),
+    pendingQuickPickCount:
+      entry.pendingQuickPick === null ? 0 : 1,
+    pendingInputBoxCount:
+      entry.pendingInputBox === null ? 0 : 1,
+    progressItemCount: entry.progressItems.size,
+    progressItemRemaining: remaining(
+      DISPLAY_LIMIT_LIMITS.progressItemsPerExtension,
+      entry.progressItems.size,
+    ),
+    treeViewCount: entry.treeViews.size,
+    treeViewRemaining: remaining(
+      DISPLAY_LIMIT_LIMITS.treeViewsPerExtension,
+      entry.treeViews.size,
+    ),
+    webviewPanelCount: entry.webviewPanels.size,
+    webviewPanelRemaining: remaining(
+      DISPLAY_LIMIT_LIMITS.webviewPanelsPerExtension,
+      entry.webviewPanels.size,
+    ),
+    notificationMessageChars:
+      DISPLAY_LIMIT_LIMITS.notificationMessageChars,
+    notificationActions:
+      DISPLAY_LIMIT_LIMITS.notificationActions,
+    notificationActionTitleChars:
+      DISPLAY_LIMIT_LIMITS.notificationActionTitleChars,
+    pendingNotificationsPerExtension:
+      DISPLAY_LIMIT_LIMITS.pendingNotificationsPerExtension,
+    notificationTimeoutMs:
+      DISPLAY_LIMIT_LIMITS.notificationTimeoutMs,
+    outputChannelsPerExtension:
+      DISPLAY_LIMIT_LIMITS.outputChannelsPerExtension,
+    outputNameChars: DISPLAY_LIMIT_LIMITS.outputNameChars,
+    outputAppendChars: DISPLAY_LIMIT_LIMITS.outputAppendChars,
+    outputRetainedChars:
+      DISPLAY_LIMIT_LIMITS.outputRetainedChars,
+    statusBarItemsPerExtension:
+      DISPLAY_LIMIT_LIMITS.statusBarItemsPerExtension,
+    statusBarTextChars:
+      DISPLAY_LIMIT_LIMITS.statusBarTextChars,
+    statusBarTooltipChars:
+      DISPLAY_LIMIT_LIMITS.statusBarTooltipChars,
+    quickPickItems: DISPLAY_LIMIT_LIMITS.quickPickItems,
+    quickPickLabelChars:
+      DISPLAY_LIMIT_LIMITS.quickPickLabelChars,
+    quickPickDescriptionChars:
+      DISPLAY_LIMIT_LIMITS.quickPickDescriptionChars,
+    quickPickDetailChars:
+      DISPLAY_LIMIT_LIMITS.quickPickDetailChars,
+    quickPickPlaceHolderChars:
+      DISPLAY_LIMIT_LIMITS.quickPickPlaceHolderChars,
+    quickPickValueChars:
+      DISPLAY_LIMIT_LIMITS.quickPickValueChars,
+    quickPickTimeoutMs:
+      DISPLAY_LIMIT_LIMITS.quickPickTimeoutMs,
+    inputBoxPromptChars:
+      DISPLAY_LIMIT_LIMITS.inputBoxPromptChars,
+    inputBoxPlaceHolderChars:
+      DISPLAY_LIMIT_LIMITS.inputBoxPlaceHolderChars,
+    inputBoxInitialValueChars:
+      DISPLAY_LIMIT_LIMITS.inputBoxInitialValueChars,
+    inputBoxResultChars:
+      DISPLAY_LIMIT_LIMITS.inputBoxResultChars,
+    inputBoxTimeoutMs:
+      DISPLAY_LIMIT_LIMITS.inputBoxTimeoutMs,
+    progressItemsPerExtension:
+      DISPLAY_LIMIT_LIMITS.progressItemsPerExtension,
+    progressTitleChars:
+      DISPLAY_LIMIT_LIMITS.progressTitleChars,
+    progressMessageChars:
+      DISPLAY_LIMIT_LIMITS.progressMessageChars,
+    treeViewsPerExtension:
+      DISPLAY_LIMIT_LIMITS.treeViewsPerExtension,
+    treeTitleChars: DISPLAY_LIMIT_LIMITS.treeTitleChars,
+    treeItems: DISPLAY_LIMIT_LIMITS.treeItems,
+    treeDepth: DISPLAY_LIMIT_LIMITS.treeDepth,
+    treeLabelChars: DISPLAY_LIMIT_LIMITS.treeLabelChars,
+    treeDescriptionChars:
+      DISPLAY_LIMIT_LIMITS.treeDescriptionChars,
+    treeTooltipChars: DISPLAY_LIMIT_LIMITS.treeTooltipChars,
+    treeCommandArgs: DISPLAY_LIMIT_LIMITS.treeCommandArgs,
+    treeCommandArgChars:
+      DISPLAY_LIMIT_LIMITS.treeCommandArgChars,
+    webviewPanelsPerExtension:
+      DISPLAY_LIMIT_LIMITS.webviewPanelsPerExtension,
+    webviewTitleChars: DISPLAY_LIMIT_LIMITS.webviewTitleChars,
+    webviewHtmlChars: DISPLAY_LIMIT_LIMITS.webviewHtmlChars,
+    webviewMessageChars:
+      DISPLAY_LIMIT_LIMITS.webviewMessageChars,
+    webviewMessageDepth:
+      DISPLAY_LIMIT_LIMITS.webviewMessageDepth,
+    webviewMessageKeys:
+      DISPLAY_LIMIT_LIMITS.webviewMessageKeys,
+    webviewMessagesPerWindow:
+      DISPLAY_LIMIT_LIMITS.webviewMessagesPerWindow,
+    webviewMessageWindowMs:
+      DISPLAY_LIMIT_LIMITS.webviewMessageWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 ワークベンチ操作制限まわりの規則を公開用に整える。 */
 function asWorkbenchOperationRuleInfo(
   rule: WorkbenchOperationRuleInfo,
@@ -23999,6 +24440,21 @@ async function handleApiCall(
     }
     case "workbench.getThemeIconLimitSelf": {
       return getThemeIconLimitSelf(entry);
+    }
+    case "workbench.getDisplayLimitRules": {
+      return getDisplayLimitRules(entry, args);
+    }
+    case "workbench.getDisplayLimitRule": {
+      return getDisplayLimitRule(entry, args);
+    }
+    case "workbench.getDisplayLimitFormat": {
+      return getDisplayLimitFormat(entry);
+    }
+    case "workbench.getDisplayLimitCounts": {
+      return getDisplayLimitCounts(entry);
+    }
+    case "workbench.getDisplayLimitSelf": {
+      return getDisplayLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

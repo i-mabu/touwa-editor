@@ -3103,6 +3103,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getThemeIconLimitSelf", {});
       },
     }),
+    displayLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.displayLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getDisplayLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.displayLimitInfo");
+        return callApi("workbench.getDisplayLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.displayLimitInfo");
+        return callApi("workbench.getDisplayLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.displayLimitInfo");
+        return callApi("workbench.getDisplayLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.displayLimitInfo");
+        return callApi("workbench.getDisplayLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),
