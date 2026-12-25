@@ -2833,6 +2833,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getInputBoxLimitSelf", {});
       },
     }),
+    statusBarLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.statusBarLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getStatusBarLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.statusBarLimitInfo");
+        return callApi("workbench.getStatusBarLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.statusBarLimitInfo");
+        return callApi("workbench.getStatusBarLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.statusBarLimitInfo");
+        return callApi("workbench.getStatusBarLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.statusBarLimitInfo");
+        return callApi("workbench.getStatusBarLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

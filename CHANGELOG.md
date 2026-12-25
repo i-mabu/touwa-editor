@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.87.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.80.0`）: `workbench.statusBarLimitInfo` 権限に対応するステータスバー制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索・言語機能・診断・タスク実行・デバッグ実行・ターミナル・出力・通知・進捗・クイックピック・入力ボックスの制限情報）で次に来るステータスバー側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、ステータスバーの情報（`workbench.statusBarInfo`）とは分離した。`touwa.statusBarLimitInfo.getAll(options?)` は拡張のステータスバー制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.statusBarLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.statusBarLimitInfo.getSelf()` はこの拡張自身のステータスバーの表示・参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseStatusBarInfo, canUseStatusBarLimitInfo, ruleCount, categoryCount, canCreateStatusBarItem, itemCount, visibleCount, commandItemCount, itemsPerExtension, textChars, tooltipChars, commandChars, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は項目の上限・項目の作成・項目の更新、表示文字列の上限・ツールチップの上限・空表示の扱い、宣言済みコマンドだけ指定可・コマンド名の上限・クリックでの実行、所有ウィンドウへの配信・表示・非表示の切り替え、項目の破棄・無効化・終了時の片付け、権限ごとの分離と参照のみ・所有の分離・Main 側の検証で、表示文字列・ツールチップ・コマンド名や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは100件
+
+### Changed
+
+- ステータスバー制限まわりの上限（ステータスバーまわりの規則・分類・項目と表示とコマンドと配信と終了・片付けと分離の件数・項目件数・表示文字列とツールチップとコマンド名の文字数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/statusbar-limit-info.ts` へ集約し、ステータスバー・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。ステータスバーの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.87.0`・拡張API `~1.80.0` / `1.80.x` へ追随
+
 ## [1.86.0] - 2026-12-25
 
 ### Added
