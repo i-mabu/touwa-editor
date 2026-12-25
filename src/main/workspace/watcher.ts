@@ -13,6 +13,7 @@
 import { watch, type FSWatcher } from "node:fs";
 import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { FILE_WATCHER_LIMIT_LIMITS } from "../../shared/file-watcher-limit-info.ts";
 
 export type WorkspaceChange = { relativePath: string };
 
@@ -24,11 +25,11 @@ export type WorkspaceWatcherOptions = {
   debounceMs?: number;
 };
 
-const DEBOUNCE_MS = 250;
+const DEBOUNCE_MS = FILE_WATCHER_LIMIT_LIMITS.debounceMs;
 /** 💡 Same depth limit as the workspace file walk. */
-export const MAX_WATCH_DEPTH = 12;
+export const MAX_WATCH_DEPTH = FILE_WATCHER_LIMIT_LIMITS.watchDepth;
 /** 💡 Hard cap on per-directory watchers on non-recursive platforms. */
-export const MAX_WATCHED_DIRS = 2048;
+export const MAX_WATCHED_DIRS = FILE_WATCHER_LIMIT_LIMITS.watchedDirs;
 
 /** 💡 Directories the watcher never descends into. */
 const SKIPPED_DIRS = new Set([

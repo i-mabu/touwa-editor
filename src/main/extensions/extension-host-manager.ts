@@ -303,6 +303,15 @@ import {
   type LanguageServerLimitRuleInfo,
 } from "../../shared/language-server-limit-info.ts";
 import {
+  FILE_WATCHER_LIMIT_CATEGORY_VALUES,
+  FILE_WATCHER_LIMIT_LIMITS,
+  FILE_WATCHER_LIMIT_RULES,
+  FILE_WATCHER_LIMIT_RULE_FIELDS,
+  fileWatcherLimitRuleForId,
+  type FileWatcherLimitCategoryId,
+  type FileWatcherLimitRuleInfo,
+} from "../../shared/file-watcher-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4369,6 +4378,68 @@ export type ExtensionLanguageServerLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 ファイル監視制限まわりの規則の一覧。 */
+export type ExtensionFileWatcherLimitRuleListResult = {
+  rules: FileWatcherLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ファイル監視制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionFileWatcherLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: FileWatcherLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 ファイル監視制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionFileWatcherLimitCounts = {
+  total: number;
+  byCategory: Record<FileWatcherLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のファイル監視の参照可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionFileWatcherLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseWorkspaceWatch: boolean;
+  canUseFileOperationLimitInfo: boolean;
+  canUseSearchLimitInfo: boolean;
+  canUseFileWatcherLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  watcherCount: number;
+  watcherRemaining: number;
+  watchersPerExtension: number;
+  eventKinds: number;
+  ignoreFlags: number;
+  globPatternChars: number;
+  watcherEventsPerWindow: number;
+  watcherWindowMs: number;
+  watchDepth: number;
+  watchedDirs: number;
+  debounceMs: number;
+  skippedDirs: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5841,7 +5912,8 @@ const MAX_DIAGNOSTIC_MESSAGE_CHARS = DIAGNOSTIC_LIMITS.messageChars;
 const MAX_DIAGNOSTIC_SOURCE_CHARS = DIAGNOSTIC_LIMITS.sourceChars;
 const MAX_DIAGNOSTIC_CODE_CHARS = DIAGNOSTIC_LIMITS.codeChars;
 const MAX_DIAGNOSTIC_POSITION = DIAGNOSTIC_LIMITS.positionMax;
-const MAX_FILE_WATCHERS_PER_EXTENSION = 4;
+const MAX_FILE_WATCHERS_PER_EXTENSION =
+  FILE_WATCHER_LIMIT_LIMITS.watchersPerExtension;
 const MAX_GLOB_PATTERN_CHARS = SEARCH_LIMITS.globPatternChars;
 const MAX_WATCHER_EVENTS_PER_WINDOW =
   RESPONSE_LIMITS.watcherEventsPerWindow;
@@ -6042,6 +6114,11 @@ const MAX_LANGUAGE_SERVER_LIMIT_RULES_RETURNED =
 const MAX_LANGUAGE_SERVER_LIMIT_RULE_ID_CHARS =
   LANGUAGE_SERVER_LIMIT_LIMITS.ruleIdChars;
 const MAX_LANGUAGE_SERVER_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_FILE_WATCHER_LIMIT_RULES_RETURNED =
+  FILE_WATCHER_LIMIT_LIMITS.rulesReturned;
+const MAX_FILE_WATCHER_LIMIT_RULE_ID_CHARS =
+  FILE_WATCHER_LIMIT_LIMITS.ruleIdChars;
+const MAX_FILE_WATCHER_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_KEYBINDING_SNIPPET_RETURNED = 100;
 const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const MAX_THEME_INFO_RETURNED = 100;
@@ -20753,6 +20830,225 @@ function getLanguageServerLimitSelf(
   };
 }
 
+
+/** 💡 ファイル監視制限まわりの規則を公開用に整える。 */
+function asFileWatcherLimitRuleInfo(
+  rule: FileWatcherLimitRuleInfo,
+): FileWatcherLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_FILE_WATCHER_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_FILE_WATCHER_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 ファイル監視制限まわりの規則の一覧上限を検証する。 */
+function fileWatcherLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_FILE_WATCHER_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_FILE_WATCHER_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `ファイル監視制限まわりの規則の上限は1〜${MAX_FILE_WATCHER_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 ファイル監視制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getFileWatcherLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionFileWatcherLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.fileWatcherLimitInfo",
+  );
+  const maxResults = fileWatcherLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: FileWatcherLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = FILE_WATCHER_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as FileWatcherLimitCategoryId)
+    ) {
+      throw new Error(
+        "ファイル監視制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as FileWatcherLimitCategoryId;
+  }
+  const filtered = FILE_WATCHER_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asFileWatcherLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでファイル監視制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getFileWatcherLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): FileWatcherLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.fileWatcherLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_FILE_WATCHER_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "ファイル監視制限まわりの規則のIDが不正です。");
+  }
+  const rule = fileWatcherLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asFileWatcherLimitRuleInfo(rule);
+}
+
+/** 💡 ファイル監視制限まわりの形式と上限を返す。 */
+function getFileWatcherLimitFormat(
+  entry: RunningExtension,
+): ExtensionFileWatcherLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.fileWatcherLimitInfo",
+  );
+  return {
+    fields: FILE_WATCHER_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: FILE_WATCHER_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_FILE_WATCHER_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_FILE_WATCHER_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 ファイル監視制限まわりの規則の件数を分類で集計する。 */
+function getFileWatcherLimitCounts(
+  entry: RunningExtension,
+): ExtensionFileWatcherLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.fileWatcherLimitInfo",
+  );
+  const counts: ExtensionFileWatcherLimitCounts = {
+    total: FILE_WATCHER_LIMIT_RULES.length,
+    byCategory: {
+      watcher: 0, pattern: 0, event: 0,
+      workspace: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of FILE_WATCHER_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のファイル監視の参照可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getFileWatcherLimitSelf(
+  entry: RunningExtension,
+): ExtensionFileWatcherLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.fileWatcherLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  const L = FILE_WATCHER_LIMIT_LIMITS;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseWorkspaceWatch: entry.info.capabilities.includes(
+      "workspace.watch",
+    ),
+    canUseFileOperationLimitInfo: entry.info.capabilities.includes(
+      "workbench.fileOperationLimitInfo",
+    ),
+    canUseSearchLimitInfo: entry.info.capabilities.includes(
+      "workbench.searchLimitInfo",
+    ),
+    canUseFileWatcherLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.fileWatcherLimitInfo",
+      ),
+    ruleCount: L.ruleCount,
+    categoryCount: L.categoryCount,
+    capabilityCatalogCount: L.capabilityCatalogCount,
+    watcherCount: entry.fileWatchers.size,
+    watcherRemaining: remaining(
+      L.watchersPerExtension,
+      entry.fileWatchers.size,
+    ),
+    watchersPerExtension: L.watchersPerExtension,
+    eventKinds: L.eventKinds,
+    ignoreFlags: L.ignoreFlags,
+    globPatternChars: L.globPatternChars,
+    watcherEventsPerWindow: L.watcherEventsPerWindow,
+    watcherWindowMs: L.watcherWindowMs,
+    watchDepth: L.watchDepth,
+    watchedDirs: L.watchedDirs,
+    debounceMs: L.debounceMs,
+    skippedDirs: L.skippedDirs,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      L.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow: L.operationsPerWindow,
+    operationWindowMs: L.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -27610,6 +27906,21 @@ async function handleApiCall(
     }
     case "workbench.getLanguageServerLimitSelf": {
       return getLanguageServerLimitSelf(entry);
+    }
+    case "workbench.getFileWatcherLimitRules": {
+      return getFileWatcherLimitRules(entry, args);
+    }
+    case "workbench.getFileWatcherLimitRule": {
+      return getFileWatcherLimitRule(entry, args);
+    }
+    case "workbench.getFileWatcherLimitFormat": {
+      return getFileWatcherLimitFormat(entry);
+    }
+    case "workbench.getFileWatcherLimitCounts": {
+      return getFileWatcherLimitCounts(entry);
+    }
+    case "workbench.getFileWatcherLimitSelf": {
+      return getFileWatcherLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
