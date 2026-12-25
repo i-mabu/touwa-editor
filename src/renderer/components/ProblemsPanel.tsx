@@ -7,20 +7,21 @@
 // Clicking a positioned entry jumps to it in the editor.
 
 import { useEffect, useRef, useState } from "react";
+import { displayErrorMessage } from "../state/error-message.ts";
 import type { Diagnostic, DiagnosticsResult } from "./types.ts";
 
 type ProblemsPanelProps = {
+  hasWorkspace: boolean;
+  onOpenFolder: () => void;
   lspDiagnostics: Map<string, Diagnostic[]>;
   extensionDiagnostics: Diagnostic[];
   onRunDiagnostics: () => Promise<DiagnosticsResult>;
   onJumpTo: (relativePath: string, line: number, column: number) => void;
 };
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function ProblemsPanel({
+  hasWorkspace,
+  onOpenFolder,
   lspDiagnostics,
   extensionDiagnostics,
   onRunDiagnostics,
@@ -37,18 +38,24 @@ export function ProblemsPanel({
     try {
       setResult(await onRunDiagnostics());
     } catch (runError) {
-      setError(errorMessage(runError));
+      setError(displayErrorMessage(runError));
     } finally {
       setRunning(false);
     }
   };
 
   useEffect(() => {
+    if (!hasWorkspace) {
+      startedRef.current = false;
+      setResult(null);
+      setError(null);
+      return;
+    }
     if (startedRef.current) return;
     startedRef.current = true;
     void run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [hasWorkspace]);
 
   const merged: Diagnostic[] = [
     ...(result?.diagnostics ?? []),
@@ -66,11 +73,24 @@ export function ProblemsPanel({
       <div className="pane-header">
         <span>PROBLEMS</span>
         <span className="pane-actions">
-          <button onClick={() => void run()} disabled={running}>
+          <button
+            onClick={() => void run()}
+            disabled={running || !hasWorkspace}
+          >
             再チェック
           </button>
         </span>
       </div>
+      {!hasWorkspace && (
+        <>
+          <p className="empty-note">
+            フォルダーが開かれていません。ワークスペース全体のチェックにはフォルダーを開いてください。
+          </p>
+          <button className="wide-button" onClick={onOpenFolder}>
+            フォルダーを開く
+          </button>
+        </>
+      )}
       <p className="info-text">
         エラー {errors} ・ 警告 {warnings}
         {others > 0 ? ` ・ 情報・ヒント ${others}` : ""}

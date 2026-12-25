@@ -7,9 +7,12 @@
 // happens in Main; this pane renders its results.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { displayErrorMessage } from "../state/error-message.ts";
 import type { GitCommit, GitStatus, GitStatusEntry } from "./types.ts";
 
 type GitPanelProps = {
+  hasWorkspace: boolean;
+  onOpenFolder: () => void;
   onLoadStatus: () => Promise<GitStatus>;
   onLoadLog: (limit: number) => Promise<GitCommit[]>;
   onOpenFile: (relativePath: string) => void;
@@ -23,10 +26,6 @@ type GitPanelProps = {
 };
 
 const LOG_LIMIT = 30;
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function badgeFor(entry: GitStatusEntry): {
   letter: string;
@@ -47,6 +46,8 @@ function badgeFor(entry: GitStatusEntry): {
 }
 
 export function GitPanel({
+  hasWorkspace,
+  onOpenFolder,
   onLoadStatus,
   onLoadLog,
   onOpenFile,
@@ -75,15 +76,22 @@ export function GitPanel({
       setStatus(nextStatus);
       setLog(nextLog);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(displayErrorMessage(loadError));
     }
   }, [onLoadStatus, onLoadLog]);
 
   useEffect(() => {
+    if (!hasWorkspace) {
+      startedRef.current = false;
+      setStatus(null);
+      setLog([]);
+      setError(null);
+      return;
+    }
     if (startedRef.current) return;
     startedRef.current = true;
     void refresh();
-  }, [refresh]);
+  }, [hasWorkspace, refresh]);
 
   const act = async (
     action: () => Promise<GitStatus>,
@@ -97,7 +105,7 @@ export function GitPanel({
       setLog(await onLoadLog(LOG_LIMIT));
       after?.();
     } catch (actionError) {
-      setError(errorMessage(actionError));
+      setError(displayErrorMessage(actionError));
     } finally {
       setBusy(false);
     }
@@ -183,20 +191,43 @@ export function GitPanel({
       <div className="pane-header">
         <span>SOURCE CONTROL</span>
         <span className="pane-actions">
-          <button onClick={() => void refresh()} disabled={busy}>
+          <button
+            onClick={() => void refresh()}
+            disabled={busy || !hasWorkspace}
+          >
             更新
           </button>
-          <button onClick={() => void act(onFetch)} disabled={busy}>
+          <button
+            onClick={() => void act(onFetch)}
+            disabled={busy || !hasWorkspace}
+          >
             フェッチ
           </button>
-          <button onClick={() => void act(onPull)} disabled={busy}>
+          <button
+            onClick={() => void act(onPull)}
+            disabled={busy || !hasWorkspace}
+          >
             プル
           </button>
-          <button onClick={() => void act(onPush)} disabled={busy}>
+          <button
+            onClick={() => void act(onPush)}
+            disabled={busy || !hasWorkspace}
+          >
             プッシュ
           </button>
         </span>
       </div>
+      {!hasWorkspace && (
+        <>
+          <p className="empty-note">
+            フォルダーが開かれていません。Git
+            の状態を見るにはワークスペースを開いてください。
+          </p>
+          <button className="wide-button" onClick={onOpenFolder}>
+            フォルダーを開く
+          </button>
+        </>
+      )}
       {status !== null && !status.isRepository && (
         <p className="info-text">
           このフォルダーは Git リポジトリではありません。

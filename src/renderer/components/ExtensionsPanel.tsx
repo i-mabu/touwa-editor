@@ -6,6 +6,7 @@
 // in a separate Extension Host process, never in the renderer.
 
 import { useEffect, useRef, useState } from "react";
+import { displayErrorMessage } from "../state/error-message.ts";
 import type {
   ExtensionNotification,
   ExtensionOutputChange,
@@ -136,10 +137,6 @@ function ExtensionTreeItems({
   );
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 // 💡 互換状態を利用者向けの短い表示へ変換する。
 function compatibilityLabel(
   status: ExtensionsListResult["extensions"][number]["compatibilityStatus"],
@@ -205,7 +202,7 @@ export function ExtensionsPanel({
     try {
       setResult(await onList());
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(displayErrorMessage(loadError));
     }
   };
 
@@ -333,7 +330,7 @@ export function ExtensionsPanel({
         );
       }
     } catch (runError) {
-      setError(errorMessage(runError));
+      setError(displayErrorMessage(runError));
     }
   };
 
@@ -350,7 +347,7 @@ export function ExtensionsPanel({
     try {
       await onNotificationResult(notification.id, actionIndex);
     } catch (answerError) {
-      setError(errorMessage(answerError));
+      setError(displayErrorMessage(answerError));
     }
   };
 
@@ -365,7 +362,7 @@ export function ExtensionsPanel({
     try {
       setResult(await onSetEnabled(scope, id, enabled));
     } catch (toggleError) {
-      setError(errorMessage(toggleError));
+      setError(displayErrorMessage(toggleError));
       await reload();
     } finally {
       setBusyKey(null);
@@ -396,7 +393,7 @@ export function ExtensionsPanel({
         );
       }
     } catch (runError) {
-      setError(errorMessage(runError));
+      setError(displayErrorMessage(runError));
     }
   };
 

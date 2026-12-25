@@ -7,6 +7,7 @@
 // kept to the most recent 200,000 characters.
 
 import { useEffect, useRef, useState } from "react";
+import { displayErrorMessage } from "../state/error-message.ts";
 import type {
   TerminalDataEvent,
   TerminalExitEvent,
@@ -14,6 +15,8 @@ import type {
 } from "./types.ts";
 
 type TerminalPanelProps = {
+  hasWorkspace: boolean;
+  onOpenFolder: () => void;
   onStart: () => Promise<TerminalStartResult>;
   onWrite: (id: string, data: string) => Promise<boolean>;
   onKill: (id: string) => Promise<boolean>;
@@ -23,11 +26,9 @@ type TerminalPanelProps = {
 
 const MAX_OUTPUT_CHARS = 200_000;
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function TerminalPanel({
+  hasWorkspace,
+  onOpenFolder,
   onStart,
   onWrite,
   onKill,
@@ -67,17 +68,25 @@ export function TerminalPanel({
       );
     });
     let cancelled = false;
-    void onStart()
-      .then((started) => {
-        if (cancelled) {
-          void onKill(started.id);
-          return;
-        }
-        setSession(started);
-      })
-      .catch((startError: unknown) => {
-        if (!cancelled) setError(errorMessage(startError));
-      });
+    // 💡 ワークスペース未オープン時はシェルを開始せず案内表示にする。
+    if (!hasWorkspace) {
+      setSession(null);
+      setExited(false);
+      setError(null);
+    }
+    if (hasWorkspace) {
+      void onStart()
+        .then((started) => {
+          if (cancelled) {
+            void onKill(started.id);
+            return;
+          }
+          setSession(started);
+        })
+        .catch((startError: unknown) => {
+          if (!cancelled) setError(displayErrorMessage(startError));
+        });
+    }
     return () => {
       cancelled = true;
       offData();
@@ -85,7 +94,7 @@ export function TerminalPanel({
       if (sessionRef.current) void onKill(sessionRef.current.id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [hasWorkspace]);
 
   useEffect(() => {
     const element = outputRef.current;
@@ -130,6 +139,16 @@ export function TerminalPanel({
         <p className="info-text">
           {session.shell}（{session.mode === "pty" ? "PTY" : "パイプ"}モード）
         </p>
+      )}
+      {!hasWorkspace && (
+        <>
+          <p className="empty-note">
+            フォルダーが開かれていません。ターミナルを使うにはワークスペースを開いてください。
+          </p>
+          <button className="wide-button" onClick={onOpenFolder}>
+            フォルダーを開く
+          </button>
+        </>
       )}
       {error && <p className="error-text">{error}</p>}
       <pre ref={outputRef} className="terminal-output">

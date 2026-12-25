@@ -6,6 +6,7 @@
 // from its row; the result then shows that it was stopped.
 
 import { useEffect, useRef, useState } from "react";
+import { displayErrorMessage } from "../state/error-message.ts";
 import type {
   ExtensionProvidedTask,
   ExtensionTaskProvidersChange,
@@ -15,6 +16,8 @@ import type {
 } from "./types.ts";
 
 type TasksPanelProps = {
+  hasWorkspace: boolean;
+  onOpenFolder: () => void;
   onListTasks: () => Promise<TasksListResult>;
   onRunTask: (label: string) => Promise<TaskRunResult>;
   onStopTask: (label: string) => Promise<TaskStopResult>;
@@ -32,11 +35,9 @@ function extensionTaskKey(task: ExtensionProvidedTask): string {
   return `${task.scope}:${task.extensionId}:${task.id}`;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function TasksPanel({
+  hasWorkspace,
+  onOpenFolder,
   onListTasks,
   onRunTask,
   onStopTask,
@@ -66,10 +67,14 @@ export function TasksPanel({
 
   const reload = async (): Promise<void> => {
     setError(null);
-    try {
-      setList(await onListTasks());
-    } catch (loadError) {
-      setError(errorMessage(loadError));
+    if (hasWorkspace) {
+      try {
+        setList(await onListTasks());
+      } catch (loadError) {
+        setError(displayErrorMessage(loadError));
+      }
+    } else {
+      setList(null);
     }
     try {
       setExtensionTasks(await onListExtensionTasks());
@@ -79,9 +84,11 @@ export function TasksPanel({
   };
 
   useEffect(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-    void reload();
+    // 💡 ワークスペースが開かれたら一覧を読み直す。
+    if (hasWorkspace || !startedRef.current) {
+      startedRef.current = true;
+      void reload();
+    }
     const off = onTaskProvidersChange(() => {
       void onListExtensionTasks()
         .then(setExtensionTasks)
@@ -89,7 +96,7 @@ export function TasksPanel({
     });
     return off;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [hasWorkspace]);
 
   const run = async (label: string): Promise<void> => {
     if (running !== null) return;
@@ -99,7 +106,7 @@ export function TasksPanel({
       const result = await onRunTask(label);
       setResults((current) => new Map(current).set(label, result));
     } catch (runError) {
-      setError(errorMessage(runError));
+      setError(displayErrorMessage(runError));
     } finally {
       setRunning(null);
       setStopping(null);
@@ -113,7 +120,7 @@ export function TasksPanel({
       const result = await onStopTask(label);
       if (!result.stopped) setStopping(null);
     } catch (stopError) {
-      setError(errorMessage(stopError));
+      setError(displayErrorMessage(stopError));
       setStopping(null);
     }
   };
@@ -127,7 +134,7 @@ export function TasksPanel({
       const result = await onRunExtensionTask(task);
       setExtensionResults((current) => new Map(current).set(key, result));
     } catch (runError) {
-      setError(errorMessage(runError));
+      setError(displayErrorMessage(runError));
     } finally {
       setRunningExtension(null);
       setStoppingExtension(null);
@@ -144,7 +151,7 @@ export function TasksPanel({
       const stopped = await onStopExtensionTask(task);
       if (!stopped) setStoppingExtension(null);
     } catch (stopError) {
-      setError(errorMessage(stopError));
+      setError(displayErrorMessage(stopError));
       setStoppingExtension(null);
     }
   };
@@ -154,9 +161,21 @@ export function TasksPanel({
       <div className="pane-header">
         <span>TASKS</span>
         <span className="pane-actions">
-          <button onClick={() => void reload()}>再読み込み</button>
+          <button onClick={() => void reload()} disabled={!hasWorkspace}>
+            再読み込み
+          </button>
         </span>
       </div>
+      {!hasWorkspace && (
+        <>
+          <p className="empty-note">
+            フォルダーが開かれていません。タスクを見るにはワークスペースを開いてください。
+          </p>
+          <button className="wide-button" onClick={onOpenFolder}>
+            フォルダーを開く
+          </button>
+        </>
+      )}
       {list?.error && <p className="error-text">{list.error}</p>}
       {error && <p className="error-text">{error}</p>}
       {list !== null && list.tasks.length === 0 && !list.error && (

@@ -5,6 +5,7 @@
 // Editor-local find (Ctrl+F / Ctrl+H) is Monaco's own widget.
 
 import { useMemo, useState } from "react";
+import { displayErrorMessage } from "../state/error-message.ts";
 import type {
   ReplaceResult,
   SearchMatch,
@@ -13,6 +14,8 @@ import type {
 } from "./types.ts";
 
 type SearchPanelProps = {
+  hasWorkspace: boolean;
+  onOpenFolder: () => void;
   onSearch: (query: string, options: SearchOptions) => Promise<SearchResult>;
   onReplaceAll: (
     query: string,
@@ -22,11 +25,9 @@ type SearchPanelProps = {
   onOpenMatch: (match: SearchMatch) => void;
 };
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export function SearchPanel({
+  hasWorkspace,
+  onOpenFolder,
   onSearch,
   onReplaceAll,
   onOpenMatch,
@@ -65,7 +66,7 @@ export function SearchPanel({
     } catch (searchError) {
       setResult(null);
       setInfo(null);
-      setError(errorMessage(searchError));
+      setError(displayErrorMessage(searchError));
     } finally {
       setBusy(false);
     }
@@ -92,7 +93,7 @@ export function SearchPanel({
       );
       setResult(null);
     } catch (replaceError) {
-      setError(errorMessage(replaceError));
+      setError(displayErrorMessage(replaceError));
     } finally {
       setBusy(false);
     }
@@ -103,6 +104,16 @@ export function SearchPanel({
       <div className="pane-header">
         <span>SEARCH</span>
       </div>
+      {!hasWorkspace && (
+        <>
+          <p className="empty-note">
+            フォルダーが開かれていません。ワークスペース内を検索するにはフォルダーを開いてください。
+          </p>
+          <button className="wide-button" onClick={onOpenFolder}>
+            フォルダーを開く
+          </button>
+        </>
+      )}
       <label className="field-label" htmlFor="search-query">
         検索
       </label>
@@ -141,10 +152,16 @@ export function SearchPanel({
         正規表現
       </label>
       <div className="button-row">
-        <button onClick={() => void runSearch()} disabled={busy}>
+        <button
+          onClick={() => void runSearch()}
+          disabled={busy || !hasWorkspace}
+        >
           検索
         </button>
-        <button onClick={() => void runReplace()} disabled={busy}>
+        <button
+          onClick={() => void runReplace()}
+          disabled={busy || !hasWorkspace}
+        >
           すべて置換
         </button>
       </div>

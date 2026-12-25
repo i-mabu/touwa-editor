@@ -27,6 +27,7 @@ import { SearchPanel } from "./components/SearchPanel.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { TasksPanel } from "./components/TasksPanel.tsx";
 import { TerminalPanel } from "./components/TerminalPanel.tsx";
+import { displayErrorMessage } from "./state/error-message.ts";
 import {
   extensionCompletionKind,
   isDebuggablePath,
@@ -99,12 +100,12 @@ const ACTIVITY: { id: PaneId; icon: string; title: string }[] = [
   { id: "tasks", icon: "TK", title: "Tasks" },
   { id: "terminal", icon: "TM", title: "Terminal (Ctrl+`)" },
   { id: "debug", icon: "DB", title: "Run and Debug (Ctrl+Shift+D)" },
-  { id: "extensions", icon: "EX", title: "Extensions (Ctrl+Shift+X)" },
+  { id: "extensions", icon: "XT", title: "Extensions (Ctrl+Shift+X)" },
   { id: "settings", icon: "ST", title: "Settings (Ctrl+,)" },
 ];
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return displayErrorMessage(error);
 }
 
 function baseNameOf(path: string): string {
@@ -2273,11 +2274,21 @@ export default function App() {
                   <div className="pane-header">
                     <span>EXPLORER</span>
                   </div>
-                  <p className="empty-note">No workspace</p>
+                  <p className="empty-note">
+                    フォルダーが開かれていません。ファイルを見るにはワークスペースを開いてください。
+                  </p>
+                  <button
+                    className="wide-button"
+                    onClick={() => void openWorkspace()}
+                  >
+                    フォルダーを開く
+                  </button>
                 </div>
               ))}
             {pane === "search" && (
               <SearchPanel
+                hasWorkspace={root !== null}
+                onOpenFolder={() => void openWorkspace()}
                 onSearch={(query, options) =>
                   window.touwa.workspace.search(query, options)
                 }
@@ -2291,6 +2302,8 @@ export default function App() {
             )}
             {pane === "git" && (
               <GitPanel
+                hasWorkspace={root !== null}
+                onOpenFolder={() => void openWorkspace()}
                 onLoadStatus={() => window.touwa.git.status()}
                 onLoadLog={(limit) => window.touwa.git.log(limit)}
                 onOpenFile={(path) => void openFile(path)}
@@ -2305,6 +2318,8 @@ export default function App() {
             )}
             {pane === "problems" && (
               <ProblemsPanel
+                hasWorkspace={root !== null}
+                onOpenFolder={() => void openWorkspace()}
                 lspDiagnostics={lspDiagnostics}
                 extensionDiagnostics={[...extensionDiagnostics.values()].flat()}
                 onRunDiagnostics={() => window.touwa.diagnostics.run()}
@@ -2315,6 +2330,8 @@ export default function App() {
             )}
             {pane === "tasks" && (
               <TasksPanel
+                hasWorkspace={root !== null}
+                onOpenFolder={() => void openWorkspace()}
                 onListTasks={() => window.touwa.tasks.list()}
                 onRunTask={(label) => window.touwa.tasks.run(label)}
                 onStopTask={(label) => window.touwa.tasks.stop(label)}
@@ -2342,6 +2359,8 @@ export default function App() {
             )}
             {pane === "terminal" && (
               <TerminalPanel
+                hasWorkspace={root !== null}
+                onOpenFolder={() => void openWorkspace()}
                 onStart={() => window.touwa.terminal.start()}
                 onWrite={(id, data) => window.touwa.terminal.write(id, data)}
                 onKill={(id) => window.touwa.terminal.kill(id)}

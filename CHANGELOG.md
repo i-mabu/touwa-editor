@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- ワークスペース未オープン時の表示の粗を修正: Source Control／Problems／Tasks／Terminal が英語の生IPCエラー（`Error invoking remote method ... No workspace is open.`）を赤文字表示していたのを、IPCを呼ばず「フォルダーを開く」案内表示に変更（Explorer／Search も同じ案内に統一）。画面表示用エラーメッセージはIPCの生接頭辞を取り除き、ワークスペース未オープンは日本語の案内へ寄せる
+- Source Controlのボタン（更新／フェッチ／プル／プッシュ）の文字が縦に折り返して崩れる問題を修正: ボタンは折り返さず、ペインヘッダーは折り返して次行へ回す。アクティビティバーの Extensions アイコンが Explorer と同じ `EX` だったのを `XT` へ変更
+
 ## [1.87.0] - 2026-12-25
 
 ### Added

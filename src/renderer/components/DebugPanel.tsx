@@ -8,6 +8,7 @@
 // which owns the single debug session.
 
 import { useEffect, useRef, useState } from "react";
+import { displayErrorMessage } from "../state/error-message.ts";
 import type {
   DebugAdapterStatus,
   DebugOutputEvent,
@@ -50,10 +51,6 @@ type DebugPanelProps = {
 type SessionStatus = "idle" | "running" | "paused" | "terminated";
 
 const MAX_OUTPUT_CHARS = 50_000;
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function statusLabel(status: SessionStatus, reason?: string): string {
   switch (status) {
@@ -229,7 +226,7 @@ export function DebugPanel({
   const guard = (action: () => Promise<void>): void => {
     setError(null);
     void action().catch((actionError: unknown) =>
-      setError(errorMessage(actionError)),
+      setError(displayErrorMessage(actionError)),
     );
   };
 
