@@ -312,6 +312,15 @@ import {
   type FileWatcherLimitRuleInfo,
 } from "../../shared/file-watcher-limit-info.ts";
 import {
+  PROCESS_EXECUTION_LIMIT_CATEGORY_VALUES,
+  PROCESS_EXECUTION_LIMIT_LIMITS,
+  PROCESS_EXECUTION_LIMIT_RULES,
+  PROCESS_EXECUTION_LIMIT_RULE_FIELDS,
+  processExecutionLimitRuleForId,
+  type ProcessExecutionLimitCategoryId,
+  type ProcessExecutionLimitRuleInfo,
+} from "../../shared/process-execution-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4440,6 +4449,64 @@ export type ExtensionFileWatcherLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 プロセス実行制限まわりの規則の一覧。 */
+export type ExtensionProcessExecutionLimitRuleListResult = {
+  rules: ProcessExecutionLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 プロセス実行制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionProcessExecutionLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: ProcessExecutionLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 プロセス実行制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionProcessExecutionLimitCounts = {
+  total: number;
+  byCategory: Record<ProcessExecutionLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のプロセス実行の参照可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionProcessExecutionLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseTasks: boolean;
+  canUseTaskExecutionLimitInfo: boolean;
+  canUseDebugExecutionLimitInfo: boolean;
+  canUseProcessExecutionLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  maxArgs: number;
+  maxArgChars: number;
+  defaultTimeoutMs: number;
+  maxTimeoutMs: number;
+  killGraceMs: number;
+  defaultOutputBytes: number;
+  maxOutputBytes: number;
+  outputStreams: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -6119,6 +6186,11 @@ const MAX_FILE_WATCHER_LIMIT_RULES_RETURNED =
 const MAX_FILE_WATCHER_LIMIT_RULE_ID_CHARS =
   FILE_WATCHER_LIMIT_LIMITS.ruleIdChars;
 const MAX_FILE_WATCHER_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_PROCESS_EXECUTION_LIMIT_RULES_RETURNED =
+  PROCESS_EXECUTION_LIMIT_LIMITS.rulesReturned;
+const MAX_PROCESS_EXECUTION_LIMIT_RULE_ID_CHARS =
+  PROCESS_EXECUTION_LIMIT_LIMITS.ruleIdChars;
+const MAX_PROCESS_EXECUTION_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_KEYBINDING_SNIPPET_RETURNED = 100;
 const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const MAX_THEME_INFO_RETURNED = 100;
@@ -21049,6 +21121,215 @@ function getFileWatcherLimitSelf(
   };
 }
 
+/** 💡 プロセス実行制限まわりの規則を公開用に整える。 */
+function asProcessExecutionLimitRuleInfo(
+  rule: ProcessExecutionLimitRuleInfo,
+): ProcessExecutionLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_PROCESS_EXECUTION_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_PROCESS_EXECUTION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 プロセス実行制限まわりの規則の一覧上限を検証する。 */
+function processExecutionLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_PROCESS_EXECUTION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_PROCESS_EXECUTION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `プロセス実行制限まわりの規則の上限は1〜${MAX_PROCESS_EXECUTION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 プロセス実行制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getProcessExecutionLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionProcessExecutionLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.processExecutionLimitInfo",
+  );
+  const maxResults = processExecutionLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: ProcessExecutionLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = PROCESS_EXECUTION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as ProcessExecutionLimitCategoryId)
+    ) {
+      throw new Error(
+        "プロセス実行制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ProcessExecutionLimitCategoryId;
+  }
+  const filtered = PROCESS_EXECUTION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asProcessExecutionLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでプロセス実行制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getProcessExecutionLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ProcessExecutionLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.processExecutionLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_PROCESS_EXECUTION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "プロセス実行制限まわりの規則のIDが不正です。");
+  }
+  const rule = processExecutionLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asProcessExecutionLimitRuleInfo(rule);
+}
+
+/** 💡 プロセス実行制限まわりの形式と上限を返す。 */
+function getProcessExecutionLimitFormat(
+  entry: RunningExtension,
+): ExtensionProcessExecutionLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.processExecutionLimitInfo",
+  );
+  return {
+    fields: PROCESS_EXECUTION_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: PROCESS_EXECUTION_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_PROCESS_EXECUTION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_PROCESS_EXECUTION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 プロセス実行制限まわりの規則の件数を分類で集計する。 */
+function getProcessExecutionLimitCounts(
+  entry: RunningExtension,
+): ExtensionProcessExecutionLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.processExecutionLimitInfo",
+  );
+  const counts: ExtensionProcessExecutionLimitCounts = {
+    total: PROCESS_EXECUTION_LIMIT_RULES.length,
+    byCategory: {
+      command: 0, argument: 0, timeout: 0,
+      output: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of PROCESS_EXECUTION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のプロセス実行の参照可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getProcessExecutionLimitSelf(
+  entry: RunningExtension,
+): ExtensionProcessExecutionLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.processExecutionLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  const L = PROCESS_EXECUTION_LIMIT_LIMITS;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseTasks: entry.info.capabilities.includes("tasks"),
+    canUseTaskExecutionLimitInfo: entry.info.capabilities.includes(
+      "workbench.taskExecutionLimitInfo",
+    ),
+    canUseDebugExecutionLimitInfo: entry.info.capabilities.includes(
+      "workbench.debugExecutionLimitInfo",
+    ),
+    canUseProcessExecutionLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.processExecutionLimitInfo",
+      ),
+    ruleCount: L.ruleCount,
+    categoryCount: L.categoryCount,
+    capabilityCatalogCount: L.capabilityCatalogCount,
+    maxArgs: L.maxArgs,
+    maxArgChars: L.maxArgChars,
+    defaultTimeoutMs: L.defaultTimeoutMs,
+    maxTimeoutMs: L.maxTimeoutMs,
+    killGraceMs: L.killGraceMs,
+    defaultOutputBytes: L.defaultOutputBytes,
+    maxOutputBytes: L.maxOutputBytes,
+    outputStreams: L.outputStreams,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      L.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow: L.operationsPerWindow,
+    operationWindowMs: L.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -27921,6 +28202,21 @@ async function handleApiCall(
     }
     case "workbench.getFileWatcherLimitSelf": {
       return getFileWatcherLimitSelf(entry);
+    }
+    case "workbench.getProcessExecutionLimitRules": {
+      return getProcessExecutionLimitRules(entry, args);
+    }
+    case "workbench.getProcessExecutionLimitRule": {
+      return getProcessExecutionLimitRule(entry, args);
+    }
+    case "workbench.getProcessExecutionLimitFormat": {
+      return getProcessExecutionLimitFormat(entry);
+    }
+    case "workbench.getProcessExecutionLimitCounts": {
+      return getProcessExecutionLimitCounts(entry);
+    }
+    case "workbench.getProcessExecutionLimitSelf": {
+      return getProcessExecutionLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

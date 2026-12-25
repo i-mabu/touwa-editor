@@ -10,6 +10,7 @@
 
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
+import { PROCESS_EXECUTION_LIMIT_LIMITS } from "../../shared/process-execution-limit-info.ts";
 
 export type ProcessRunOptions = {
   command: string;
@@ -34,13 +35,17 @@ export type ProcessRunResult = {
   durationMs: number;
 };
 
-export const DEFAULT_TIMEOUT_MS = 30_000;
-export const MAX_TIMEOUT_MS = 120_000;
-export const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
-export const MAX_OUTPUT_BYTES = 16_000_000;
-const KILL_GRACE_MS = 1500;
-const MAX_ARGS = 256;
-const MAX_ARG_LENGTH = 32_768;
+export const DEFAULT_TIMEOUT_MS =
+  PROCESS_EXECUTION_LIMIT_LIMITS.defaultTimeoutMs;
+export const MAX_TIMEOUT_MS =
+  PROCESS_EXECUTION_LIMIT_LIMITS.maxTimeoutMs;
+export const DEFAULT_MAX_OUTPUT_BYTES =
+  PROCESS_EXECUTION_LIMIT_LIMITS.defaultOutputBytes;
+export const MAX_OUTPUT_BYTES =
+  PROCESS_EXECUTION_LIMIT_LIMITS.maxOutputBytes;
+const KILL_GRACE_MS = PROCESS_EXECUTION_LIMIT_LIMITS.killGraceMs;
+const MAX_ARGS = PROCESS_EXECUTION_LIMIT_LIMITS.maxArgs;
+const MAX_ARG_LENGTH = PROCESS_EXECUTION_LIMIT_LIMITS.maxArgChars;
 
 /** 💡 Only bare executable names ("git", "node") — never paths. */
 export function assertBareCommand(command: string): void {

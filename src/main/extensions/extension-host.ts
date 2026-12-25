@@ -3463,6 +3463,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getFileWatcherLimitSelf", {});
       },
     }),
+    processExecutionLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.processExecutionLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getProcessExecutionLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.processExecutionLimitInfo");
+        return callApi("workbench.getProcessExecutionLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.processExecutionLimitInfo");
+        return callApi("workbench.getProcessExecutionLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.processExecutionLimitInfo");
+        return callApi("workbench.getProcessExecutionLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.processExecutionLimitInfo");
+        return callApi("workbench.getProcessExecutionLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),
