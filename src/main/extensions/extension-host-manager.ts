@@ -321,6 +321,15 @@ import {
   type ProcessExecutionLimitRuleInfo,
 } from "../../shared/process-execution-limit-info.ts";
 import {
+  EVENT_SUBSCRIPTION_LIMIT_CATEGORY_VALUES,
+  EVENT_SUBSCRIPTION_LIMIT_LIMITS,
+  EVENT_SUBSCRIPTION_LIMIT_RULES,
+  EVENT_SUBSCRIPTION_LIMIT_RULE_FIELDS,
+  eventSubscriptionLimitRuleForId,
+  type EventSubscriptionLimitCategoryId,
+  type EventSubscriptionLimitRuleInfo,
+} from "../../shared/event-subscription-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4507,6 +4516,64 @@ export type ExtensionProcessExecutionLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 イベント購読制限まわりの規則の一覧。 */
+export type ExtensionEventSubscriptionLimitRuleListResult = {
+  rules: EventSubscriptionLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 イベント購読制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionEventSubscriptionLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: EventSubscriptionLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 イベント購読制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionEventSubscriptionLimitCounts = {
+  total: number;
+  byCategory: Record<EventSubscriptionLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のイベント購読の参照可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionEventSubscriptionLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseWorkspaceEvents: boolean;
+  canUseFileWatcherLimitInfo: boolean;
+  canUseProcessExecutionLimitInfo: boolean;
+  canUseEventSubscriptionLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  eventTypes: number;
+  subscriptionsPerType: number;
+  maxSubscriptions: number;
+  subscribedTypeCount: number;
+  subscriptionCount: number;
+  remainingSubscriptions: number;
+  payloadFields: number;
+  pathChars: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5920,7 +5987,8 @@ const MAX_STATUS_BAR_ITEMS_PER_EXTENSION =
   STATUSBAR_LIMITS.itemsPerExtension;
 const MAX_STATUS_BAR_TEXT_CHARS = STATUSBAR_LIMITS.textChars;
 const MAX_STATUS_BAR_TOOLTIP_CHARS = STATUSBAR_LIMITS.tooltipChars;
-const MAX_EVENT_SUBSCRIPTIONS_PER_TYPE = 32;
+const MAX_EVENT_SUBSCRIPTIONS_PER_TYPE =
+  EVENT_SUBSCRIPTION_LIMIT_LIMITS.subscriptionsPerType;
 const MAX_COMMAND_CHARS = STATUSBAR_LIMITS.commandChars;
 const MAX_QUICK_PICK_ITEMS = DISPLAY_LIMITS.quickPickItems;
 const MAX_QUICK_PICK_LABEL_CHARS = DISPLAY_LIMITS.quickPickLabelChars;
@@ -6191,6 +6259,11 @@ const MAX_PROCESS_EXECUTION_LIMIT_RULES_RETURNED =
 const MAX_PROCESS_EXECUTION_LIMIT_RULE_ID_CHARS =
   PROCESS_EXECUTION_LIMIT_LIMITS.ruleIdChars;
 const MAX_PROCESS_EXECUTION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_EVENT_SUBSCRIPTION_LIMIT_RULES_RETURNED =
+  EVENT_SUBSCRIPTION_LIMIT_LIMITS.rulesReturned;
+const MAX_EVENT_SUBSCRIPTION_LIMIT_RULE_ID_CHARS =
+  EVENT_SUBSCRIPTION_LIMIT_LIMITS.ruleIdChars;
+const MAX_EVENT_SUBSCRIPTION_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_KEYBINDING_SNIPPET_RETURNED = 100;
 const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const MAX_THEME_INFO_RETURNED = 100;
@@ -21330,6 +21403,223 @@ function getProcessExecutionLimitSelf(
   };
 }
 
+/** 💡 イベント購読制限まわりの規則を公開用に整える。 */
+function asEventSubscriptionLimitRuleInfo(
+  rule: EventSubscriptionLimitRuleInfo,
+): EventSubscriptionLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_EVENT_SUBSCRIPTION_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_EVENT_SUBSCRIPTION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 イベント購読制限まわりの規則の一覧上限を検証する。 */
+function eventSubscriptionLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_EVENT_SUBSCRIPTION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_EVENT_SUBSCRIPTION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `イベント購読制限まわりの規則の上限は1〜${MAX_EVENT_SUBSCRIPTION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 イベント購読制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getEventSubscriptionLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionEventSubscriptionLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.eventSubscriptionLimitInfo",
+  );
+  const maxResults = eventSubscriptionLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: EventSubscriptionLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = EVENT_SUBSCRIPTION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as EventSubscriptionLimitCategoryId)
+    ) {
+      throw new Error(
+        "イベント購読制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as EventSubscriptionLimitCategoryId;
+  }
+  const filtered = EVENT_SUBSCRIPTION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asEventSubscriptionLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでイベント購読制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getEventSubscriptionLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): EventSubscriptionLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.eventSubscriptionLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_EVENT_SUBSCRIPTION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "イベント購読制限まわりの規則のIDが不正です。");
+  }
+  const rule = eventSubscriptionLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asEventSubscriptionLimitRuleInfo(rule);
+}
+
+/** 💡 イベント購読制限まわりの形式と上限を返す。 */
+function getEventSubscriptionLimitFormat(
+  entry: RunningExtension,
+): ExtensionEventSubscriptionLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.eventSubscriptionLimitInfo",
+  );
+  return {
+    fields: EVENT_SUBSCRIPTION_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: EVENT_SUBSCRIPTION_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_EVENT_SUBSCRIPTION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_EVENT_SUBSCRIPTION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 イベント購読制限まわりの規則の件数を分類で集計する。 */
+function getEventSubscriptionLimitCounts(
+  entry: RunningExtension,
+): ExtensionEventSubscriptionLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.eventSubscriptionLimitInfo",
+  );
+  const counts: ExtensionEventSubscriptionLimitCounts = {
+    total: EVENT_SUBSCRIPTION_LIMIT_RULES.length,
+    byCategory: {
+      subscription: 0, handler: 0, delivery: 0,
+      payload: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of EVENT_SUBSCRIPTION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のイベント購読の参照可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getEventSubscriptionLimitSelf(
+  entry: RunningExtension,
+): ExtensionEventSubscriptionLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.eventSubscriptionLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  const L = EVENT_SUBSCRIPTION_LIMIT_LIMITS;
+  const subscriptionCount = [...entry.eventSubscriptions.values()]
+    .reduce((total, count) => total + count, 0);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseWorkspaceEvents: entry.info.capabilities.includes(
+      "workspace.events",
+    ),
+    canUseFileWatcherLimitInfo: entry.info.capabilities.includes(
+      "workbench.fileWatcherLimitInfo",
+    ),
+    canUseProcessExecutionLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.processExecutionLimitInfo",
+      ),
+    canUseEventSubscriptionLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.eventSubscriptionLimitInfo",
+      ),
+    ruleCount: L.ruleCount,
+    categoryCount: L.categoryCount,
+    capabilityCatalogCount: L.capabilityCatalogCount,
+    eventTypes: L.eventTypes,
+    subscriptionsPerType: L.subscriptionsPerType,
+    maxSubscriptions: L.maxSubscriptions,
+    subscribedTypeCount: entry.eventSubscriptions.size,
+    subscriptionCount,
+    remainingSubscriptions: remaining(
+      L.maxSubscriptions,
+      subscriptionCount,
+    ),
+    payloadFields: L.payloadFields,
+    pathChars: L.pathChars,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      L.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow: L.operationsPerWindow,
+    operationWindowMs: L.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -28218,6 +28508,21 @@ async function handleApiCall(
     case "workbench.getProcessExecutionLimitSelf": {
       return getProcessExecutionLimitSelf(entry);
     }
+    case "workbench.getEventSubscriptionLimitRules": {
+      return getEventSubscriptionLimitRules(entry, args);
+    }
+    case "workbench.getEventSubscriptionLimitRule": {
+      return getEventSubscriptionLimitRule(entry, args);
+    }
+    case "workbench.getEventSubscriptionLimitFormat": {
+      return getEventSubscriptionLimitFormat(entry);
+    }
+    case "workbench.getEventSubscriptionLimitCounts": {
+      return getEventSubscriptionLimitCounts(entry);
+    }
+    case "workbench.getEventSubscriptionLimitSelf": {
+      return getEventSubscriptionLimitSelf(entry);
+    }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
   }
@@ -28238,7 +28543,7 @@ function asEventRelativePath(value: string | undefined): string | undefined {
   if (
     value === undefined ||
     value === "" ||
-    value.length > MAX_PATH_CHARS ||
+    value.length > EVENT_SUBSCRIPTION_LIMIT_LIMITS.pathChars ||
     path.isAbsolute(value) ||
     /^[a-zA-Z]:[\\/]/.test(value)
   ) {

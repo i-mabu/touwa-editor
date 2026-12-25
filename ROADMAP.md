@@ -131,7 +131,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.languageServerLimitInfo` 権限の拡張の言語サーバー制限まわりの規則と自身の参照可否・件数・上限の参照、拡張API `1.99.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.fileWatcherLimitInfo` 権限の拡張のファイル監視制限まわりの規則と自身の参照可否・件数・上限の参照、拡張API `1.100.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.processExecutionLimitInfo` 権限の拡張のプロセス実行制限まわりの規則と自身の参照可否・件数・上限の参照、拡張API `1.101.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.101.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.eventSubscriptionLimitInfo` 権限の拡張のイベント購読制限まわりの規則と自身の参照可否・件数・上限の参照、拡張API `1.102.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.102.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 
