@@ -4,7 +4,7 @@
 
 拡張機能は既定では**検出と情報表示のみ**です。拡張パネルで利用者が明示的に「有効化」した拡張だけが、Extension Host（拡張ごとの子プロセス＋ `node:vm` 隔離）で実行されます。有効化状態はユーザーデータに保存され、次回起動時も自動で起動します。「無効化」で即座に停止します。
 
-拡張APIの現在のバージョンは **1.102.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
+拡張APIの現在のバージョンは **1.103.0** で、アプリ本体のバージョンとは独立に管理されます。マニフェストの `apiVersion`（拡張APIへの要求）と `engines.touwa`（本体版への要求）を両方判定し、拡張パネルへ現在の版、各拡張の要件、互換状態と理由を表示します。
 
 ## 置き場所
 
@@ -570,6 +570,7 @@ exports.deactivate = () => {};
 | `touwa.fileWatcherLimitInfo.getAll(options?)` / `get(id)` / `getFormat()` / `getCounts()` / `getSelf()` | `workbench.fileWatcherLimitInfo` | ファイル監視制限まわりの規則16件・形式・分類別件数・この拡張自身のファイル監視参照可否・件数・上限を返す。パス・本文・設定値・秘密情報・他の拡張の状態は返さず、参照のみ |
 | `touwa.processExecutionLimitInfo.getAll(options?)` / `get(id)` / `getFormat()` / `getCounts()` / `getSelf()` | `workbench.processExecutionLimitInfo` | プロセス実行制限まわりの規則16件・形式・分類別件数・この拡張自身のプロセス実行参照可否・件数・上限を返す。パス・本文・設定値・秘密情報・他の拡張の状態は返さず、参照のみ |
 | `touwa.eventSubscriptionLimitInfo.getAll(options?)` / `get(id)` / `getFormat()` / `getCounts()` / `getSelf()` | `workbench.eventSubscriptionLimitInfo` | イベント購読制限まわりの規則16件・形式・分類別件数・この拡張自身のイベント購読参照可否・件数・上限を返す。パス・本文・設定値・秘密情報・他の拡張の状態は返さず、参照のみ |
+| `touwa.ipcRequestLimitInfo.getAll(options?)` / `get(id)` / `getFormat()` / `getCounts()` / `getSelf()` | `workbench.ipcRequestLimitInfo` | IPCリクエスト制限まわりの規則16件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限（参照のみ） |
 | `touwa.extensionLimitInfo.get(id)` | `workbench.extensionLimitInfo` | IDで拡張制限まわりの規則1件を返す。未知のIDは `null`、形式が不正なIDは拒否する |
 | `touwa.extensionLimitInfo.getFormat()` / `getCounts()` | `workbench.extensionLimitInfo` | 形式 `{ fields, categories, maxRulesReturned, maxRuleIdChars }` と、分類別の件数集計 `{ total, byCategory, totalLimits, totalExamples }` を返す |
 | `touwa.extensionLimitInfo.getSelf()` | `workbench.extensionLimitInfo` | この拡張自身の拡張情報の参照可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseExtensions, canUseExtensionLimitInfo, ruleCount, categoryCount, capabilityCatalogCount, scopeCount, enabledReturned, extensionIdChars, textChars, nameChars, versionChars, publisherChars, capabilitiesReturned, commandsReturned, commandTitleChars, activationEventsReturned, activationEventChars, requirementChars, compatibilityStatusChars, appVersionChars, operationCountInWindow, operationRemainingInWindow, operationsPerWindow, operationWindowMs, registeredCommandCount, capabilityCount }` を返す。パス・本文・設定値・秘密情報・他の拡張の状態は返らない |

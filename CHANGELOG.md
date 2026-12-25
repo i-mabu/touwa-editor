@@ -8,6 +8,16 @@
 
 - 依存関係の安定化（#115）。CI にロック済み依存の監査（`npm audit --audit-level=high`）を追加し、Dependabot を週次化して minor/patch を生態系ごとにグループ化した（major は個別 PR のまま）。更新・戻し手順を CONTRIBUTING（英日）に明記。ロック内容とバージョン表記は不変
 
+## [1.111.0] - 2026-12-25
+
+### 追加
+
+- 拡張APIのさらなる拡大（拡張API `1.103.0`）: `workbench.ipcRequestLimitInfo` 権限に対応するIPCリクエスト制限の情報の追随APIを追加（#125）。既存の情報APIと制限情報APIを棚卸しし、未整備だったIPCリクエストまわりを新権限・名前空間で補う判断とし、イベント購読制限の情報の参照（`workbench.eventSubscriptionLimitInfo`）・プロセス実行制限の情報の参照（`workbench.processExecutionLimitInfo`）とは分離した。workbench は各領域の制限情報で既に覆われているため選ばなかった。`touwa.ipcRequestLimitInfo.getAll(options?)` は拡張のIPCリクエスト制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.ipcRequestLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.ipcRequestLimitInfo.getSelf()` はこの拡張自身のIPCリクエスト参照可否・件数・上限を返す。規則は変更対象パスの件数と要素の検証、ログ件数とコミットメッセージの上限、ブレークポイント件数と行番号の上限、文書文字数と位置・送信元の検証、この情報の参照頻度・一覧とIDの入力検証・自身の件数の参照、権限ごとの分離と参照のみで、パス・本文・設定値・秘密情報や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは123件
+
+### 変更
+
+- IPCリクエスト制限まわりの上限を `src/shared/ipc-request-limit-info.ts` へ集約し、変更対象パス・ログ件数・ブレークポイント・行・列・文書文字数・コミットメッセージの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.111.0`・拡張API `~1.103.0` へ追随
+
 ## [1.110.0] - 2026-12-25
 
 ### 追加

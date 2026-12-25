@@ -330,6 +330,15 @@ import {
   type EventSubscriptionLimitRuleInfo,
 } from "../../shared/event-subscription-limit-info.ts";
 import {
+  IPC_REQUEST_LIMIT_CATEGORY_VALUES,
+  IPC_REQUEST_LIMIT_LIMITS,
+  IPC_REQUEST_LIMIT_RULES,
+  IPC_REQUEST_LIMIT_RULE_FIELDS,
+  ipcRequestLimitRuleForId,
+  type IpcRequestLimitCategoryId,
+  type IpcRequestLimitRuleInfo,
+} from "../../shared/ipc-request-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4574,6 +4583,63 @@ export type ExtensionEventSubscriptionLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 IPCリクエスト制限まわりの規則の一覧。 */
+export type ExtensionIpcRequestLimitRuleListResult = {
+  rules: IpcRequestLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 IPCリクエスト制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionIpcRequestLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: IpcRequestLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 IPCリクエスト制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionIpcRequestLimitCounts = {
+  total: number;
+  byCategory: Record<IpcRequestLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のIPCリクエストの参照可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionIpcRequestLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseProcessExecutionLimitInfo: boolean;
+  canUseEventSubscriptionLimitInfo: boolean;
+  canUseIpcRequestLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  mutationPaths: number;
+  mutationOperations: number;
+  logLimit: number;
+  commitMessageChars: number;
+  breakpoints: number;
+  maxLine: number;
+  maxColumn: number;
+  documentChars: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -6264,6 +6330,11 @@ const MAX_EVENT_SUBSCRIPTION_LIMIT_RULES_RETURNED =
 const MAX_EVENT_SUBSCRIPTION_LIMIT_RULE_ID_CHARS =
   EVENT_SUBSCRIPTION_LIMIT_LIMITS.ruleIdChars;
 const MAX_EVENT_SUBSCRIPTION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_IPC_REQUEST_LIMIT_RULES_RETURNED =
+  IPC_REQUEST_LIMIT_LIMITS.rulesReturned;
+const MAX_IPC_REQUEST_LIMIT_RULE_ID_CHARS =
+  IPC_REQUEST_LIMIT_LIMITS.ruleIdChars;
+const MAX_IPC_REQUEST_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_KEYBINDING_SNIPPET_RETURNED = 100;
 const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const MAX_THEME_INFO_RETURNED = 100;
@@ -21559,7 +21630,7 @@ function getEventSubscriptionLimitCounts(
 }
 
 /**
- * 💡 この拡張自身のイベント購読の参照可否と件数・上限を返す。
+ * 💡 この拡張自身のIPCリクエストの参照可否と件数・上限を返す。
  * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
  * 💡 参照のみで上限は変更できない。
  */
@@ -21608,6 +21679,216 @@ function getEventSubscriptionLimitSelf(
     ),
     payloadFields: L.payloadFields,
     pathChars: L.pathChars,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      L.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow: L.operationsPerWindow,
+    operationWindowMs: L.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
+/** 💡 IPCリクエスト制限まわりの規則を公開用に整える。 */
+function asIpcRequestLimitRuleInfo(
+  rule: IpcRequestLimitRuleInfo,
+): IpcRequestLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_IPC_REQUEST_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_IPC_REQUEST_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 IPCリクエスト制限まわりの規則の一覧上限を検証する。 */
+function ipcRequestLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_IPC_REQUEST_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_IPC_REQUEST_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `IPCリクエスト制限まわりの規則の上限は1〜${MAX_IPC_REQUEST_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 IPCリクエスト制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getIpcRequestLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionIpcRequestLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.ipcRequestLimitInfo",
+  );
+  const maxResults = ipcRequestLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: IpcRequestLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = IPC_REQUEST_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as IpcRequestLimitCategoryId)
+    ) {
+      throw new Error(
+        "IPCリクエスト制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as IpcRequestLimitCategoryId;
+  }
+  const filtered = IPC_REQUEST_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asIpcRequestLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでIPCリクエスト制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getIpcRequestLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): IpcRequestLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.ipcRequestLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_IPC_REQUEST_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "IPCリクエスト制限まわりの規則のIDが不正です。");
+  }
+  const rule = ipcRequestLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asIpcRequestLimitRuleInfo(rule);
+}
+
+/** 💡 IPCリクエスト制限まわりの形式と上限を返す。 */
+function getIpcRequestLimitFormat(
+  entry: RunningExtension,
+): ExtensionIpcRequestLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.ipcRequestLimitInfo",
+  );
+  return {
+    fields: IPC_REQUEST_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: IPC_REQUEST_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_IPC_REQUEST_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_IPC_REQUEST_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 IPCリクエスト制限まわりの規則の件数を分類で集計する。 */
+function getIpcRequestLimitCounts(
+  entry: RunningExtension,
+): ExtensionIpcRequestLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.ipcRequestLimitInfo",
+  );
+  const counts: ExtensionIpcRequestLimitCounts = {
+    total: IPC_REQUEST_LIMIT_RULES.length,
+    byCategory: {
+      mutation: 0, history: 0, debug: 0,
+      document: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of IPC_REQUEST_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のIPCリクエストの参照可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getIpcRequestLimitSelf(
+  entry: RunningExtension,
+): ExtensionIpcRequestLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.ipcRequestLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  const L = IPC_REQUEST_LIMIT_LIMITS;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseProcessExecutionLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.processExecutionLimitInfo",
+      ),
+    canUseEventSubscriptionLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.eventSubscriptionLimitInfo",
+      ),
+    canUseIpcRequestLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.ipcRequestLimitInfo",
+      ),
+    ruleCount: L.ruleCount,
+    categoryCount: L.categoryCount,
+    capabilityCatalogCount: L.capabilityCatalogCount,
+    mutationPaths: L.mutationPaths,
+    mutationOperations: L.mutationOperations,
+    logLimit: L.logLimit,
+    commitMessageChars: L.commitMessageChars,
+    breakpoints: L.breakpoints,
+    maxLine: L.maxLine,
+    maxColumn: L.maxColumn,
+    documentChars: L.documentChars,
     operationCountInWindow: entry.workbenchOperationTimes.length,
     operationRemainingInWindow: remaining(
       L.operationsPerWindow,
@@ -28522,6 +28803,21 @@ async function handleApiCall(
     }
     case "workbench.getEventSubscriptionLimitSelf": {
       return getEventSubscriptionLimitSelf(entry);
+    }
+    case "workbench.getIpcRequestLimitRules": {
+      return getIpcRequestLimitRules(entry, args);
+    }
+    case "workbench.getIpcRequestLimitRule": {
+      return getIpcRequestLimitRule(entry, args);
+    }
+    case "workbench.getIpcRequestLimitFormat": {
+      return getIpcRequestLimitFormat(entry);
+    }
+    case "workbench.getIpcRequestLimitCounts": {
+      return getIpcRequestLimitCounts(entry);
+    }
+    case "workbench.getIpcRequestLimitSelf": {
+      return getIpcRequestLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

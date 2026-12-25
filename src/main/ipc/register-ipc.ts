@@ -117,18 +117,19 @@ import {
   writeWorkspaceFile,
   type SearchOptions,
 } from "../workspace/workspace-service.ts";
+import { IPC_REQUEST_LIMIT_LIMITS } from "../../shared/ipc-request-limit-info.ts";
 import {
   createWorkspaceWatcher,
   type WorkspaceChange,
 } from "../workspace/watcher.ts";
 
-const MAX_MUTATION_PATHS = 200;
-const MAX_LOG_LIMIT = 100;
-const MAX_BREAKPOINTS = 500;
-const MAX_LINE = 1_000_000;
-const MAX_COLUMN = 100_000;
-const MAX_DOCUMENT_CHARS = 2_000_000;
-const MAX_COMMIT_MESSAGE = 4000;
+const MAX_MUTATION_PATHS = IPC_REQUEST_LIMIT_LIMITS.mutationPaths;
+const MAX_LOG_LIMIT = IPC_REQUEST_LIMIT_LIMITS.logLimit;
+const MAX_BREAKPOINTS = IPC_REQUEST_LIMIT_LIMITS.breakpoints;
+const MAX_LINE = IPC_REQUEST_LIMIT_LIMITS.maxLine;
+const MAX_COLUMN = IPC_REQUEST_LIMIT_LIMITS.maxColumn;
+const MAX_DOCUMENT_CHARS = IPC_REQUEST_LIMIT_LIMITS.documentChars;
+const MAX_COMMIT_MESSAGE = IPC_REQUEST_LIMIT_LIMITS.commitMessageChars;
 
 // 💡 所有ウィンドウごとのターミナル状態。出力や入力は保持しない。
 type TerminalOwnerInfo = {
