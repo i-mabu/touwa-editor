@@ -2,6 +2,33 @@
 // 💡 拡張APIへ渡すのは形式の説明だけで、実際のコマンド文字列・引数の値・
 // 💡 環境変数・作業フォルダーなど実行に関わる詳細は含めない。
 
+import { DEBUG_EXECUTION_LIMITS } from "./debug-execution-info.ts";
+import { TASK_EXECUTION_LIMITS } from "./task-execution-info.ts";
+
+/** 💡 実行構成まわりの上限値。説明文と Main 側の参照で同じ値を使う。 */
+export const RUN_CONFIGURATION_LIMITS = {
+  returned: 100,
+  taskTypes: TASK_EXECUTION_LIMITS.providerTypes,
+  debugTypes: DEBUG_EXECUTION_LIMITS.providerTypes,
+  taskLabelChars: TASK_EXECUTION_LIMITS.providedLabelChars,
+  workspaceTaskLabelChars: TASK_EXECUTION_LIMITS.taskLabelChars,
+  debugNameChars: DEBUG_EXECUTION_LIMITS.providedLabelChars,
+  detailChars: TASK_EXECUTION_LIMITS.detailChars,
+  providedArgs: TASK_EXECUTION_LIMITS.providedArgs,
+  providedArgChars: TASK_EXECUTION_LIMITS.providedArgChars,
+  workspaceTasks: TASK_EXECUTION_LIMITS.workspaceTasks,
+  workspaceArgs: TASK_EXECUTION_LIMITS.workspaceArgs,
+  workspaceArgChars: TASK_EXECUTION_LIMITS.workspaceArgChars,
+  workspaceAdapters: DEBUG_EXECUTION_LIMITS.workspaceAdapters,
+  adapterIdChars: DEBUG_EXECUTION_LIMITS.adapterIdChars,
+  adapterArgs: DEBUG_EXECUTION_LIMITS.adapterArgs,
+  adapterArgChars: DEBUG_EXECUTION_LIMITS.adapterArgChars,
+  adapterExtensions: DEBUG_EXECUTION_LIMITS.adapterExtensions,
+  launchKeys: DEBUG_EXECUTION_LIMITS.launchKeys,
+  launchJsonChars: DEBUG_EXECUTION_LIMITS.launchJsonChars,
+} as const;
+const R = RUN_CONFIGURATION_LIMITS;
+
 /** 💡 定義の項目1件の説明。値は含めない。 */
 export interface RunConfigurationFieldInfo {
   name: string;
@@ -34,17 +61,17 @@ export const DEBUG_ADAPTER_FILE = ".touwa/debug.json";
 const LABEL_FIELD: RunConfigurationFieldInfo = {
   name: "label",
   required: true,
-  description: "表示名（100文字まで）",
+  description: `表示名（${R.taskLabelChars}文字まで）`,
 };
 const DETAIL_FIELD: RunConfigurationFieldInfo = {
   name: "detail",
   required: false,
-  description: "説明文（256文字まで）",
+  description: `説明文（${R.detailChars}文字まで）`,
 };
 const NAME_FIELD: RunConfigurationFieldInfo = {
   name: "name",
   required: true,
-  description: "表示名（128文字まで）",
+  description: `表示名（${R.debugNameChars}文字まで）`,
 };
 const PROGRAM_FIELD: RunConfigurationFieldInfo = {
   name: "program",
@@ -94,7 +121,7 @@ export const TASK_DEFINITION_TYPES: readonly TaskDefinitionTypeInfo[] = [
       {
         name: "args",
         required: false,
-        description: "引数の配列（最大16件、各256文字まで）",
+        description: `引数の配列（最大${R.providedArgs}件、各${R.providedArgChars}文字まで）`,
       },
     ],
   },
@@ -109,7 +136,7 @@ export const TASK_DEFINITION_TYPES: readonly TaskDefinitionTypeInfo[] = [
       {
         name: "args",
         required: false,
-        description: "引数の配列（最大16件、各256文字まで）",
+        description: `引数の配列（最大${R.providedArgs}件、各${R.providedArgChars}文字まで）`,
       },
     ],
   },
@@ -121,7 +148,7 @@ export const TASK_DEFINITION_FILE_FIELDS: readonly RunConfigurationFieldInfo[] =
     {
       name: "label",
       required: true,
-      description: "表示名で実行時の指定キー（100文字まで、重複不可）",
+      description: `表示名で実行時の指定キー（${R.workspaceTaskLabelChars}文字まで、重複不可）`,
     },
     {
       name: "command",
@@ -131,7 +158,7 @@ export const TASK_DEFINITION_FILE_FIELDS: readonly RunConfigurationFieldInfo[] =
     {
       name: "args",
       required: true,
-      description: "引数の配列（最大64件）",
+      description: `引数の配列（最大${R.workspaceArgs}件、各${R.workspaceArgChars}文字まで）`,
     },
     {
       name: "cwd",
@@ -185,7 +212,7 @@ export const DEBUG_ADAPTER_FILE_FIELDS: readonly RunConfigurationFieldInfo[] =
     {
       name: "id",
       required: true,
-      description: "アダプター id（64文字まで、重複不可）",
+      description: `アダプター id（${R.adapterIdChars}文字まで、重複不可）`,
     },
     {
       name: "command",
@@ -195,17 +222,17 @@ export const DEBUG_ADAPTER_FILE_FIELDS: readonly RunConfigurationFieldInfo[] =
     {
       name: "args",
       required: true,
-      description: "引数の配列（最大32件、各1024文字まで）",
+      description: `引数の配列（最大${R.adapterArgs}件、各${R.adapterArgChars}文字まで）`,
     },
     {
       name: "extensions",
       required: true,
-      description: "対象の拡張子（最大16件）",
+      description: `対象の拡張子（最大${R.adapterExtensions}件）`,
     },
     {
       name: "launch",
       required: false,
-      description: "DAP 起動引数の追加項目（最大32キー）",
+      description: `DAP 起動引数の追加項目（最大${R.launchKeys}キー）`,
     },
   ];
 

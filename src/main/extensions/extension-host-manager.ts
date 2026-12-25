@@ -285,6 +285,15 @@ import {
   type EditorTabLimitRuleInfo,
 } from "../../shared/editor-tab-limit-info.ts";
 import {
+  RUN_CONFIGURATION_LIMIT_CATEGORY_VALUES,
+  RUN_CONFIGURATION_LIMIT_LIMITS,
+  RUN_CONFIGURATION_LIMIT_RULES,
+  RUN_CONFIGURATION_LIMIT_RULE_FIELDS,
+  runConfigurationLimitRuleForId,
+  type RunConfigurationLimitCategoryId,
+  type RunConfigurationLimitRuleInfo,
+} from "../../shared/run-configuration-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4212,6 +4221,88 @@ export type ExtensionEditorTabLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 実行構成制限まわりの規則の一覧。 */
+export type ExtensionRunConfigurationLimitRuleListResult = {
+  rules: RunConfigurationLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 実行構成制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionRunConfigurationLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: RunConfigurationLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 実行構成制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionRunConfigurationLimitCounts = {
+  total: number;
+  byCategory: Record<RunConfigurationLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の実行構成の参照可否と件数・上限。
+ * 💡 パス・コマンド・引数の値・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionRunConfigurationLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseTaskDefinitions: boolean;
+  canUseDebugConfigurations: boolean;
+  canUseRunConfigurationLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  returned: number;
+  taskTypes: number;
+  debugTypes: number;
+  taskProvidersPerExtension: number;
+  debugProvidersPerExtension: number;
+  providedTasksPerProvider: number;
+  providedTasksTotal: number;
+  providedConfigurationsPerProvider: number;
+  providedConfigurationsTotal: number;
+  taskLabelChars: number;
+  workspaceTaskLabelChars: number;
+  debugNameChars: number;
+  detailChars: number;
+  scriptChars: number;
+  programPathChars: number;
+  providedArgs: number;
+  providedArgChars: number;
+  workspaceTasks: number;
+  workspaceArgs: number;
+  workspaceArgChars: number;
+  workspaceAdapters: number;
+  adapterIdChars: number;
+  adapterArgs: number;
+  adapterArgChars: number;
+  adapterExtensions: number;
+  launchKeys: number;
+  launchJsonChars: number;
+  taskProviderCount: number;
+  taskProviderRemaining: number;
+  providedTaskCount: number;
+  debugProviderCount: number;
+  debugProviderRemaining: number;
+  providedConfigurationCount: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5871,8 +5962,15 @@ const MAX_LANGUAGE_LIMIT_RULES_RETURNED =
 const MAX_LANGUAGE_LIMIT_RULE_ID_CHARS =
   LANGUAGE_LIMIT_LIMITS.ruleIdChars;
 const MAX_LANGUAGE_LIMIT_RULE_TEXT_CHARS = 512;
-const MAX_RUN_CONFIGURATION_RETURNED = 100;
-const MAX_DEBUG_ADAPTER_ID_CHARS = 64;
+const MAX_RUN_CONFIGURATION_RETURNED =
+  RUN_CONFIGURATION_LIMIT_LIMITS.returned;
+const MAX_DEBUG_ADAPTER_ID_CHARS =
+  RUN_CONFIGURATION_LIMIT_LIMITS.adapterIdChars;
+const MAX_RUN_CONFIGURATION_LIMIT_RULES_RETURNED =
+  RUN_CONFIGURATION_LIMIT_LIMITS.rulesReturned;
+const MAX_RUN_CONFIGURATION_LIMIT_RULE_ID_CHARS =
+  RUN_CONFIGURATION_LIMIT_LIMITS.ruleIdChars;
+const MAX_RUN_CONFIGURATION_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_KEYBINDING_SNIPPET_RETURNED = 100;
 const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const MAX_THEME_INFO_RETURNED = 100;
@@ -20135,6 +20233,247 @@ function getEditorTabLimitSelf(
   };
 }
 
+/** 💡 実行構成制限まわりの規則を公開用に整える。 */
+function asRunConfigurationLimitRuleInfo(
+  rule: RunConfigurationLimitRuleInfo,
+): RunConfigurationLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_RUN_CONFIGURATION_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_RUN_CONFIGURATION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 実行構成制限まわりの規則の一覧上限を検証する。 */
+function runConfigurationLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_RUN_CONFIGURATION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_RUN_CONFIGURATION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `実行構成制限まわりの規則の上限は1〜${MAX_RUN_CONFIGURATION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 実行構成制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getRunConfigurationLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionRunConfigurationLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.runConfigurationLimitInfo",
+  );
+  const maxResults = runConfigurationLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: RunConfigurationLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = RUN_CONFIGURATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as RunConfigurationLimitCategoryId)
+    ) {
+      throw new Error(
+        "実行構成制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as RunConfigurationLimitCategoryId;
+  }
+  const filtered = RUN_CONFIGURATION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asRunConfigurationLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで実行構成制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getRunConfigurationLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): RunConfigurationLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.runConfigurationLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_RUN_CONFIGURATION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "実行構成制限まわりの規則のIDが不正です。");
+  }
+  const rule = runConfigurationLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asRunConfigurationLimitRuleInfo(rule);
+}
+
+/** 💡 実行構成制限まわりの形式と上限を返す。 */
+function getRunConfigurationLimitFormat(
+  entry: RunningExtension,
+): ExtensionRunConfigurationLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.runConfigurationLimitInfo",
+  );
+  return {
+    fields: RUN_CONFIGURATION_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: RUN_CONFIGURATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_RUN_CONFIGURATION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_RUN_CONFIGURATION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 実行構成制限まわりの規則の件数を分類で集計する。 */
+function getRunConfigurationLimitCounts(
+  entry: RunningExtension,
+): ExtensionRunConfigurationLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.runConfigurationLimitInfo",
+  );
+  const counts: ExtensionRunConfigurationLimitCounts = {
+    total: RUN_CONFIGURATION_LIMIT_RULES.length,
+    byCategory: {
+      task: 0, debug: 0, file: 0,
+      request: 0, scope: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of RUN_CONFIGURATION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の実行構成の参照可否と件数・上限を返す。
+ * 💡 パス・コマンド・引数の値・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getRunConfigurationLimitSelf(
+  entry: RunningExtension,
+): ExtensionRunConfigurationLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.runConfigurationLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  const L = RUN_CONFIGURATION_LIMIT_LIMITS;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseTaskDefinitions: entry.info.capabilities.includes(
+      "workbench.taskDefinitions",
+    ),
+    canUseDebugConfigurations: entry.info.capabilities.includes(
+      "workbench.debugConfigurations",
+    ),
+    canUseRunConfigurationLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.runConfigurationLimitInfo",
+      ),
+    ruleCount: L.ruleCount,
+    categoryCount: L.categoryCount,
+    capabilityCatalogCount: L.capabilityCatalogCount,
+    returned: L.returned,
+    taskTypes: L.taskTypes,
+    debugTypes: L.debugTypes,
+    taskProvidersPerExtension: L.taskProvidersPerExtension,
+    debugProvidersPerExtension: L.debugProvidersPerExtension,
+    providedTasksPerProvider: L.providedTasksPerProvider,
+    providedTasksTotal: L.providedTasksTotal,
+    providedConfigurationsPerProvider:
+      L.providedConfigurationsPerProvider,
+    providedConfigurationsTotal: L.providedConfigurationsTotal,
+    taskLabelChars: L.taskLabelChars,
+    workspaceTaskLabelChars: L.workspaceTaskLabelChars,
+    debugNameChars: L.debugNameChars,
+    detailChars: L.detailChars,
+    scriptChars: L.scriptChars,
+    programPathChars: L.programPathChars,
+    providedArgs: L.providedArgs,
+    providedArgChars: L.providedArgChars,
+    workspaceTasks: L.workspaceTasks,
+    workspaceArgs: L.workspaceArgs,
+    workspaceArgChars: L.workspaceArgChars,
+    workspaceAdapters: L.workspaceAdapters,
+    adapterIdChars: L.adapterIdChars,
+    adapterArgs: L.adapterArgs,
+    adapterArgChars: L.adapterArgChars,
+    adapterExtensions: L.adapterExtensions,
+    launchKeys: L.launchKeys,
+    launchJsonChars: L.launchJsonChars,
+    taskProviderCount: entry.taskProviders.size,
+    taskProviderRemaining: remaining(
+      L.taskProvidersPerExtension,
+      entry.taskProviders.size,
+    ),
+    providedTaskCount: entry.providedTasks.size,
+    debugProviderCount: entry.debugConfigurationProviders.size,
+    debugProviderRemaining: remaining(
+      L.debugProvidersPerExtension,
+      entry.debugConfigurationProviders.size,
+    ),
+    providedConfigurationCount:
+      entry.providedDebugConfigurations.size,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      L.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow: L.operationsPerWindow,
+    operationWindowMs: L.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -26962,6 +27301,21 @@ async function handleApiCall(
     }
     case "workbench.getEditorTabLimitSelf": {
       return getEditorTabLimitSelf(entry);
+    }
+    case "workbench.getRunConfigurationLimitRules": {
+      return getRunConfigurationLimitRules(entry, args);
+    }
+    case "workbench.getRunConfigurationLimitRule": {
+      return getRunConfigurationLimitRule(entry, args);
+    }
+    case "workbench.getRunConfigurationLimitFormat": {
+      return getRunConfigurationLimitFormat(entry);
+    }
+    case "workbench.getRunConfigurationLimitCounts": {
+      return getRunConfigurationLimitCounts(entry);
+    }
+    case "workbench.getRunConfigurationLimitSelf": {
+      return getRunConfigurationLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
