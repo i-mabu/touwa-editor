@@ -270,7 +270,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.103.0");
+  assert.equal(EXTENSION_API_VERSION, "1.104.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -397,6 +397,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.processExecutionLimitInfo",
       "workbench.eventSubscriptionLimitInfo",
       "workbench.ipcRequestLimitInfo",
+      "workbench.typecheckExecutionLimitInfo",
     ],
   );
   assert.deepEqual(
@@ -1011,6 +1012,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.ipcRequestLimitInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.104.0",
+    ).map((capability) => capability.id),
+    ["workbench.typecheckExecutionLimitInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -1045,7 +1052,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.103.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.104.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -6096,9 +6103,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.103.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.104.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.ipcRequestLimitInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.typecheckExecutionLimitInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7638,7 +7645,7 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 123);
+    assert.equal(all.total, 124);
     assert.equal(all.truncated, true);
     assert.equal(all.permissions.length, 100);
     assert.equal(all.permissions[0].id, "commands");
@@ -7649,7 +7656,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(all.permissions.at(-1).since, "1.80.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 95);
+    assert.equal(workbench.total, 96);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7677,10 +7684,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 123);
+    assert.equal(counts.total, 124);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 95,
+      storage: 2, editor: 3, workbench: 96,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7757,6 +7764,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.101.0"], 1);
     assert.equal(counts.bySince["1.102.0"], 1);
     assert.equal(counts.bySince["1.103.0"], 1);
+    assert.equal(counts.bySince["1.104.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -8027,7 +8035,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.103.0",
+      extensionApiVersion: "1.104.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -12485,7 +12493,7 @@ test("permission limit info is read only and sanitized", async () => {
     assert.equal(self.hasWorkspace, true);
     assert.equal(self.canUsePermissionInfo, true);
     assert.equal(self.canUsePermissionLimitInfo, true);
-    assert.equal(self.catalogCount, 123);
+    assert.equal(self.catalogCount, 124);
     assert.equal(self.categoryCount, 7);
     assert.equal(self.namespaceCount, 24);
     assert.equal(self.workbenchDeclaredCount, 2);
@@ -18256,7 +18264,7 @@ test("extension limit info is read only and sanitized", async () => {
     assert.equal(self.canUseExtensionLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.scopeCount, 2);
     assert.equal(self.enabledReturned, 100);
     assert.equal(self.extensionIdChars, 256);
@@ -18435,7 +18443,7 @@ test("git limit info is read only and sanitized", async () => {
     assert.equal(self.canUseGitLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.statusEntriesReturned, 200);
     assert.equal(self.logDefault, 20);
     assert.equal(self.logMax, 50);
@@ -18610,7 +18618,7 @@ test("workspace limit info is read only and sanitized", async () => {
     assert.equal(self.canUseWorkspaceLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.rootEntriesDefault, 100);
     assert.equal(self.rootEntriesMax, 200);
     assert.equal(self.nameChars, 256);
@@ -18789,7 +18797,7 @@ test("editor tab limit info is read only and sanitized", async () => {
     assert.equal(self.canUseEditorTabLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.textChars, 100000);
     assert.equal(self.maxPosition, 1000000);
     assert.equal(self.pendingRequestsPerExtension, 4);
@@ -18979,7 +18987,7 @@ test("run configuration limit info is read only and sanitized", async () => {
     assert.equal(self.canUseRunConfigurationLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.returned, 100);
     assert.equal(self.taskTypes, 4);
     assert.equal(self.debugTypes, 4);
@@ -19172,7 +19180,7 @@ test("language server limit info exposes rules format counts and self", async ()
     assert.equal(self.canUseLanguageServerLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.serversPerWorkspace, 1);
     assert.equal(self.serverSearchDepth, 6);
     assert.equal(self.bufferBytes, 32000000);
@@ -19344,7 +19352,7 @@ test("file watcher limit info exposes rules format counts and self", async () =>
     assert.equal(self.canUseFileWatcherLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.watcherCount, 0);
     assert.equal(self.watcherRemaining, 4);
     assert.equal(self.watchersPerExtension, 4);
@@ -19500,7 +19508,7 @@ test("process execution limit info exposes rules format counts and self", async 
     assert.equal(self.canUseProcessExecutionLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.maxArgs, 256);
     assert.equal(self.maxArgChars, 32768);
     assert.equal(self.defaultTimeoutMs, 30000);
@@ -19650,7 +19658,7 @@ test("event subscription limit info exposes rules format counts and self", async
     assert.equal(self.canUseEventSubscriptionLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.eventTypes, 6);
     assert.equal(self.subscriptionsPerType, 32);
     assert.equal(self.maxSubscriptions, 192);
@@ -19797,7 +19805,7 @@ test("ipc request limit info exposes rules format counts and self", async () => 
     assert.equal(self.canUseIpcRequestLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 123);
+    assert.equal(self.capabilityCatalogCount, 124);
     assert.equal(self.mutationPaths, 200);
     assert.equal(self.mutationOperations, 3);
     assert.equal(self.logLimit, 100);
@@ -19849,5 +19857,151 @@ test("ipc request limit info is capability gated separately from other permissio
     await assert.rejects(invokeExtensionCommand("user", "noipcrequestlimitinfo-ext", "noipcrequestlimitinfo.self"), /workbench\.ipcRequestLimitInfo/);
   } finally {
     stopExtension("user", "noipcrequestlimitinfo-ext");
+  }
+});
+
+test("typecheck execution limit info exposes rules format counts and self", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "typecheckexecutionlimitinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.104.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "typecheckexecutionlimitinfo.all", title: "All" },
+        { command: "typecheckexecutionlimitinfo.availability", title: "Mutation" },
+        { command: "typecheckexecutionlimitinfo.one", title: "One" },
+        { command: "typecheckexecutionlimitinfo.unknown", title: "Unknown" },
+        { command: "typecheckexecutionlimitinfo.format", title: "Format" },
+        { command: "typecheckexecutionlimitinfo.counts", title: "Counts" },
+        { command: "typecheckexecutionlimitinfo.self", title: "Self" },
+        { command: "typecheckexecutionlimitinfo.badLimit", title: "Bad Limit" },
+        { command: "typecheckexecutionlimitinfo.badCategory", title: "Bad Category" },
+        { command: "typecheckexecutionlimitinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: [
+      "commands",
+      "workbench.eventSubscriptionLimitInfo",
+      "workbench.ipcRequestLimitInfo",
+      "workbench.typecheckExecutionLimitInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.all", async () => touwa.typecheckExecutionLimitInfo.getAll());
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.availability", async () => touwa.typecheckExecutionLimitInfo.getAll({ category: "availability", maxResults: 2 }));
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.one", async () => touwa.typecheckExecutionLimitInfo.get("availability.tsconfig"));
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.unknown", async () => touwa.typecheckExecutionLimitInfo.get("availability.unknown"));
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.format", async () => touwa.typecheckExecutionLimitInfo.getFormat());
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.counts", async () => touwa.typecheckExecutionLimitInfo.getCounts());
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.self", async () => touwa.typecheckExecutionLimitInfo.getSelf());
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.badLimit", async () => touwa.typecheckExecutionLimitInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.badCategory", async () => touwa.typecheckExecutionLimitInfo.getAll({ category: "view" }));
+      touwa.commands.registerCommand("typecheckexecutionlimitinfo.badId", async () => touwa.typecheckExecutionLimitInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.112.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 272,
+    onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "availability.tsconfig");
+    assert.equal(all.rules.at(-1).id, "access.capabilityGate");
+    const availability = await invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.availability");
+    assert.equal(availability.total, 3);
+    assert.equal(availability.rules.length, 2);
+    assert.equal(availability.truncated, true);
+    const one = await invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.one");
+    assert.equal(one.category, "availability");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["requiredFiles", 2],
+      ["availabilityRuleCount", 3],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.format");
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "availability", "execution", "output",
+      "parsing", "request", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      availability: 3, execution: 3, output: 3,
+      parsing: 3, request: 3, access: 1,
+    });
+    assert.equal(counts.totalLimits, 21);
+    assert.equal(counts.totalExamples, 2);
+    const self = await invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.self");
+    assert.equal(self.scope, "user");
+    assert.equal(self.ready, true);
+    assert.equal(self.hasWorkspace, true);
+    assert.equal(self.canUseEventSubscriptionLimitInfo, true);
+    assert.equal(self.canUseIpcRequestLimitInfo, true);
+    assert.equal(self.canUseTypecheckExecutionLimitInfo, true);
+    assert.equal(self.ruleCount, 16);
+    assert.equal(self.categoryCount, 6);
+    assert.equal(self.capabilityCatalogCount, 124);
+    assert.equal(self.requiredFiles, 2);
+    assert.equal(self.commandArguments, 4);
+    assert.equal(self.timeoutMs, 60000);
+    assert.equal(self.maxOutputBytes, 4000000);
+    assert.equal(self.outputStreams, 2);
+    assert.equal(self.diagnosticsReturned, 500);
+    assert.equal(self.parsePatterns, 2);
+    assert.equal(self.severities, 2);
+    assert.equal(self.operationCountInWindow, 7);
+    assert.equal(self.operationRemainingInWindow, 93);
+    assert.equal(self.registeredCommandCount, 10);
+    assert.equal(self.capabilityCount, 4);
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    await assert.rejects(invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "typecheckexecutionlimitinfo-ext", "typecheckexecutionlimitinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "typecheckexecutionlimitinfo-ext");
+  }
+});
+
+test("typecheck execution limit info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "notypecheckexecutionlimitinfo-ext", version: "1.0.0", apiVersion: "^1.104.0", main: "main.js",
+    contributes: { commands: [
+      { command: "notypecheckexecutionlimitinfo.all", title: "All" },
+      { command: "notypecheckexecutionlimitinfo.self", title: "Self" },
+    ] },
+    capabilities: [
+      "commands",
+      "workbench.eventSubscriptionLimitInfo",
+      "workbench.ipcRequestLimitInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("notypecheckexecutionlimitinfo.all", async () => touwa.typecheckExecutionLimitInfo.getAll());
+      touwa.commands.registerCommand("notypecheckexecutionlimitinfo.self", async () => touwa.typecheckExecutionLimitInfo.getSelf());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.112.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 273,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "notypecheckexecutionlimitinfo-ext", "notypecheckexecutionlimitinfo.all"), /workbench\.typecheckExecutionLimitInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "notypecheckexecutionlimitinfo-ext", "notypecheckexecutionlimitinfo.self"), /workbench\.typecheckExecutionLimitInfo/);
+  } finally {
+    stopExtension("user", "notypecheckexecutionlimitinfo-ext");
   }
 });

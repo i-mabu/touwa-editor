@@ -8,6 +8,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { runProcess } from "../process/process-runner.ts";
+import { TYPECHECK_EXECUTION_LIMIT_LIMITS } from "../../shared/typecheck-execution-limit-info.ts";
 
 export type Diagnostic = {
   relativePath: string;
@@ -26,9 +27,11 @@ export type DiagnosticsResult = {
   truncated: boolean;
 };
 
-export const MAX_DIAGNOSTICS = 500;
-const TSC_TIMEOUT_MS = 60_000;
-const TSC_MAX_OUTPUT_BYTES = 4_000_000;
+export const MAX_DIAGNOSTICS =
+  TYPECHECK_EXECUTION_LIMIT_LIMITS.diagnosticsReturned;
+const TSC_TIMEOUT_MS = TYPECHECK_EXECUTION_LIMIT_LIMITS.timeoutMs;
+const TSC_MAX_OUTPUT_BYTES =
+  TYPECHECK_EXECUTION_LIMIT_LIMITS.maxOutputBytes;
 
 const POSITIONED = /^(.+?)\((\d+),(\d+)\): (error|warning) (TS\d+): (.*)$/;
 const GLOBAL = /^(error|warning) (TS\d+): (.*)$/;

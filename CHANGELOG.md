@@ -8,6 +8,16 @@
 
 - 依存関係の安定化（#115）。CI にロック済み依存の監査（`npm audit --audit-level=high`）を追加し、Dependabot を週次化して minor/patch を生態系ごとにグループ化した（major は個別 PR のまま）。更新・戻し手順を CONTRIBUTING（英日）に明記。ロック内容とバージョン表記は不変
 
+## [1.112.0] - 2026-12-25
+
+### 追加
+
+- 拡張APIのさらなる拡大（拡張API `1.104.0`）: `workbench.typecheckExecutionLimitInfo` 権限に対応する型チェック実行制限の情報の追随APIを追加（#126）。既存の情報APIと制限情報APIを棚卸しし、未整備だった型チェック実行まわりを新権限・名前空間で補う判断とし、IPCリクエスト制限の情報の参照（`workbench.ipcRequestLimitInfo`）・イベント購読制限の情報の参照（`workbench.eventSubscriptionLimitInfo`）とは分離した。workbench は各領域の制限情報で既に覆われているため選ばなかった。`touwa.typecheckExecutionLimitInfo.getAll(options?)` は拡張の型チェック実行制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.typecheckExecutionLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.typecheckExecutionLimitInfo.getSelf()` はこの拡張自身の型チェック実行参照可否・件数・上限を返す。規則は設定ファイルとコンパイラの有無による利用可否、固定コマンド・作業場所・実行時間の上限、出力バイト・出力先・診断件数の上限、診断行の解析形式と重要度、この情報の参照頻度・一覧とIDの入力検証・自身の件数の参照、権限ごとの分離と参照のみで、パス・本文・設定値・秘密情報や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは124件
+
+### 変更
+
+- 型チェック実行制限まわりの上限を `src/shared/typecheck-execution-limit-info.ts` へ集約し、診断件数・実行時間・出力バイトの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.112.0`・拡張API `~1.104.0` へ追随
+
 ## [1.111.0] - 2026-12-25
 
 ### 追加

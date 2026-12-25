@@ -3553,6 +3553,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getIpcRequestLimitSelf", {});
       },
     }),
+    typecheckExecutionLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.typecheckExecutionLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getTypecheckExecutionLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.typecheckExecutionLimitInfo");
+        return callApi("workbench.getTypecheckExecutionLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.typecheckExecutionLimitInfo");
+        return callApi("workbench.getTypecheckExecutionLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.typecheckExecutionLimitInfo");
+        return callApi("workbench.getTypecheckExecutionLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.typecheckExecutionLimitInfo");
+        return callApi("workbench.getTypecheckExecutionLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),
