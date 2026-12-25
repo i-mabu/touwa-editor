@@ -222,6 +222,15 @@ import {
   type WorkbenchOperationRuleInfo,
 } from "../../shared/workbench-operation-info.ts";
 import {
+  WORKBENCH_OPERATION_LIMIT_CATEGORY_VALUES,
+  WORKBENCH_OPERATION_LIMIT_LIMITS,
+  WORKBENCH_OPERATION_LIMIT_RULES,
+  WORKBENCH_OPERATION_LIMIT_RULE_FIELDS,
+  workbenchOperationLimitRuleForId,
+  type WorkbenchOperationLimitCategoryId,
+  type WorkbenchOperationLimitRuleInfo,
+} from "../../shared/workbench-operation-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -3718,6 +3727,75 @@ export type ExtensionWorkbenchOperationSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 ワークベンチ操作制限まわりの規則の一覧。 */
+export type ExtensionWorkbenchOperationLimitRuleListResult = {
+  rules: WorkbenchOperationLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ワークベンチ操作制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionWorkbenchOperationLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: WorkbenchOperationLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 ワークベンチ操作制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionWorkbenchOperationLimitCounts = {
+  total: number;
+  byCategory: Record<WorkbenchOperationLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のワークベンチ操作の参照可否と件数・上限。
+ * 💡 コマンド名・パス・本文・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionWorkbenchOperationLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseWorkbenchOperationInfo: boolean;
+  canUseWorkbenchOperationLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  workbenchOperationInfoRuleCount: number;
+  canUseCommands: boolean;
+  canUseSettings: boolean;
+  canUseTerminals: boolean;
+  canUseTasks: boolean;
+  canUseDebug: boolean;
+  canUseGit: boolean;
+  canUseSearch: boolean;
+  canUseProblems: boolean;
+  canUseWorkspace: boolean;
+  operationCount: number;
+  builtinCommandCount: number;
+  commandIdChars: number;
+  settingKeyChars: number;
+  terminalsReturned: number;
+  runningTasksPerExtension: number;
+  gitLogMax: number;
+  searchResultsMax: number;
+  problemsReturned: number;
+  workspaceRootEntriesMax: number;
+  pathChars: number;
+  maxPosition: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5569,8 +5647,15 @@ const MAX_TAB_WORKSPACE_RULES_RETURNED =
 const MAX_TAB_WORKSPACE_RULE_ID_CHARS =
   TAB_WORKSPACE_LIMIT_LIMITS.ruleIdChars;
 const MAX_TAB_WORKSPACE_RULE_TEXT_CHARS = 512;
-const MAX_WORKBENCH_OPERATION_RULES_RETURNED = 100;
-const MAX_WORKBENCH_OPERATION_RULE_ID_CHARS = 64;
+const MAX_WORKBENCH_OPERATION_RULES_RETURNED =
+  WORKBENCH_OPERATION_LIMIT_LIMITS.rulesReturned;
+const MAX_WORKBENCH_OPERATION_RULE_ID_CHARS =
+  WORKBENCH_OPERATION_LIMIT_LIMITS.ruleIdChars;
+const MAX_WORKBENCH_OPERATION_LIMIT_RULES_RETURNED =
+  WORKBENCH_OPERATION_LIMIT_LIMITS.rulesReturned;
+const MAX_WORKBENCH_OPERATION_LIMIT_RULE_ID_CHARS =
+  WORKBENCH_OPERATION_LIMIT_LIMITS.ruleIdChars;
+const MAX_WORKBENCH_OPERATION_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_WORKBENCH_OPERATION_RULE_TEXT_CHARS = 512;
 const MAX_PERMISSION_LIMIT_RULES_RETURNED =
   PERMISSION_LIMIT_LIMITS.rulesReturned;
@@ -18039,6 +18124,237 @@ function getWorkbenchOperationSelf(
 
 
 
+/** 💡 ワークベンチ操作制限まわりの規則を公開用に整える。 */
+function asWorkbenchOperationLimitRuleInfo(
+  rule: WorkbenchOperationLimitRuleInfo,
+): WorkbenchOperationLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_WORKBENCH_OPERATION_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_WORKBENCH_OPERATION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 ワークベンチ操作制限まわりの規則の一覧上限を検証する。 */
+function workbenchOperationLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_WORKBENCH_OPERATION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_WORKBENCH_OPERATION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `ワークベンチ操作制限まわりの規則の上限は1〜${MAX_WORKBENCH_OPERATION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 ワークベンチ操作制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getWorkbenchOperationLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionWorkbenchOperationLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workbenchOperationLimitInfo",
+  );
+  const maxResults = workbenchOperationLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: WorkbenchOperationLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = WORKBENCH_OPERATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as WorkbenchOperationLimitCategoryId)
+    ) {
+      throw new Error(
+        "ワークベンチ操作制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as WorkbenchOperationLimitCategoryId;
+  }
+  const filtered = WORKBENCH_OPERATION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asWorkbenchOperationLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでワークベンチ操作制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getWorkbenchOperationLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): WorkbenchOperationLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workbenchOperationLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_WORKBENCH_OPERATION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "ワークベンチ操作制限まわりの規則のIDが不正です。");
+  }
+  const rule = workbenchOperationLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asWorkbenchOperationLimitRuleInfo(rule);
+}
+
+/** 💡 ワークベンチ操作制限まわりの形式と上限を返す。 */
+function getWorkbenchOperationLimitFormat(
+  entry: RunningExtension,
+): ExtensionWorkbenchOperationLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workbenchOperationLimitInfo",
+  );
+  return {
+    fields: WORKBENCH_OPERATION_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: WORKBENCH_OPERATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_WORKBENCH_OPERATION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_WORKBENCH_OPERATION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 ワークベンチ操作制限まわりの規則の件数を分類で集計する。 */
+function getWorkbenchOperationLimitCounts(
+  entry: RunningExtension,
+): ExtensionWorkbenchOperationLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workbenchOperationLimitInfo",
+  );
+  const counts: ExtensionWorkbenchOperationLimitCounts = {
+    total: WORKBENCH_OPERATION_LIMIT_RULES.length,
+    byCategory: {
+      command: 0, runtime: 0, inspect: 0,
+      searchWorkspace: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of WORKBENCH_OPERATION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のワークベンチ操作の参照可否と件数・上限を返す。
+ * 💡 コマンド名・パス・本文・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getWorkbenchOperationLimitSelf(
+  entry: RunningExtension,
+): ExtensionWorkbenchOperationLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workbenchOperationLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseWorkbenchOperationInfo: entry.info.capabilities.includes(
+      "workbench.workbenchOperationInfo",
+    ),
+    canUseWorkbenchOperationLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.workbenchOperationLimitInfo",
+      ),
+    ruleCount: WORKBENCH_OPERATION_LIMIT_LIMITS.ruleCount,
+    categoryCount: WORKBENCH_OPERATION_LIMIT_LIMITS.categoryCount,
+    workbenchOperationInfoRuleCount:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.workbenchOperationInfoRuleCount,
+    canUseCommands: entry.info.capabilities.includes(
+      "workbench.commands"),
+    canUseSettings: entry.info.capabilities.includes(
+      "workbench.settings"),
+    canUseTerminals: entry.info.capabilities.includes(
+      "workbench.terminals"),
+    canUseTasks: entry.info.capabilities.includes("workbench.tasks"),
+    canUseDebug: entry.info.capabilities.includes("workbench.debug"),
+    canUseGit: entry.info.capabilities.includes("workbench.git"),
+    canUseSearch: entry.info.capabilities.includes("workbench.search"),
+    canUseProblems: entry.info.capabilities.includes(
+      "workbench.problems"),
+    canUseWorkspace: entry.info.capabilities.includes(
+      "workbench.workspace"),
+    operationCount: WORKBENCH_OPERATION_LIMIT_LIMITS.operations,
+    builtinCommandCount:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.builtinCommands,
+    commandIdChars: WORKBENCH_OPERATION_LIMIT_LIMITS.commandIdChars,
+    settingKeyChars: WORKBENCH_OPERATION_LIMIT_LIMITS.settingKeyChars,
+    terminalsReturned:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.terminalsReturned,
+    runningTasksPerExtension:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.runningTasksPerExtension,
+    gitLogMax: WORKBENCH_OPERATION_LIMIT_LIMITS.gitLogMax,
+    searchResultsMax:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.searchResultsMax,
+    problemsReturned:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.problemsReturned,
+    workspaceRootEntriesMax:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.workspaceRootEntriesMax,
+    pathChars: WORKBENCH_OPERATION_LIMIT_LIMITS.pathChars,
+    maxPosition: WORKBENCH_OPERATION_LIMIT_LIMITS.maxPosition,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      WORKBENCH_OPERATION_LIMIT_LIMITS.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.operationsPerWindow,
+    operationWindowMs:
+      WORKBENCH_OPERATION_LIMIT_LIMITS.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -24761,6 +25077,21 @@ async function handleApiCall(
     }
     case "workbench.getEditorOperationLimitSelf": {
       return getEditorOperationLimitSelf(entry);
+    }
+    case "workbench.getWorkbenchOperationLimitRules": {
+      return getWorkbenchOperationLimitRules(entry, args);
+    }
+    case "workbench.getWorkbenchOperationLimitRule": {
+      return getWorkbenchOperationLimitRule(entry, args);
+    }
+    case "workbench.getWorkbenchOperationLimitFormat": {
+      return getWorkbenchOperationLimitFormat(entry);
+    }
+    case "workbench.getWorkbenchOperationLimitCounts": {
+      return getWorkbenchOperationLimitCounts(entry);
+    }
+    case "workbench.getWorkbenchOperationLimitSelf": {
+      return getWorkbenchOperationLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

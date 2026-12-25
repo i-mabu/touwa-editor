@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.98.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.91.0`）: `workbench.workbenchOperationLimitInfo` 権限に対応するワークベンチ操作制限の情報の追随APIを追加。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だったワークベンチ操作側を新権限・名前空間で補う判断とし、ワークベンチ操作の情報（`workbench.workbenchOperationInfo`）とは分離した。`touwa.workbenchOperationLimitInfo.getAll(options?)` は拡張のワークベンチ操作制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.workbenchOperationLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.workbenchOperationLimitInfo.getSelf()` はこの拡張自身のワークベンチ操作の参照可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseWorkbenchOperationInfo, canUseWorkbenchOperationLimitInfo, ruleCount, categoryCount, workbenchOperationInfoRuleCount, canUseCommands, canUseSettings, canUseTerminals, canUseTasks, canUseDebug, canUseGit, canUseSearch, canUseProblems, canUseWorkspace, operationCount, builtinCommandCount, commandIdChars, settingKeyChars, terminalsReturned, runningTasksPerExtension, gitLogMax, searchResultsMax, problemsReturned, workspaceRootEntriesMax, pathChars, maxPosition, operationCountInWindow, operationRemainingInWindow, operationsPerWindow, operationWindowMs, registeredCommandCount, capabilityCount }` を返す。規則は本体コマンドと本体設定・ターミナルとタスク・デバッグとGitと問題・検索とワークスペース・操作の頻度と応答の検証・無効化と終了時の片付け・権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、コマンド名・パス・本文や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは111件
+
+### Changed
+
+- ワークベンチ操作制限まわりの上限（コマンド・設定・ターミナル・タスク・デバッグ・Git・問題・検索・ワークスペース・頻度・終了・片付け・分離の規則と分類とワークベンチ操作の情報の規則の件数・操作と本体コマンドの種類・各操作の件数と文字数と位置・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/workbench-operation-limit-info.ts` へ集約し、ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。ワークベンチ操作の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.98.0`・拡張API `~1.91.0` / `1.91.x` へ追随
+
 ## [1.97.0] - 2026-12-25
 
 ### Added
