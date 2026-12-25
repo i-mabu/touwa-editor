@@ -10,6 +10,16 @@
 - Releaseワークフローの失敗修正: 上記の `tar` 8系固定が、ストリーム展開APIの変更により `node-gyp` 12系のNodeヘッダ展開（`extract needs input or file`）と非互換で、`npm ci` 中の `node-pty` ビルドが失敗していた。`overrides` を `node-gyp` 自体の13系固定（`tar` 8系へ正式対応）へ差し替え、ワークフローのNodeを22.24.0へ更新。旧タグへの手動実行（workflow_dispatch）時は、チェックアウト後に同じ固定を当てるステップを追加し、既存リリースへのインストーラー・AppImage添付を補完できるようにした。脆弱性はOSV照会で0件を維持
 - CI・互換性まわりの抜け穴修正: CIをWindows＋Ubuntuマトリクス化し失敗時の診断注釈・ログartifact・ビルド成果物検証（verify-dist）を追加、定期CIにNode 24を追加、lockfile更新PRは作成前に検証を実行、リリースはタグ形式・版一致の事前検証と添付物欠落検知（fail_on_unmatched_files＋最終確認ジョブ）・チェックサムのLF統一を実施。設定ファイルは未知キー・不正値をキー単位で読み飛ばして警告し書き込み時に保持（前方互換）、BOM付きJSONを設定・マニフェスト・タスク・デバッグ・拡張保存・有効化保存で受理。拡張のバージョン範囲は部分版（`^1`、`>=1.2` 等）・演算子の空白・`v`接頭辞・`!=`・プレリリース版を受理し、`apiVersion`未指定の従来形式は拡張API 2.0以降で互換なし、権限の追加版より古い版を許す宣言には警告を表示。マニフェストの重複宣言を排除しpublisher形式とcapabilities型を検証、不正な互換宣言は一覧から消さず互換なしで表示。非UTF-8ファイルは置換文字で開かず明示エラー（UTF-16 BOMは読み取り）、検索のCRLF行末・`.GIT`保護・除外フォルダーの大小文字を是正。タスク／デバッグ構成の取得失敗時に前回一覧を保持し、拡張の並行起動・設定と有効化保存の並行書き込みを直列化、有効化保存は原子化＋バックアップ復旧。パッケージ版LSPはasarUnpack＋同梱実行ファイルで起動。tsconfigに`erasableSyntaxOnly`を追加し、ドキュメントの拡張API版表記を現行版へ是正
 
+## [1.79.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.72.0`）: `workbench.taskExecutionLimitInfo` 権限に対応するタスク実行制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索・言語機能・診断の制限情報）で次に来るタスク実行側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、タスク実行の情報（`workbench.taskExecutionInfo`）とは分離した。`touwa.taskExecutionLimitInfo.getAll(options?)` は拡張のタスク実行制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.taskExecutionLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.taskExecutionLimitInfo.getSelf()` はこの拡張自身のタスクの提供・実行可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseTaskExecutionInfo, canUseTaskExecutionLimitInfo, ruleCount, categoryCount, canProvideTasks, canRunWorkbenchTasks, providerCount, providedTaskCount, runningProvidedTaskCount, runningWorkbenchTaskCount, lastResultCount, providersPerExtension, providedTasksTotal, runningWorkbenchTasksPerExtension, timeoutMs, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則はタスクプロバイダーの件数上限・種類・提供タスクの取得頻度と応答待ち、タスク定義の件数上限・表示名と指定文字列の上限・対象ファイルの形と境界・引数の上限と指定できない項目、アプリが決める実行形・実行直前の再検証・実行の待ち時間上限・停止できる範囲、出力の保持上限・拡張へ返す直近結果の上限、ワークスペースタスクの同時実行上限・同じタスクの重複実行、権限ごとの分離と参照のみで、コマンド文字列・引数の値・出力や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは92件
+
+### Changed
+
+- タスク実行制限まわりの上限（タスク実行まわりの規則・分類・プロバイダーと定義と実行と出力と同時実行と分離の件数・プロバイダーと提供タスクとワークスペースタスクと引数の件数・表示名と説明とラベルとスクリプト名と対象パスと引数の文字数・同時実行件数・実行と応答待ちと猶予の時間・出力の保持量と返却文字数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/task-execution-limit-info.ts` へ集約し、タスク実行・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。タスク実行の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.79.0`・拡張API `~1.72.0` / `1.72.x` へ追随
+
 ## [1.78.0] - 2026-12-25
 
 ### Added

@@ -2593,6 +2593,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getDiagnosticLimitSelf", {});
       },
     }),
+    taskExecutionLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.taskExecutionLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getTaskExecutionLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.taskExecutionLimitInfo");
+        return callApi("workbench.getTaskExecutionLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.taskExecutionLimitInfo");
+        return callApi("workbench.getTaskExecutionLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.taskExecutionLimitInfo");
+        return callApi("workbench.getTaskExecutionLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.taskExecutionLimitInfo");
+        return callApi("workbench.getTaskExecutionLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

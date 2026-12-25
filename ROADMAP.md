@@ -101,7 +101,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.searchLimitInfo` 権限の拡張の検索制限まわりの規則と自身の検索可否・上限・直近の検索回数・宣言・登録の件数の参照、拡張API `1.69.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.languageFeatureLimitInfo` 権限の拡張の言語機能制限まわりの規則と自身の提供可否・件数・上限・直近の要求回数・宣言・登録の件数の参照、拡張API `1.70.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.diagnosticLimitInfo` 権限の拡張の診断制限まわりの規則と自身の表示可否・件数・上限・宣言・登録の件数の参照、拡張API `1.71.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.71.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.taskExecutionLimitInfo` 権限の拡張のタスク実行制限まわりの規則と自身の提供・実行可否・件数・上限・宣言・登録の件数の参照、拡張API `1.72.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.72.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 
