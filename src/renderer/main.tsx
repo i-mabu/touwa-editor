@@ -18,8 +18,8 @@ function showStartupError(container: HTMLElement, message: string): void {
   box.setAttribute("role", "alert");
   box.style.cssText =
     "margin:48px auto;max-width:640px;padding:24px;" +
-    "font-family:system-ui,sans-serif;color:#d9e1ee;" +
-    "background:#171d28;border:1px solid #2b3443;border-radius:8px";
+    "font-family:system-ui,sans-serif;color:#cccccc;" +
+    "background:#252526;border:1px solid #454545;border-radius:8px";
   const title = document.createElement("h1");
   title.textContent = "Touwa Editor を起動できませんでした";
   title.style.cssText = "font-size:18px;margin:0 0 12px";
@@ -61,9 +61,9 @@ class StartupBoundary extends Component<
             maxWidth: 640,
             padding: 24,
             fontFamily: "system-ui, sans-serif",
-            color: "#d9e1ee",
-            background: "#171d28",
-            border: "1px solid #2b3443",
+            color: "#cccccc",
+            background: "#252526",
+            border: "1px solid #454545",
             borderRadius: 8,
           }}
         >

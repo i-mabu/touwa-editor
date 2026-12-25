@@ -1,4 +1,4 @@
-// 🎛️ Command palette overlay (F1 / Command Palette button).
+// 🎛️ Command palette quick input (F1), VS Code style at the top.
 //
 // 💡 Lists every command through the fuzzy filter; arrow keys move,
 // Enter runs, Escape closes.
@@ -51,7 +51,7 @@ export function CommandPalette({
           ref={inputRef}
           className="palette-input"
           value={query}
-          placeholder="Type a command"
+          placeholder="> Type the name of a command..."
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") {

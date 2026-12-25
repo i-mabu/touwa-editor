@@ -1,9 +1,11 @@
 // 🖥️ Touwa Editor workbench.
 //
-// 💡 Layout: title bar, activity bar, one sidebar pane at a time
-// (explorer / search / source control / problems / tasks /
-// terminal / debug / extensions / settings), up to two editor
-// groups, and a status bar. All file, git, process and debug work
+// 💡 Layout follows VS Code: a slim title bar with a centered
+// search box, an icon activity bar (explorer / search / source
+// control / debug / extensions, settings pinned to the bottom),
+// one sidebar pane at a time, up to two editor groups with tabs
+// and breadcrumbs, a bottom panel (problems / tasks / terminal)
+// and a status bar. All file, git, process and debug work
 // goes through the preload bridge; this component owns only UI
 // state — tabs, panes, breakpoints and settings application.
 
@@ -27,6 +29,7 @@ import { SearchPanel } from "./components/SearchPanel.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
 import { TasksPanel } from "./components/TasksPanel.tsx";
 import { TerminalPanel } from "./components/TerminalPanel.tsx";
+import { FileIcon, Icon, type IconName } from "./components/icons.tsx";
 import { displayErrorMessage } from "./state/error-message.ts";
 import {
   extensionCompletionKind,
@@ -75,12 +78,12 @@ type PaneId =
   | "explorer"
   | "search"
   | "git"
-  | "problems"
-  | "tasks"
-  | "terminal"
   | "debug"
   | "extensions"
   | "settings";
+
+// 💡 VS Code と同じく、問題・タスク・ターミナルは下部パネルに置く。
+type PanelId = "problems" | "tasks" | "terminal";
 
 type EditorInstance = Parameters<OnMount>[0];
 type MonacoApi = Parameters<OnMount>[1];
@@ -92,16 +95,18 @@ type PendingJump = {
   nonce: number;
 };
 
-const ACTIVITY: { id: PaneId; icon: string; title: string }[] = [
-  { id: "explorer", icon: "EX", title: "Explorer (Ctrl+Shift+E)" },
-  { id: "search", icon: "SC", title: "Search (Ctrl+Shift+F)" },
-  { id: "git", icon: "GT", title: "Source Control (Ctrl+Shift+G)" },
-  { id: "problems", icon: "PR", title: "Problems (Ctrl+Shift+M)" },
-  { id: "tasks", icon: "TK", title: "Tasks" },
-  { id: "terminal", icon: "TM", title: "Terminal (Ctrl+`)" },
-  { id: "debug", icon: "DB", title: "Run and Debug (Ctrl+Shift+D)" },
-  { id: "extensions", icon: "XT", title: "Extensions (Ctrl+Shift+X)" },
-  { id: "settings", icon: "ST", title: "Settings (Ctrl+,)" },
+const ACTIVITY: { id: PaneId; icon: IconName; title: string }[] = [
+  { id: "explorer", icon: "files", title: "Explorer (Ctrl+Shift+E)" },
+  { id: "search", icon: "search", title: "Search (Ctrl+Shift+F)" },
+  { id: "git", icon: "source-control", title: "Source Control (Ctrl+Shift+G)" },
+  { id: "debug", icon: "debug", title: "Run and Debug (Ctrl+Shift+D)" },
+  { id: "extensions", icon: "extensions", title: "Extensions (Ctrl+Shift+X)" },
+];
+
+const PANEL_TABS: { id: PanelId; title: string }[] = [
+  { id: "problems", title: "Problems" },
+  { id: "tasks", title: "Tasks" },
+  { id: "terminal", title: "Terminal" },
 ];
 
 function errorMessage(error: unknown): string {
@@ -195,6 +200,15 @@ export default function App() {
   const [groups, setGroups] = useState<GroupsState>(() => emptyGroups());
   const [pane, setPane] = useState<PaneId>("explorer");
   const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(280);
+  const [panelTab, setPanelTab] = useState<PanelId | null>(null);
+  const [panelHeight, setPanelHeight] = useState(220);
+  const [gitBranch, setGitBranch] = useState<string | null>(null);
+  const [gitChangeCount, setGitChangeCount] = useState(0);
+  // 🧩 拡張からの通知。VS Code と同じく右下トーストで出す。
+  const [notifications, setNotifications] = useState<
+    Parameters<Parameters<typeof window.touwa.extensions.onNotification>[0]>[0][]
+  >([]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [quickOpenFiles, setQuickOpenFiles] = useState<string[]>([]);
@@ -1466,6 +1480,48 @@ export default function App() {
     [],
   );
 
+  // 🧩 拡張通知は拡張パネルを開いていなくても右下トーストで出す。
+  useEffect(
+    () =>
+      window.touwa.extensions.onNotification((event) => {
+        setNotifications((current) => [event, ...current].slice(0, 5));
+      }),
+    [],
+  );
+
+  // 🌿 ステータスバーとアクティビティバーのバッジ用にブランチと変更数を持つ。
+  useEffect(() => {
+    if (root === null) {
+      setGitBranch(null);
+      setGitChangeCount(0);
+      return;
+    }
+    let cancelled = false;
+    const refresh = (): void => {
+      void window.touwa.git
+        .status()
+        .then((status) => {
+          if (cancelled) return;
+          setGitBranch(status.branch);
+          setGitChangeCount(
+            status.entries.filter((entry) => entry.kind !== "ignored").length,
+          );
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setGitBranch(null);
+            setGitChangeCount(0);
+          }
+        });
+    };
+    refresh();
+    const timer = setInterval(refresh, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [root]);
+
   useEffect(
     () =>
       window.touwa.extensions.onLanguageProvidersChange((change) => {
@@ -1894,6 +1950,14 @@ export default function App() {
     setSidebarVisible(true);
   }, []);
 
+  const showPanel = useCallback((id: PanelId): void => {
+    setPanelTab(id);
+  }, []);
+
+  const togglePanel = useCallback((id: PanelId): void => {
+    setPanelTab((current) => (current === id ? null : id));
+  }, []);
+
   const openQuickOpen = useCallback(async (): Promise<void> => {
     if (root === null) {
       setStatus("Open a folder first");
@@ -1965,6 +2029,13 @@ export default function App() {
         run: () => setSidebarVisible((visible) => !visible),
       },
       {
+        id: "toggle-panel",
+        title: "View: Toggle Panel",
+        shortcut: "Ctrl+J",
+        run: () =>
+          setPanelTab((current) => (current === null ? "problems" : null)),
+      },
+      {
         id: "show-explorer",
         title: "View: Show Explorer",
         shortcut: "Ctrl+Shift+E",
@@ -1986,18 +2057,18 @@ export default function App() {
         id: "show-problems",
         title: "View: Show Problems",
         shortcut: "Ctrl+Shift+M",
-        run: () => showPane("problems"),
+        run: () => showPanel("problems"),
       },
       {
         id: "show-tasks",
         title: "View: Show Tasks",
-        run: () => showPane("tasks"),
+        run: () => showPanel("tasks"),
       },
       {
         id: "show-terminal",
         title: "View: Show Terminal",
         shortcut: "Ctrl+`",
-        run: () => showPane("terminal"),
+        run: () => togglePanel("terminal"),
       },
       {
         id: "show-debug",
@@ -2071,6 +2142,8 @@ export default function App() {
       saveAll,
       closeActiveTab,
       showPane,
+      showPanel,
+      togglePanel,
       reloadActive,
       providedColorThemes,
       providedIconThemes,
@@ -2118,7 +2191,10 @@ export default function App() {
         showPane("git");
       } else if (key === "m" && event.shiftKey) {
         event.preventDefault();
-        showPane("problems");
+        showPanel("problems");
+      } else if (key === "j") {
+        event.preventDefault();
+        setPanelTab((current) => (current === null ? "problems" : null));
       } else if (key === "g") {
         event.preventDefault();
         goToLine();
@@ -2133,12 +2209,12 @@ export default function App() {
         showPane("settings");
       } else if (key === "`") {
         event.preventDefault();
-        showPane("terminal");
+        togglePanel("terminal");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openQuickOpen, saveAll, saveActive, closeActiveTab, showPane, goToLine]);
+  }, [openQuickOpen, saveAll, saveActive, closeActiveTab, showPane, showPanel, togglePanel, goToLine]);
 
   // 🧩 拡張のキーバインド。本体が使うキーは Main 側で登録を拒否して
   // 💡 いるため競合しない。複数拡張で重なった場合は先に登録された
@@ -2204,6 +2280,72 @@ export default function App() {
 
   // 🎨 Layout
 
+  const diagnosticCounts = useMemo(() => {
+    let errors = 0;
+    let warnings = 0;
+    const all = [
+      ...[...lspDiagnostics.values()].flat(),
+      ...[...extensionDiagnostics.values()].flat(),
+    ];
+    for (const diagnostic of all) {
+      if (diagnostic.severity === "error") errors += 1;
+      else if (diagnostic.severity === "warning") warnings += 1;
+    }
+    return { errors, warnings };
+  }, [lspDiagnostics, extensionDiagnostics]);
+
+  // 💡 サッシュのドラッグでサイドバー幅とパネル高さを変える。
+  const startResize = (
+    event: React.MouseEvent,
+    kind: "sidebar" | "panel",
+  ): void => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startWidth = sidebarWidth;
+    const startHeight = panelHeight;
+    const onMove = (move: MouseEvent): void => {
+      if (kind === "sidebar") {
+        setSidebarWidth(
+          Math.min(520, Math.max(170, startWidth + move.clientX - startX)),
+        );
+      } else {
+        setPanelHeight(
+          Math.min(560, Math.max(90, startHeight + startY - move.clientY)),
+        );
+      }
+    };
+    const onUp = (): void => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  // 💡 パネル開閉やリサイズでエディタ領域が変わったら Monaco を再配置する。
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      for (const editor of editorsRef.current.values()) {
+        editor.layout();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [panelTab, panelHeight, sidebarWidth, sidebarVisible]);
+
+  const answerNotification = (
+    notification: (typeof notifications)[number],
+    actionIndex: number | null,
+  ): void => {
+    setNotifications((current) =>
+      current.filter((entry) => entry !== notification),
+    );
+    if (notification.id === 0) return;
+    void window.touwa.extensions
+      .notificationResult(notification.id, actionIndex)
+      .catch((error: unknown) => setStatus(errorMessage(error)));
+  };
+
   const allBreakpoints = (): DebugBreakpoint[] =>
     [...breakpointsRef.current.entries()].flatMap(([relativePath, lines]) =>
       lines.map((line) => ({ relativePath, line })),
@@ -2212,30 +2354,77 @@ export default function App() {
   return (
     <div className="app">
       <header className="titlebar">
-        <span className="app-title">Touwa Editor</span>
-        <span className="workspace-label">
-          {root !== null ? `${baseNameOf(root)} — ${root}` : "No workspace"}
-        </span>
-        <div className="titlebar-actions">
-          <button onClick={() => void openWorkspace()}>Open Folder</button>
-          <button onClick={() => void saveActive()} disabled={!currentTab}>
-            Save
-          </button>
-          <button onClick={() => void saveAll()}>Save All</button>
+        <div className="titlebar-left">
+          <span className="app-logo" title="Touwa Editor">
+            <Icon name="logo" size={18} />
+          </span>
           <button
+            className="icon-button"
+            title="Open Folder"
+            aria-label="Open Folder"
+            onClick={() => void openWorkspace()}
+          >
+            <Icon name="folder-open" size={16} />
+          </button>
+        </div>
+        <button
+          className="titlebar-search"
+          title="Go to File (Ctrl+P)"
+          onClick={() => void openQuickOpen()}
+        >
+          <Icon name="search" size={13} />
+          <span>
+            {root !== null ? baseNameOf(root) : "Touwa Editor"}
+          </span>
+        </button>
+        <div className="titlebar-actions">
+          <button
+            className="icon-button"
+            title="Split Right"
+            aria-label="Split Right"
             onClick={() => setGroups((state) => splitActiveTabRight(state))}
           >
-            Split Right
+            <Icon name="split" size={16} />
           </button>
-          <button onClick={() => setPaletteOpen(true)}>Command Palette</button>
+          <button
+            className="icon-button"
+            title="Command Palette (F1)"
+            aria-label="Command Palette"
+            onClick={() => setPaletteOpen(true)}
+          >
+            <Icon name="terminal" size={16} />
+          </button>
+          <button
+            className={
+              "icon-button" + (sidebarVisible ? " toggled" : "")
+            }
+            title="Toggle Sidebar (Ctrl+B)"
+            aria-label="Toggle Sidebar"
+            onClick={() => setSidebarVisible((visible) => !visible)}
+          >
+            <Icon name="layout-sidebar" size={16} />
+          </button>
+          <button
+            className={"icon-button" + (panelTab !== null ? " toggled" : "")}
+            title="Toggle Panel (Ctrl+J)"
+            aria-label="Toggle Panel"
+            onClick={() =>
+              setPanelTab((current) =>
+                current === null ? "problems" : null,
+              )
+            }
+          >
+            <Icon name="layout-panel" size={16} />
+          </button>
         </div>
       </header>
       <div className="workbench">
         <nav className="activity">
           {ACTIVITY.map((item) => (
             <button
-              key={item.id + item.title}
+              key={item.id}
               title={item.title}
+              aria-label={item.title}
               className={
                 pane === item.id && sidebarVisible
                   ? "activity-button active"
@@ -2249,12 +2438,38 @@ export default function App() {
                 }
               }}
             >
-              {item.icon}
+              <Icon name={item.icon} size={24} />
+              {item.id === "git" && gitChangeCount > 0 && (
+                <span className="activity-badge">{gitChangeCount}</span>
+              )}
             </button>
           ))}
+          <div className="activity-spacer" />
+          <button
+            title="Settings (Ctrl+,)"
+            aria-label="Settings"
+            className={
+              pane === "settings" && sidebarVisible
+                ? "activity-button active"
+                : "activity-button"
+            }
+            onClick={() => {
+              if (pane === "settings" && sidebarVisible) {
+                setSidebarVisible(false);
+              } else {
+                showPane("settings");
+              }
+            }}
+          >
+            <Icon name="gear" size={24} />
+          </button>
         </nav>
         {sidebarVisible && (
-          <aside className="sidebar">
+          <>
+          <aside
+            className="sidebar"
+            style={{ flexBasis: sidebarWidth, width: sidebarWidth }}
+          >
             {pane === "explorer" &&
               (root !== null ? (
                 <Explorer
@@ -2316,58 +2531,6 @@ export default function App() {
                 onPush={() => window.touwa.git.push()}
               />
             )}
-            {pane === "problems" && (
-              <ProblemsPanel
-                hasWorkspace={root !== null}
-                onOpenFolder={() => void openWorkspace()}
-                lspDiagnostics={lspDiagnostics}
-                extensionDiagnostics={[...extensionDiagnostics.values()].flat()}
-                onRunDiagnostics={() => window.touwa.diagnostics.run()}
-                onJumpTo={(path, line, column) =>
-                  void openFile(path, line, column)
-                }
-              />
-            )}
-            {pane === "tasks" && (
-              <TasksPanel
-                hasWorkspace={root !== null}
-                onOpenFolder={() => void openWorkspace()}
-                onListTasks={() => window.touwa.tasks.list()}
-                onRunTask={(label) => window.touwa.tasks.run(label)}
-                onStopTask={(label) => window.touwa.tasks.stop(label)}
-                onListExtensionTasks={() =>
-                  window.touwa.extensions.listTasks()
-                }
-                onRunExtensionTask={(task) =>
-                  window.touwa.extensions.runTask(
-                    task.scope,
-                    task.extensionId,
-                    task.id,
-                  )
-                }
-                onStopExtensionTask={(task) =>
-                  window.touwa.extensions.stopTask(
-                    task.scope,
-                    task.extensionId,
-                    task.id,
-                  )
-                }
-                onTaskProvidersChange={(callback) =>
-                  window.touwa.extensions.onTaskProvidersChange(callback)
-                }
-              />
-            )}
-            {pane === "terminal" && (
-              <TerminalPanel
-                hasWorkspace={root !== null}
-                onOpenFolder={() => void openWorkspace()}
-                onStart={() => window.touwa.terminal.start()}
-                onWrite={(id, data) => window.touwa.terminal.write(id, data)}
-                onKill={(id) => window.touwa.terminal.kill(id)}
-                onData={(callback) => window.touwa.terminal.onData(callback)}
-                onExit={(callback) => window.touwa.terminal.onExit(callback)}
-              />
-            )}
             {pane === "debug" && (
               <DebugPanel
                 activePath={currentTab?.relativePath ?? null}
@@ -2420,13 +2583,19 @@ export default function App() {
                 onRunCommand={(scope, id, command) =>
                   window.touwa.extensions.runCommand(scope, id, command)
                 }
-                onNotification={(callback) =>
-                  window.touwa.extensions.onNotification(callback)
-                }
-                onNotificationResult={(notificationId, actionIndex) =>
-                  window.touwa.extensions.notificationResult(
-                    notificationId,
-                    actionIndex,
+                onShowMessage={(extensionId, message) =>
+                  setNotifications((current) =>
+                    [
+                      {
+                        id: 0,
+                        extensionId,
+                        scope: "user" as const,
+                        severity: "information" as const,
+                        message,
+                        actions: [],
+                      },
+                      ...current,
+                    ].slice(0, 5),
                   )
                 }
                 onOutputChange={(callback) =>
@@ -2473,7 +2642,13 @@ export default function App() {
               />
             )}
           </aside>
+          <div
+            className="sash sash-vertical"
+            onMouseDown={(event) => startResize(event, "sidebar")}
+          />
+          </>
         )}
+        <div className="editor-column">
         <main className="editor-area">
           {groups.groups.map((group) => {
             const groupTab =
@@ -2512,20 +2687,33 @@ export default function App() {
                         }
                       }}
                     >
-                      <span className="tab-name">{tab.name}</span>
+                      <FileIcon name={tab.name} />
+                      <span className="tab-name" title={tab.relativePath}>
+                        {tab.name}
+                      </span>
                       {tab.externalChanged && (
-                        <span className="tab-conflict">⚠</span>
+                        <span className="tab-conflict" title="外部で変更">
+                          <Icon name="warning" size={12} />
+                        </span>
                       )}
-                      {isDirty(tab) && <span className="tab-dirty">●</span>}
-                      <button
-                        className="tab-close"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          closeTabById(group.id, tab.id);
-                        }}
-                      >
-                        ×
-                      </button>
+                      <span className="tab-action">
+                        {isDirty(tab) && (
+                          <span className="tab-dirty" title="未保存">
+                            ●
+                          </span>
+                        )}
+                        <button
+                          className="tab-close"
+                          title="Close"
+                          aria-label={`Close ${tab.name}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            closeTabById(group.id, tab.id);
+                          }}
+                        >
+                          <Icon name="close" size={13} />
+                        </button>
+                      </span>
                     </div>
                   ))}
                   {groups.groups.length > 1 && (
@@ -2540,6 +2728,21 @@ export default function App() {
                     </button>
                   )}
                 </div>
+                {groupTab && (
+                  <div className="breadcrumbs" title={groupTab.relativePath}>
+                    {groupTab.relativePath.split("/").map((segment, index, all) => (
+                      <span key={`${index}-${segment}`} className="breadcrumb">
+                        {index === all.length - 1 && (
+                          <FileIcon name={segment} />
+                        )}
+                        <span>{segment}</span>
+                        {index < all.length - 1 && (
+                          <Icon name="chevron-right" size={12} />
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {groupTab?.externalChanged && (
                   <div className="conflict-banner">
                     <span>
@@ -2552,6 +2755,7 @@ export default function App() {
                   </div>
                 )}
                 {groupTab ? (
+                  <div className="editor-host">
                   <Editor
                     path={groupTab.relativePath}
                     language={languageForPath(groupTab.relativePath)}
@@ -2575,25 +2779,173 @@ export default function App() {
                       },
                     }}
                   />
+                  </div>
                 ) : (
                   <div className="welcome">
-                    <h1>Touwa Editor</h1>
-                    <p>Open a folder and a file to start coding.</p>
-                    <ul className="welcome-hints">
-                      <li>Ctrl+P — Go to File</li>
-                      <li>F1 — Command Palette</li>
-                      <li>Ctrl+Shift+F — Search</li>
-                      <li>Ctrl+Shift+G — Source Control</li>
-                      <li>Ctrl+, — Settings</li>
-                    </ul>
+                    <div className="welcome-columns">
+                      <div className="welcome-start">
+                        <h1>Touwa Editor</h1>
+                        <p className="welcome-subtitle">
+                          Editing evolved
+                        </p>
+                        <h2>Start</h2>
+                        <button
+                          className="welcome-link"
+                          onClick={() => void openWorkspace()}
+                        >
+                          <Icon name="folder-open" size={16} /> Open Folder...
+                        </button>
+                        <button
+                          className="welcome-link"
+                          onClick={() => void openQuickOpen()}
+                        >
+                          <Icon name="files" size={16} /> Go to File...
+                        </button>
+                        <button
+                          className="welcome-link"
+                          onClick={() => setPaletteOpen(true)}
+                        >
+                          <Icon name="terminal" size={16} /> Command Palette...
+                        </button>
+                        <button
+                          className="welcome-link"
+                          onClick={() => showPane("settings")}
+                        >
+                          <Icon name="gear" size={16} /> Settings
+                        </button>
+                      </div>
+                      <div className="welcome-shortcuts">
+                        <h2>Keyboard Shortcuts</h2>
+                        <table>
+                          <tbody>
+                            <tr><td>Go to File</td><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td></tr>
+                            <tr><td>Command Palette</td><td><kbd>F1</kbd></td></tr>
+                            <tr><td>Search</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td></tr>
+                            <tr><td>Source Control</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></td></tr>
+                            <tr><td>Terminal</td><td><kbd>Ctrl</kbd>+<kbd>`</kbd></td></tr>
+                            <tr><td>Toggle Sidebar</td><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td></tr>
+                            <tr><td>Toggle Panel</td><td><kbd>Ctrl</kbd>+<kbd>J</kbd></td></tr>
+                            <tr><td>Settings</td><td><kbd>Ctrl</kbd>+<kbd>,</kbd></td></tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </div>
                 )}
               </section>
             );
           })}
         </main>
+        {panelTab !== null && (
+          <section className="bottom-panel" style={{ height: panelHeight }}>
+            <div
+              className="sash sash-horizontal"
+              onMouseDown={(event) => startResize(event, "panel")}
+            />
+            <div className="panel-header">
+              {PANEL_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  className={
+                    "panel-tab" + (panelTab === tab.id ? " active" : "")
+                  }
+                  onClick={() => setPanelTab(tab.id)}
+                >
+                  {tab.title}
+                  {tab.id === "problems" &&
+                    diagnosticCounts.errors + diagnosticCounts.warnings > 0 && (
+                      <span className="panel-count">
+                        {diagnosticCounts.errors + diagnosticCounts.warnings}
+                      </span>
+                    )}
+                </button>
+              ))}
+              <button
+                className="icon-button panel-close"
+                title="Close Panel"
+                aria-label="Close Panel"
+                onClick={() => setPanelTab(null)}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+            <div className="panel-body">
+          {panelTab === "problems" && (
+            <ProblemsPanel
+              hasWorkspace={root !== null}
+              onOpenFolder={() => void openWorkspace()}
+              lspDiagnostics={lspDiagnostics}
+              extensionDiagnostics={[...extensionDiagnostics.values()].flat()}
+              onRunDiagnostics={() => window.touwa.diagnostics.run()}
+              onJumpTo={(path, line, column) =>
+                void openFile(path, line, column)
+              }
+            />
+          )}
+          {panelTab === "tasks" && (
+            <TasksPanel
+              hasWorkspace={root !== null}
+              onOpenFolder={() => void openWorkspace()}
+              onListTasks={() => window.touwa.tasks.list()}
+              onRunTask={(label) => window.touwa.tasks.run(label)}
+              onStopTask={(label) => window.touwa.tasks.stop(label)}
+              onListExtensionTasks={() =>
+                window.touwa.extensions.listTasks()
+              }
+              onRunExtensionTask={(task) =>
+                window.touwa.extensions.runTask(
+                  task.scope,
+                  task.extensionId,
+                  task.id,
+                )
+              }
+              onStopExtensionTask={(task) =>
+                window.touwa.extensions.stopTask(
+                  task.scope,
+                  task.extensionId,
+                  task.id,
+                )
+              }
+              onTaskProvidersChange={(callback) =>
+                window.touwa.extensions.onTaskProvidersChange(callback)
+              }
+            />
+          )}
+          {panelTab === "terminal" && (
+            <TerminalPanel
+              hasWorkspace={root !== null}
+              onOpenFolder={() => void openWorkspace()}
+              onStart={() => window.touwa.terminal.start()}
+              onWrite={(id, data) => window.touwa.terminal.write(id, data)}
+              onKill={(id) => window.touwa.terminal.kill(id)}
+              onData={(callback) => window.touwa.terminal.onData(callback)}
+              onExit={(callback) => window.touwa.terminal.onExit(callback)}
+            />
+          )}
+            </div>
+          </section>
+        )}
+        </div>
       </div>
       <footer className="statusbar">
+        {gitBranch !== null && (
+          <button
+            className="status-item"
+            title="Source Control"
+            onClick={() => showPane("git")}
+          >
+            <Icon name="branch" size={13} /> {gitBranch}
+            {gitChangeCount > 0 ? ` (${gitChangeCount})` : ""}
+          </button>
+        )}
+        <button
+          className="status-item"
+          title="Problems (Ctrl+Shift+M)"
+          onClick={() => showPanel("problems")}
+        >
+          <Icon name="error" size={13} /> {diagnosticCounts.errors}{" "}
+          <Icon name="warning" size={13} /> {diagnosticCounts.warnings}
+        </button>
         <span className="status-message">{status}</span>
         {[...extensionStatusItems.entries()].flatMap(([key, items]) =>
           items.map((item) =>
@@ -2624,13 +2976,17 @@ export default function App() {
             ),
           ),
         )}
-        <span>{unsavedCount > 0 ? `${unsavedCount} unsaved` : "Saved"}</span>
-        <span>UTF-8</span>
-        <span>
-          {currentTab ? languageForPath(currentTab.relativePath) : ""}
-        </span>
-        <span>{cursor}</span>
-        <button onClick={closeActiveTab}>Close Tab</button>
+        {unsavedCount > 0 && (
+          <span className="status-item">{unsavedCount} unsaved</span>
+        )}
+        <span className="status-item">{cursor}</span>
+        <span className="status-item">Spaces: {tabSize}</span>
+        <span className="status-item">UTF-8</span>
+        {currentTab && (
+          <span className="status-item">
+            {languageForPath(currentTab.relativePath)}
+          </span>
+        )}
       </footer>
       {paletteOpen && (
         <CommandPalette
@@ -2663,6 +3019,58 @@ export default function App() {
               .catch((error: unknown) => setStatus(errorMessage(error)));
           }}
         />
+      )}
+      {notifications.length > 0 && (
+        <div className="toast-stack" role="status">
+          {notifications.map((notification, position) => (
+            <div
+              key={`${notification.id}-${position}`}
+              className={`toast toast-${notification.severity}`}
+            >
+              <span className="toast-icon">
+                <Icon
+                  name={
+                    notification.severity === "error"
+                      ? "error"
+                      : notification.severity === "warning"
+                        ? "warning"
+                        : "problems"
+                  }
+                  size={16}
+                />
+              </span>
+              <div className="toast-body">
+                <p>
+                  <strong>{notification.extensionId}</strong>
+                  {": "}
+                  {notification.message}
+                </p>
+                {notification.actions.length > 0 && (
+                  <span className="toast-actions">
+                    {notification.actions.map((action, actionIndex) => (
+                      <button
+                        key={`${action.command}-${actionIndex}`}
+                        onClick={() =>
+                          answerNotification(notification, actionIndex)
+                        }
+                      >
+                        {action.title}
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </div>
+              <button
+                className="icon-button"
+                title="Dismiss"
+                aria-label="Dismiss notification"
+                onClick={() => answerNotification(notification, null)}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
       <ExtensionProgress
         items={extensionProgress}

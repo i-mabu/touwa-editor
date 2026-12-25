@@ -11,6 +11,7 @@ import {
   type ExtensionIconTheme,
   type FileEntry,
 } from "./types.ts";
+import { FileIcon, Icon } from "./icons.tsx";
 
 type ExplorerProps = {
   entries: FileEntry[];
@@ -111,20 +112,35 @@ function TreeNode({
         onClick={toggle}
         onContextMenu={(event) => openMenu(event, entry)}
       >
-        <span className="tree-icon">
-          {entry.kind === "directory" ? (expanded ? "▾" : "▸") : "·"}
+        <span
+          className={
+            "tree-icon" + (entry.kind === "directory" && expanded ? " open" : "")
+          }
+        >
+          {entry.kind === "directory" ? (
+            <Icon name="chevron-right" size={14} />
+          ) : null}
         </span>
         {(() => {
           const icon = iconForEntry(iconTheme, entry);
-          return icon ? (
-            <span
-              className="tree-file-icon"
-              title={icon.label}
-              style={icon.color === "" ? undefined : { color: icon.color }}
-            >
-              {icon.glyph}
+          if (icon) {
+            return (
+              <span
+                className="tree-file-icon"
+                title={icon.label}
+                style={icon.color === "" ? undefined : { color: icon.color }}
+              >
+                {icon.glyph}
+              </span>
+            );
+          }
+          return entry.kind === "directory" ? (
+            <span className="tree-folder-icon">
+              <Icon name="folder-open" size={15} />
             </span>
-          ) : null;
+          ) : (
+            <FileIcon name={entry.name} />
+          );
         })()}
         <span className="tree-name">{entry.name}</span>
       </div>
@@ -196,22 +212,26 @@ export function Explorer({
         <span>EXPLORER</span>
         <span className="pane-actions">
           <button
+            className="icon-button"
             title="New File"
+            aria-label="New File"
             onClick={(event) => {
               event.stopPropagation();
               onCreateFile("");
             }}
           >
-            ＋🗎
+            <Icon name="new-file" size={16} />
           </button>
           <button
+            className="icon-button"
             title="New Folder"
+            aria-label="New Folder"
             onClick={(event) => {
               event.stopPropagation();
               onCreateDir("");
             }}
           >
-            ＋🗀
+            <Icon name="new-folder" size={16} />
           </button>
         </span>
       </div>

@@ -6803,7 +6803,7 @@ test("color and icon theme info are read only and sanitized", async () => {
     assert.equal(colorThemes.themes[0].isDefault, true);
     const detail = await invokeExtensionCommand("user", "themeinfo-ext", "themeinfo.builtin");
     assert.equal(detail.id, "touwa-dark");
-    assert.equal(detail.editorColors["editor.background"], "#1e1e1e");
+    assert.equal(detail.editorColors["editor.background"], "#1f1f1f");
     assert.equal(
       await invokeExtensionCommand("user", "themeinfo-ext", "themeinfo.color"),
       null,

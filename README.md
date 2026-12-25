@@ -21,6 +21,13 @@ English overview.
 
 ## Features
 
+- **Workbench**: a VS Code-style layout — slim title bar with a
+  centered search box, icon activity bar (settings pinned to the
+  bottom), resizable sidebar, breadcrumbs, a bottom panel for
+  Problems / Tasks / Terminal (Ctrl+J, Ctrl+`), branch and
+  error/warning counts in the status bar, top quick input for the
+  command palette and quick open, and bottom-right toast
+  notifications, in the VS Code Dark Modern gray palette
 - **Editing**: tabs, up to two editor groups (side-by-side split),
   external-change detection (recursive watching deep into the tree,
   including on Linux) with conflict banners, command palette (F1),

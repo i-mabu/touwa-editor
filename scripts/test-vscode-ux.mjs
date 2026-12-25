@@ -72,3 +72,38 @@ test("no-workspace IPC errors become Japanese guidance, not raw errors", () => {
   }
   assert.equal(isNoWorkspaceError(new Error("other")), false);
 });
+
+// 🎨 VS Code寄りレイアウトの回帰ガード。主要部品が戻らないよう固定する。
+import { readFileSync } from "node:fs";
+
+test("workbench keeps the VS Code-style layout pieces", () => {
+  const app = readFileSync(
+    new URL("../src/renderer/App.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const token of [
+    "titlebar-search",
+    "activity-badge",
+    "bottom-panel",
+    "panel-tab",
+    "breadcrumbs",
+    "toast-stack",
+    "diagnosticCounts",
+    "gitBranch",
+    "startResize",
+  ]) {
+    assert.ok(app.includes(token), `App.tsx keeps ${token}`);
+  }
+  // 💡 問題・タスク・ターミナルはサイドバーではなく下部パネルにある。
+  assert.ok(!app.includes('{pane === "problems"'));
+  assert.ok(!app.includes('{pane === "terminal"'));
+  assert.ok(app.includes('{panelTab === "problems"'));
+  assert.ok(app.includes('{panelTab === "terminal"'));
+  const styles = readFileSync(
+    new URL("../src/renderer/styles.css", import.meta.url),
+    "utf8",
+  );
+  assert.ok(styles.includes("--touwa-bg: #181818"));
+  assert.ok(styles.includes(".toast-stack"));
+  assert.ok(styles.includes(".breadcrumbs"));
+});

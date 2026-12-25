@@ -4,11 +4,11 @@
 // in <workspace>/.touwa/extensions. Extension code runs only after
 // the user explicitly enables an extension here; it then executes
 // in a separate Extension Host process, never in the renderer.
+// Notifications are shown by App as bottom-right toasts.
 
 import { useEffect, useRef, useState } from "react";
 import { displayErrorMessage } from "../state/error-message.ts";
 import type {
-  ExtensionNotification,
   ExtensionOutputChange,
   ExtensionOutputChannel,
   ExtensionTreeItem,
@@ -32,13 +32,8 @@ type ExtensionsPanelProps = {
     id: string,
     command: string,
   ) => Promise<unknown>;
-  onNotification: (
-    callback: (event: ExtensionNotification) => void,
-  ) => () => void;
-  onNotificationResult: (
-    notificationId: number,
-    actionIndex: number | null,
-  ) => Promise<boolean>;
+  // 💡 コマンド結果の表示は App の右下トーストへ渡す。
+  onShowMessage: (extensionId: string, message: string) => void;
   onOutputChange: (
     callback: (event: ExtensionOutputChange) => void,
   ) => () => void;
@@ -155,8 +150,7 @@ export function ExtensionsPanel({
   onList,
   onSetEnabled,
   onRunCommand,
-  onNotification,
-  onNotificationResult,
+  onShowMessage,
   onOutputChange,
   onTreeViewChange,
   onRunTreeItem,
@@ -166,9 +160,6 @@ export function ExtensionsPanel({
 }: ExtensionsPanelProps) {
   const [result, setResult] = useState<ExtensionsListResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notifications, setNotifications] = useState<
-    ExtensionNotification[]
-  >([]);
   const [outputByExtension, setOutputByExtension] = useState<
     Record<string, ExtensionOutputChannel[]>
   >({});
@@ -213,13 +204,6 @@ export function ExtensionsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(
-    () =>
-      onNotification((event) => {
-        setNotifications((current) => [event, ...current].slice(0, 20));
-      }),
-    [onNotification],
-  );
 
   useEffect(
     () =>
@@ -315,39 +299,10 @@ export function ExtensionsPanel({
     try {
       const value = await onRunTreeItem(scope, id, viewId, item.id);
       if (value !== null && value !== undefined) {
-        setNotifications((current) =>
-          [
-            {
-              id: 0,
-              extensionId: id,
-              scope,
-              severity: "information" as const,
-              message: String(value),
-              actions: [],
-            },
-            ...current,
-          ].slice(0, 20),
-        );
+        onShowMessage(id, String(value));
       }
     } catch (runError) {
       setError(displayErrorMessage(runError));
-    }
-  };
-
-  // 💡 通知ボタンは Main 側で宣言済みコマンドだけを実行する。
-  const answerNotification = async (
-    notification: ExtensionNotification,
-    actionIndex: number | null,
-  ): Promise<void> => {
-    setNotifications((current) =>
-      current.filter((entry) => entry !== notification),
-    );
-    if (notification.id === 0) return;
-    setError(null);
-    try {
-      await onNotificationResult(notification.id, actionIndex);
-    } catch (answerError) {
-      setError(displayErrorMessage(answerError));
     }
   };
 
@@ -378,19 +333,7 @@ export function ExtensionsPanel({
     try {
       const value = await onRunCommand(scope, id, command);
       if (value !== null && value !== undefined) {
-        setNotifications((current) =>
-          [
-            {
-              id: 0,
-              extensionId: id,
-              scope,
-              severity: "information" as const,
-              message: String(value),
-              actions: [],
-            },
-            ...current,
-          ].slice(0, 20),
-        );
+        onShowMessage(id, String(value));
       }
     } catch (runError) {
       setError(displayErrorMessage(runError));
@@ -751,38 +694,6 @@ export function ExtensionsPanel({
             <p key={position} className="error-text">
               {loadError}
             </p>
-          ))}
-        </>
-      )}
-      {notifications.length > 0 && (
-        <>
-          <h3 className="section-title">拡張からの通知</h3>
-          {notifications.map((notification, position) => (
-            <div
-              key={`${notification.id}-${position}`}
-              className={`extension-notification extension-notification-${notification.severity}`}
-            >
-              <p className="info-text">
-                {notification.extensionId}: {notification.message}
-              </p>
-              <span className="extension-notification-actions">
-                {notification.actions.map((action, actionIndex) => (
-                  <button
-                    key={`${action.command}-${actionIndex}`}
-                    onClick={() =>
-                      void answerNotification(notification, actionIndex)
-                    }
-                  >
-                    {action.title}
-                  </button>
-                ))}
-                <button
-                  onClick={() => void answerNotification(notification, null)}
-                >
-                  閉じる
-                </button>
-              </span>
-            </div>
           ))}
         </>
       )}

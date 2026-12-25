@@ -5,63 +5,65 @@
  * (workbench.colorTheme) is mirrored onto the document element as
  * data-color-theme by App.tsx, and each theme block redefines the
  * same variables; Monaco gets a matching editor theme from
- * src/shared/color-themes.ts. Layout: 42px title bar, 52px
- * activity bar, 300px sidebar, tabbed editor groups and a 24px
- * status bar.
+ * src/shared/color-themes.ts. Layout follows VS Code: 35px title
+ * bar with a centered search box, 48px icon activity bar,
+ * resizable sidebar, tabbed editor groups with breadcrumbs, a
+ * bottom panel and a 22px status bar. The dark palette is the
+ * VS Code Dark Modern gray scale.
  */
 
 :root {
-  --touwa-bg: #10141c;
-  --touwa-surface: #171d28;
-  --touwa-surface-alt: #141a24;
-  --touwa-surface-raised: #1e2531;
-  --touwa-surface-card: #1b2230;
-  --touwa-border: #2b3443;
-  --touwa-text: #d9e1ee;
+  --touwa-bg: #181818;
+  --touwa-surface: #181818;
+  --touwa-surface-alt: #1f1f1f;
+  --touwa-surface-raised: #252526;
+  --touwa-surface-card: #252526;
+  --touwa-border: #2b2b2b;
+  --touwa-text: #cccccc;
   --touwa-text-strong: #ffffff;
-  --touwa-muted: #8996a8;
-  --touwa-muted-2: #91a0b5;
-  --touwa-faint: #738198;
-  --touwa-accent: #61a8ff;
-  --touwa-hover: #25334a;
-  --touwa-button-bg: #283448;
-  --touwa-button-border: #3a4b64;
-  --touwa-editor-bg: #1e1e1e;
+  --touwa-muted: #9d9d9d;
+  --touwa-muted-2: #bbbbbb;
+  --touwa-faint: #858585;
+  --touwa-accent: #0078d4;
+  --touwa-hover: #2a2d2e;
+  --touwa-button-bg: #313131;
+  --touwa-button-border: #3c3c3c;
+  --touwa-editor-bg: #1f1f1f;
   --touwa-error: #f48771;
   --touwa-warning: #e2c08d;
   --touwa-success: #89d185;
   --touwa-info: #75beff;
   --touwa-ignored: #5a6474;
-  --touwa-terminal-bg: #0b0f16;
-  --touwa-status-bg: #2565a8;
-  --touwa-status-text: #ffffff;
-  --touwa-status-hover: rgba(255, 255, 255, 0.15);
+  --touwa-terminal-bg: #181818;
+  --touwa-status-bg: #181818;
+  --touwa-status-text: #cccccc;
+  --touwa-status-hover: rgba(255, 255, 255, 0.12);
   --touwa-banner-bg: #4a2f10;
   --touwa-banner-text: #ffd9a0;
   --touwa-var-name: #9cdcfe;
   --touwa-var-value: #ce9178;
   --touwa-breakpoint: #e51400;
   --touwa-paused-line: rgba(230, 180, 0, 0.22);
-  --touwa-overlay: rgba(0, 0, 0, 0.35);
+  --touwa-overlay: transparent;
   --touwa-shadow: rgba(0, 0, 0, 0.5);
 }
 
 :root[data-color-theme="touwa-light"] {
-  --touwa-bg: #eef1f6;
-  --touwa-surface: #f4f6fa;
-  --touwa-surface-alt: #e8edf4;
+  --touwa-bg: #f8f8f8;
+  --touwa-surface: #f8f8f8;
+  --touwa-surface-alt: #ffffff;
   --touwa-surface-raised: #ffffff;
   --touwa-surface-card: #ffffff;
-  --touwa-border: #c9d2df;
-  --touwa-text: #1f2733;
+  --touwa-border: #e5e5e5;
+  --touwa-text: #3b3b3b;
   --touwa-text-strong: #000000;
-  --touwa-muted: #5b6779;
-  --touwa-muted-2: #4c586c;
-  --touwa-faint: #7a8699;
-  --touwa-accent: #2f6fd0;
-  --touwa-hover: #dde7f5;
-  --touwa-button-bg: #e2e9f4;
-  --touwa-button-border: #b7c4d6;
+  --touwa-muted: #616161;
+  --touwa-muted-2: #4d4d4d;
+  --touwa-faint: #8a8a8a;
+  --touwa-accent: #005fb8;
+  --touwa-hover: #e8e8e8;
+  --touwa-button-bg: #e5e5e5;
+  --touwa-button-border: #cecece;
   --touwa-editor-bg: #ffffff;
   --touwa-error: #c72e1f;
   --touwa-warning: #9a6700;
@@ -69,9 +71,9 @@
   --touwa-info: #0969da;
   --touwa-ignored: #8a94a6;
   --touwa-terminal-bg: #ffffff;
-  --touwa-status-bg: #2f6fd0;
-  --touwa-status-text: #ffffff;
-  --touwa-status-hover: rgba(255, 255, 255, 0.2);
+  --touwa-status-bg: #f8f8f8;
+  --touwa-status-text: #3b3b3b;
+  --touwa-status-hover: rgba(0, 0, 0, 0.08);
   --touwa-banner-bg: #fff3d6;
   --touwa-banner-text: #6b4e00;
   --touwa-var-name: #0550ae;
@@ -132,7 +134,7 @@ body,
 body {
   background: var(--touwa-bg);
   color: var(--touwa-text);
-  font-family: Inter, "Segoe UI", "Hiragino Kaku Gothic ProN", sans-serif;
+  font-family: "Segoe WPC", "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif;
   font-size: 13px;
   overflow: hidden;
 }
@@ -141,7 +143,7 @@ button {
   background: var(--touwa-button-bg);
   color: var(--touwa-text);
   border: 1px solid var(--touwa-button-border);
-  border-radius: 4px;
+  border-radius: 2px;
   padding: 3px 10px;
   font-size: 12px;
   cursor: pointer;
@@ -168,14 +170,16 @@ button:disabled {
  */
 
 .titlebar {
-  height: 42px;
-  flex: 0 0 42px;
-  display: flex;
+  height: 35px;
+  flex: 0 0 35px;
+  display: grid;
+  grid-template-columns: 1fr minmax(220px, 42vw) 1fr;
   align-items: center;
   gap: 12px;
-  padding: 0 12px;
-  background: var(--touwa-surface);
+  padding: 0 8px;
+  background: var(--touwa-surface-alt);
   border-bottom: 1px solid var(--touwa-border);
+  user-select: none;
 }
 
 .app-title {
@@ -206,26 +210,29 @@ button:disabled {
 }
 
 .activity {
-  flex: 0 0 52px;
-  background: var(--touwa-surface-alt);
+  flex: 0 0 48px;
+  background: var(--touwa-bg);
   border-right: 1px solid var(--touwa-border);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding-top: 6px;
-  gap: 4px;
+  align-items: stretch;
+  padding: 0;
+  gap: 0;
 }
 
 .activity-button {
-  width: 40px;
-  height: 36px;
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: none;
   border-left: 2px solid transparent;
-  color: var(--touwa-muted);
-  font-size: 11px;
-  font-weight: 600;
+  color: var(--touwa-faint);
   border-radius: 0;
+  padding: 0;
 }
 
 .activity-button:hover:not(:disabled) {
@@ -235,15 +242,14 @@ button:disabled {
 
 .activity-button.active {
   color: var(--touwa-text-strong);
-  border-left-color: var(--touwa-accent);
+  border-left-color: var(--touwa-text-strong);
 }
 
 .sidebar {
-  flex: 0 0 300px;
-  width: 300px;
+  flex: 0 0 280px;
   background: var(--touwa-surface);
-  border-right: 1px solid var(--touwa-border);
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 0 10px 16px;
 }
 
@@ -259,7 +265,7 @@ button:disabled {
   flex-wrap: wrap;
   column-gap: 8px;
   row-gap: 6px;
-  padding: 10px 0 8px;
+  padding: 8px 0 6px;min-height: 35px;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -379,11 +385,12 @@ textarea.text-input {
 .tree-row {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 4px;
-  border-radius: 3px;
+  gap: 3px;
+  height: 22px;
+  padding: 0 4px;
   cursor: pointer;
   white-space: nowrap;
+  color: var(--touwa-text);
 }
 
 .tree-row:hover {
@@ -391,8 +398,12 @@ textarea.text-input {
 }
 
 .tree-row.active {
-  background: var(--touwa-hover);
+  background: #37373d;
   color: var(--touwa-text-strong);
+}
+
+:root[data-color-theme="touwa-light"] .tree-row.active {
+  background: #e4e6f1;
 }
 
 .tree-icon {
@@ -656,7 +667,7 @@ button.problem-row:hover:not(:disabled) {
   border: 1px solid var(--touwa-border);
   border-radius: 4px;
   padding: 8px;
-  height: 260px;
+  height: 100%;min-height: 80px;
   overflow-y: auto;
   font-family: Consolas, "Courier New", monospace;
   font-size: 12px;
@@ -882,7 +893,7 @@ button.extension-tree-label {
 }
 
 .tabs {
-  flex: 0 0 36px;
+  flex: 0 0 35px;
   display: flex;
   align-items: stretch;
   background: var(--touwa-surface-alt);
@@ -893,17 +904,26 @@ button.extension-tree-label {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px;
+  padding: 0 8px 0 10px;
+  min-width: 110px;
+  max-width: 220px;
   cursor: pointer;
   color: var(--touwa-muted);
+  background: var(--touwa-surface);
   border-right: 1px solid var(--touwa-border);
   white-space: nowrap;
+  user-select: none;
 }
 
 .tab.active {
   background: var(--touwa-editor-bg);
   color: var(--touwa-text-strong);
-  box-shadow: inset 0 2px 0 var(--touwa-accent);
+  box-shadow: inset 0 1px 0 var(--touwa-accent);
+}
+
+.tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tab-dirty {
@@ -991,15 +1011,17 @@ button.extension-tree-label {
  */
 
 .statusbar {
-  flex: 0 0 24px;
-  height: 24px;
+  flex: 0 0 22px;
+  height: 22px;
   background: var(--touwa-status-bg);
   color: var(--touwa-status-text);
+  border-top: 1px solid var(--touwa-border);
   display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 0 12px;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 6px;
   font-size: 12px;
+  user-select: none;
 }
 
 .statusbar .status-message {
@@ -1039,28 +1061,32 @@ button.extension-tree-label {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: 12vh;
+  padding-top: 0;
   z-index: 100;
 }
 
 .palette {
-  width: 560px;
+  width: min(600px, 72vw);
   max-width: 92vw;
+  margin-top: 35px;
   background: var(--touwa-surface-raised);
-  border: 1px solid var(--touwa-border);
-  border-radius: 8px;
-  box-shadow: 0 12px 40px var(--touwa-shadow);
+  border: 1px solid var(--touwa-button-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 28px var(--touwa-shadow);
   overflow: hidden;
 }
 
 .palette-input {
   width: 100%;
-  background: var(--touwa-bg);
-  border: none;
-  border-bottom: 1px solid var(--touwa-border);
+  background: var(--touwa-surface-alt);
+  border: 1px solid var(--touwa-accent);
+  border-radius: 2px;
+  margin: 6px;
+  width: calc(100% - 12px);
   color: var(--touwa-text);
-  padding: 10px 12px;
-  font-size: 14px;
+  padding: 5px 8px;
+  font-size: 13px;
+  font-family: inherit;
 }
 
 .palette-input:focus {
@@ -1071,7 +1097,7 @@ button.extension-tree-label {
   list-style: none;
   margin: 0;
   padding: 4px;
-  max-height: 320px;
+  max-height: min(420px, 55vh);
   overflow-y: auto;
 }
 
@@ -1085,7 +1111,13 @@ button.extension-tree-label {
 }
 
 .palette-item.selected {
-  background: var(--touwa-hover);
+  background: #04395e;
+  color: #ffffff;
+}
+
+:root[data-color-theme="touwa-light"] .palette-item.selected {
+  background: #e8e8e8;
+  color: var(--touwa-text);
 }
 
 .palette-shortcut {
@@ -1188,4 +1220,515 @@ button.extension-tree-label {
   100% {
     transform: translateX(250%);
   }
+}
+
+/*
+ * 📌 VS Code layout pieces (title search, sashes, panel, toasts)
+ */
+
+.icon {
+  flex: 0 0 auto;
+  display: block;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: var(--touwa-muted-2);
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--touwa-hover);
+  color: var(--touwa-text-strong);
+}
+
+.icon-button.toggled {
+  background: var(--touwa-hover);
+  color: var(--touwa-text-strong);
+}
+
+.titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.app-logo {
+  display: inline-flex;
+  color: var(--touwa-accent);
+  padding: 0 6px 0 2px;
+}
+
+.titlebar-search {
+  justify-self: center;
+  width: 100%;
+  max-width: 520px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--touwa-surface);
+  border: 1px solid var(--touwa-button-border);
+  border-radius: 6px;
+  color: var(--touwa-muted);
+  font-size: 12px;
+  padding: 0 10px;
+}
+
+.titlebar-search:hover:not(:disabled) {
+  background: var(--touwa-surface);
+  color: var(--touwa-text);
+  border-color: var(--touwa-faint);
+}
+
+.titlebar-search span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titlebar-actions {
+  margin-left: 0;
+  justify-self: end;
+  display: flex;
+  gap: 2px;
+}
+
+.activity-spacer {
+  flex: 1;
+}
+
+.activity-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 7px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--touwa-accent);
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.sash {
+  flex: 0 0 4px;
+  position: relative;
+  z-index: 5;
+}
+
+.sash:hover,
+.sash:active {
+  background: var(--touwa-accent);
+}
+
+.sash-vertical {
+  cursor: ew-resize;
+  margin-left: -2px;
+  margin-right: -2px;
+}
+
+.sash-horizontal {
+  cursor: ns-resize;
+  position: absolute;
+  top: -2px;
+  left: 0;
+  right: 0;
+  height: 4px;
+}
+
+.editor-column {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-area {
+  min-height: 0;
+}
+
+.bottom-panel {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--touwa-surface);
+  border-top: 1px solid var(--touwa-border);
+  min-height: 90px;
+}
+
+.panel-header {
+  flex: 0 0 35px;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 0 8px 0 16px;
+}
+
+.panel-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  color: var(--touwa-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel-tab:hover:not(:disabled) {
+  background: transparent;
+  color: var(--touwa-text);
+}
+
+.panel-tab.active {
+  color: var(--touwa-text-strong);
+  border-bottom-color: var(--touwa-accent);
+}
+
+.panel-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--touwa-button-bg);
+  color: var(--touwa-text);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.panel-close {
+  margin-left: auto;
+  align-self: center;
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px 10px;
+}
+
+.panel-body .pane-header {
+  display: none;
+}
+
+.panel-body .terminal-output {
+  height: calc(100% - 44px);
+}
+
+.breadcrumbs {
+  flex: 0 0 22px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 12px;
+  background: var(--touwa-editor-bg);
+  color: var(--touwa-muted);
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.breadcrumb .icon {
+  color: var(--touwa-faint);
+}
+
+.file-icon {
+  flex: 0 0 auto;
+  min-width: 16px;
+  text-align: center;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--touwa-muted);
+}
+
+.tree-icon {
+  flex: 0 0 16px;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--touwa-muted);
+  transition: transform 0.08s ease;
+}
+
+.tree-icon.open {
+  transform: rotate(90deg);
+}
+
+.tree-folder-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: #dcb67a;
+}
+
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-action {
+  position: relative;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tab-dirty {
+  color: var(--touwa-text);
+  font-size: 10px;
+}
+
+.tab-close {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  padding: 0;
+  color: inherit;
+}
+
+.tab:hover .tab-close,
+.tab.active .tab-close {
+  display: inline-flex;
+}
+
+.tab:hover .tab-dirty,
+.tab.active .tab-dirty {
+  visibility: hidden;
+}
+
+.tab-close:hover:not(:disabled) {
+  background: var(--touwa-hover);
+}
+
+.tab-conflict {
+  display: inline-flex;
+  color: var(--touwa-warning);
+}
+
+.status-item,
+.statusbar .extension-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 22px;
+}
+
+button.status-item:hover:not(:disabled) {
+  background: var(--touwa-status-hover);
+}
+
+.statusbar .status-message {
+  align-self: center;
+  padding: 0 6px;
+}
+
+.welcome {
+  background: var(--touwa-editor-bg);
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow: auto;
+  padding: 48px 56px;
+}
+
+.welcome-columns {
+  display: flex;
+  gap: 72px;
+  flex-wrap: wrap;
+}
+
+.welcome h1 {
+  font-size: 36px;
+  font-weight: 300;
+  color: var(--touwa-text-strong);
+}
+
+.welcome-subtitle {
+  font-size: 18px;
+  font-weight: 300;
+  margin: 2px 0 28px;
+  color: var(--touwa-muted);
+}
+
+.welcome h2 {
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--touwa-text);
+  margin: 0 0 10px;
+}
+
+.welcome-start {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.welcome-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  color: var(--touwa-info);
+  font-size: 13px;
+  padding: 4px 2px;
+}
+
+.welcome-link:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.welcome-shortcuts table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.welcome-shortcuts td {
+  padding: 4px 18px 4px 0;
+  color: var(--touwa-muted-2);
+}
+
+.welcome-shortcuts kbd {
+  display: inline-block;
+  min-width: 20px;
+  text-align: center;
+  padding: 1px 5px;
+  border: 1px solid var(--touwa-button-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--touwa-surface-raised);
+  color: var(--touwa-text);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 60;
+  width: min(420px, 90vw);
+}
+
+.toast {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  background: var(--touwa-surface-raised);
+  border: 1px solid var(--touwa-button-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 28px var(--touwa-shadow);
+  color: var(--touwa-text);
+  font-size: 13px;
+}
+
+.toast-icon {
+  display: inline-flex;
+  color: var(--touwa-info);
+  padding-top: 1px;
+}
+
+.toast-warning .toast-icon {
+  color: var(--touwa-warning);
+}
+
+.toast-error .toast-icon {
+  color: var(--touwa-error);
+}
+
+.toast-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-body p {
+  margin: 0;
+  word-break: break-word;
+}
+
+.toast-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(121, 121, 121, 0.4);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(121, 121, 121, 0.7);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.panel-body > * {
+  height: 100%;
+}
+
+.terminal-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.terminal-panel .terminal-output {
+  flex: 1;
+  height: auto;
+}
+
+.pane-actions .icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.editor-host {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
 }

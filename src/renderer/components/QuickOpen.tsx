@@ -1,4 +1,4 @@
-// ⚡ Quick open overlay (Ctrl+P).
+// ⚡ Quick open input (Ctrl+P), VS Code style at the top.
 //
 // 💡 Fuzzy-matches the workspace file list and opens the chosen file.
 // At most 50 candidates are shown at once.
