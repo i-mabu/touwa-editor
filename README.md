@@ -71,7 +71,7 @@ English overview.
   keybindings, color/file-icon themes, editor and tab access, safe
   built-in command execution, and read-only information about limits
   and formats across the extension surface. Nothing executes by
-  default. The extension API is versioned independently as `1.95.0`,
+  default. The extension API is versioned independently as `1.96.0`,
   with compatibility judged by both `apiVersion` and
   `engines.touwa`. See [docs/EXTENSIONS.md](docs/EXTENSIONS.md)
   (Japanese) for the full catalog

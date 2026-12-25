@@ -28,6 +28,7 @@ import {
   FILE_OPERATION_SKIPPED_DIRS,
 } from "../../shared/file-operation-info.ts";
 import { SEARCH_LIMITS } from "../../shared/search-info.ts";
+import { WORKSPACE_LIMIT_LIMITS } from "../../shared/workspace-limit-info.ts";
 
 export type FileEntry = {
   name: string;
@@ -71,7 +72,7 @@ export type ReplaceResult = {
 /** 💡 Files larger than this are refused, on read, stat and write. */
 export const MAX_FILE_SIZE = FILE_OPERATION_LIMITS.readFileBytes;
 
-const MAX_LIST_ENTRIES = 1000;
+const MAX_LIST_ENTRIES = WORKSPACE_LIMIT_LIMITS.listEntries;
 const MAX_SEARCH_FILES = SEARCH_LIMITS.filesScanned;
 const MAX_SEARCH_MATCHES = SEARCH_LIMITS.matchesCollected;
 const MAX_SEARCH_FILE_BYTES = SEARCH_LIMITS.fileBytes;

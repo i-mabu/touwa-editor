@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.104.0] - 2026-12-25
+
+### 追加
+
+- 拡張APIのさらなる拡大（拡張API `1.96.0`）: `workbench.workspaceLimitInfo` 権限に対応するワークスペース制限の情報の追随APIを追加（#113）。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だったワークスペース参照側を新権限・名前空間で補う判断とし、ワークスペース参照（`workbench.workspace`）とは分離した。`touwa.workspaceLimitInfo.getAll(options?)` は拡張のワークスペース制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.workspaceLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.workspaceLimitInfo.getSelf()` はこの拡張自身のワークスペース参照可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseWorkspace, canUseWorkspaceLimitInfo, ruleCount, categoryCount, capabilityCatalogCount, rootEntriesDefault, rootEntriesMax, nameChars, extensionsReturned, topDirectoriesReturned, listEntries, filesScanned, walkDepth, skippedDirCount, extensionChars, pathChars, operationCountInWindow, operationRemainingInWindow, operationsPerWindow, operationWindowMs, registeredCommandCount, capabilityCount }` を返す。規則は概要・ルート項目・件数と深さ・項目の公開項目・相対パス・大きさと更新時刻・ファイル走査・一覧・集計・除外・ワークスペースと所有ウィンドウの境界・操作の頻度と応答の検証・無効化と終了時の片付け・権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、パス・本文・設定値・秘密情報や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは116件
+
+### 変更
+
+- ワークスペース制限まわりの上限（概要・項目・走査・集計・境界・頻度・終了・片付け・分離の規則と分類の件数・ルート項目と一覧と走査と集計と除外の件数・フォルダー名と項目名と拡張子と相対パスの上限・走査の深さ・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/workspace-limit-info.ts` へ集約し、ワークベンチ操作・ファイル操作・権限カタログの正本と同じ値を参照するよう統一。ワークスペース参照で使うルート項目・名前・集計・拡張子の上限と、一覧の上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.104.0`・拡張API `~1.96.0` / `1.96.x` へ追随
+
 ## [1.103.0] - 2026-12-25
 
 ### 追加

@@ -267,6 +267,15 @@ import {
   type GitLimitRuleInfo,
 } from "../../shared/git-limit-info.ts";
 import {
+  WORKSPACE_LIMIT_CATEGORY_VALUES,
+  WORKSPACE_LIMIT_LIMITS,
+  WORKSPACE_LIMIT_RULES,
+  WORKSPACE_LIMIT_RULE_FIELDS,
+  workspaceLimitRuleForId,
+  type WorkspaceLimitCategoryId,
+  type WorkspaceLimitRuleInfo,
+} from "../../shared/workspace-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4072,6 +4081,65 @@ export type ExtensionGitLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 ワークスペース制限まわりの規則の一覧。 */
+export type ExtensionWorkspaceLimitRuleListResult = {
+  rules: WorkspaceLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ワークスペース制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionWorkspaceLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: WorkspaceLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 ワークスペース制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionWorkspaceLimitCounts = {
+  total: number;
+  byCategory: Record<WorkspaceLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のワークスペース参照の可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionWorkspaceLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseWorkspace: boolean;
+  canUseWorkspaceLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  rootEntriesDefault: number;
+  rootEntriesMax: number;
+  nameChars: number;
+  extensionsReturned: number;
+  topDirectoriesReturned: number;
+  listEntries: number;
+  filesScanned: number;
+  walkDepth: number;
+  skippedDirCount: number;
+  extensionChars: number;
+  pathChars: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5686,15 +5754,23 @@ const MAX_PROBLEMS_RETURNED = WORKBENCH_LIMITS.problemsReturned;
 const MAX_PROBLEM_MESSAGE_CHARS = WORKBENCH_LIMITS.problemMessageChars;
 const MAX_PROBLEM_SOURCE_CHARS = WORKBENCH_LIMITS.problemSourceChars;
 const MAX_PROBLEM_CODE_CHARS = WORKBENCH_LIMITS.problemCodeChars;
-const MAX_WORKSPACE_NAME_CHARS = WORKBENCH_LIMITS.workspaceNameChars;
+const MAX_WORKSPACE_NAME_CHARS =
+  WORKSPACE_LIMIT_LIMITS.nameChars;
 const MAX_WORKSPACE_ROOT_ENTRIES =
-  WORKBENCH_LIMITS.workspaceRootEntriesMax;
+  WORKSPACE_LIMIT_LIMITS.rootEntriesMax;
 const DEFAULT_WORKSPACE_ROOT_ENTRIES =
-  WORKBENCH_LIMITS.workspaceRootEntriesDefault;
+  WORKSPACE_LIMIT_LIMITS.rootEntriesDefault;
 const MAX_WORKSPACE_EXTENSIONS =
-  WORKBENCH_LIMITS.workspaceExtensionsReturned;
+  WORKSPACE_LIMIT_LIMITS.extensionsReturned;
 const MAX_WORKSPACE_TOP_DIRECTORIES =
-  WORKBENCH_LIMITS.workspaceTopDirectoriesReturned;
+  WORKSPACE_LIMIT_LIMITS.topDirectoriesReturned;
+const MAX_WORKSPACE_EXTENSION_CHARS =
+  WORKSPACE_LIMIT_LIMITS.extensionChars;
+const MAX_WORKSPACE_LIMIT_RULES_RETURNED =
+  WORKSPACE_LIMIT_LIMITS.rulesReturned;
+const MAX_WORKSPACE_LIMIT_RULE_ID_CHARS =
+  WORKSPACE_LIMIT_LIMITS.ruleIdChars;
+const MAX_WORKSPACE_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_ENABLED_EXTENSIONS_RETURNED =
   EXTENSION_LIMIT_LIMITS.enabledReturned;
 const MAX_EXTENSION_ID_CHARS =
@@ -9959,7 +10035,9 @@ async function getWorkbenchWorkspaceInfo(
     const dot = base.lastIndexOf(".");
     const rawExtension =
       dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
-    const extension = /^[a-z0-9][a-z0-9._+-]{0,63}$/.test(rawExtension)
+    const extension =
+      rawExtension.length <= MAX_WORKSPACE_EXTENSION_CHARS &&
+      /^[a-z0-9][a-z0-9._+-]*$/.test(rawExtension)
       ? rawExtension
       : "";
     extensionCounts.set(
@@ -19539,6 +19617,219 @@ function getGitLimitSelf(
   };
 }
 
+/** 💡 ワークスペース制限まわりの規則を公開用に整える。 */
+function asWorkspaceLimitRuleInfo(
+  rule: WorkspaceLimitRuleInfo,
+): WorkspaceLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_WORKSPACE_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_WORKSPACE_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 ワークスペース制限まわりの規則の一覧上限を検証する。 */
+function workspaceLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_WORKSPACE_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_WORKSPACE_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `ワークスペース制限まわりの規則の上限は1〜${MAX_WORKSPACE_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 ワークスペース制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getWorkspaceLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionWorkspaceLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workspaceLimitInfo",
+  );
+  const maxResults = workspaceLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: WorkspaceLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = WORKSPACE_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as WorkspaceLimitCategoryId)
+    ) {
+      throw new Error(
+        "ワークスペース制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as WorkspaceLimitCategoryId;
+  }
+  const filtered = WORKSPACE_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asWorkspaceLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでワークスペース制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getWorkspaceLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): WorkspaceLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workspaceLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_WORKSPACE_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "ワークスペース制限まわりの規則のIDが不正です。");
+  }
+  const rule = workspaceLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asWorkspaceLimitRuleInfo(rule);
+}
+
+/** 💡 ワークスペース制限まわりの形式と上限を返す。 */
+function getWorkspaceLimitFormat(
+  entry: RunningExtension,
+): ExtensionWorkspaceLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workspaceLimitInfo",
+  );
+  return {
+    fields: WORKSPACE_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: WORKSPACE_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_WORKSPACE_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_WORKSPACE_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 ワークスペース制限まわりの規則の件数を分類で集計する。 */
+function getWorkspaceLimitCounts(
+  entry: RunningExtension,
+): ExtensionWorkspaceLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workspaceLimitInfo",
+  );
+  const counts: ExtensionWorkspaceLimitCounts = {
+    total: WORKSPACE_LIMIT_RULES.length,
+    byCategory: {
+      overview: 0, entry: 0, scan: 0,
+      scope: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of WORKSPACE_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のワークスペース参照の可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getWorkspaceLimitSelf(
+  entry: RunningExtension,
+): ExtensionWorkspaceLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.workspaceLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseWorkspace: entry.info.capabilities.includes(
+      "workbench.workspace",
+    ),
+    canUseWorkspaceLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.workspaceLimitInfo",
+      ),
+    ruleCount: WORKSPACE_LIMIT_LIMITS.ruleCount,
+    categoryCount: WORKSPACE_LIMIT_LIMITS.categoryCount,
+    capabilityCatalogCount:
+      WORKSPACE_LIMIT_LIMITS.capabilityCatalogCount,
+    rootEntriesDefault:
+      WORKSPACE_LIMIT_LIMITS.rootEntriesDefault,
+    rootEntriesMax: WORKSPACE_LIMIT_LIMITS.rootEntriesMax,
+    nameChars: WORKSPACE_LIMIT_LIMITS.nameChars,
+    extensionsReturned:
+      WORKSPACE_LIMIT_LIMITS.extensionsReturned,
+    topDirectoriesReturned:
+      WORKSPACE_LIMIT_LIMITS.topDirectoriesReturned,
+    listEntries: WORKSPACE_LIMIT_LIMITS.listEntries,
+    filesScanned: WORKSPACE_LIMIT_LIMITS.filesScanned,
+    walkDepth: WORKSPACE_LIMIT_LIMITS.walkDepth,
+    skippedDirCount: WORKSPACE_LIMIT_LIMITS.skippedDirCount,
+    extensionChars: WORKSPACE_LIMIT_LIMITS.extensionChars,
+    pathChars: WORKSPACE_LIMIT_LIMITS.pathChars,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      WORKSPACE_LIMIT_LIMITS.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow:
+      WORKSPACE_LIMIT_LIMITS.operationsPerWindow,
+    operationWindowMs:
+      WORKSPACE_LIMIT_LIMITS.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -26336,6 +26627,21 @@ async function handleApiCall(
     }
     case "workbench.getGitLimitSelf": {
       return getGitLimitSelf(entry);
+    }
+    case "workbench.getWorkspaceLimitRules": {
+      return getWorkspaceLimitRules(entry, args);
+    }
+    case "workbench.getWorkspaceLimitRule": {
+      return getWorkspaceLimitRule(entry, args);
+    }
+    case "workbench.getWorkspaceLimitFormat": {
+      return getWorkspaceLimitFormat(entry);
+    }
+    case "workbench.getWorkspaceLimitCounts": {
+      return getWorkspaceLimitCounts(entry);
+    }
+    case "workbench.getWorkspaceLimitSelf": {
+      return getWorkspaceLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
