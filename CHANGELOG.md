@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.90.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.83.0`）: `workbench.configurationSecretsLimitInfo` 権限に対応する設定・シークレット制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索・言語機能・診断・タスク実行・デバッグ実行・ターミナル・出力・通知・進捗・クイックピック・入力ボックス・ステータスバー・ツリービュー・Webviewの制限情報）で次に来る設定・シークレット側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、設定・シークレットの情報（`workbench.configurationSecretsInfo`）とは分離した。`touwa.configurationSecretsLimitInfo.getAll(options?)` は拡張の設定・シークレット制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.configurationSecretsLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.configurationSecretsLimitInfo.getSelf()` はこの拡張自身の設定・シークレットの参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseConfigurationSecretsInfo, canUseConfigurationSecretsLimitInfo, ruleCount, categoryCount, canUseConfiguration, canUseSecrets, storageAvailable, cipherAvailable, configurationCount, secretCount, keyChars, configurationEntries, configurationValueChars, configurationDepth, configurationKeysPerLevel, secretEntries, secretValueChars, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は設定の件数上限・節とキーの結合の上限・設定の取得と既定値・設定の更新・削除と頻度上限、シークレットの件数上限・暗号化できない環境では拒否・シークレットの保存と取得・シークレットの削除、設定値の大きさの上限・設定値の形の上限・シークレット値の大きさの上限、キーの形式の上限・予約キーと空の節の拒否、永続化と無効化・終了時の扱い、権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、設定値・シークレット値・キーや他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは103件
+
+### Changed
+
+- 設定・シークレット制限まわりの上限（設定・シークレットまわりの規則・分類・設定とシークレットと値とキーと永続化と分離の件数・キーの文字数・設定とシークレットの件数・設定値とシークレット値の文字数・深さ・階層ごとの要素数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/configuration-secrets-limit-info.ts` へ集約し、設定・シークレット・保存系・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。設定・シークレットの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.90.0`・拡張API `~1.83.0` / `1.83.x` へ追随
+
 ## [1.89.0] - 2026-12-25
 
 ### Added
