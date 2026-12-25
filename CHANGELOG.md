@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.99.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.92.0`）: `workbench.languageLimitInfo` 権限に対応する言語制限の情報の追随APIを追加。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だった対応言語・ファイル種別・判定側を新権限・名前空間で補う判断とし、対応言語の参照（`workbench.languages`）とは分離した。`touwa.languageLimitInfo.getAll(options?)` は拡張の言語制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.languageLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.languageLimitInfo.getSelf()` はこの拡張自身の言語の参照可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseLanguages, canUseLanguageLimitInfo, ruleCount, categoryCount, languageCount, fileTypeCount, syntaxHighlightingCount, languageServerCount, debuggableCount, languagesReturned, languageIdChars, pathChars, detections, operationCountInWindow, operationRemainingInWindow, operationsPerWindow, operationWindowMs, registeredCommandCount, capabilityCount }` を返す。規則は対応言語の一覧と取得・ファイル種別の一覧と取得・ファイル名からの判定・強調と言語サーバーとデバッグ対応・操作の頻度と応答の検証・無効化と終了時の片付け・権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、パス・本文や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは112件
+
+### Changed
+
+- 言語制限まわりの上限（対応言語・ファイル種別・判定・対応・頻度・終了・片付け・分離の規則と分類の件数・対応言語とファイル種別と対応の件数・一覧とIDとパスと判定の上限・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/language-limit-info.ts` へ集約し、対応言語・ファイル種別・ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。対応言語の参照で使う一覧・ID・パス・判定の上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.99.0`・拡張API `~1.92.0` / `1.92.x` へ追随
+
 ## [1.98.0] - 2026-12-25
 
 ### Added
