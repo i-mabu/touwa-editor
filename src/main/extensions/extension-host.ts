@@ -2773,6 +2773,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getProgressLimitSelf", {});
       },
     }),
+    quickPickLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.quickPickLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getQuickPickLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.quickPickLimitInfo");
+        return callApi("workbench.getQuickPickLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.quickPickLimitInfo");
+        return callApi("workbench.getQuickPickLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.quickPickLimitInfo");
+        return callApi("workbench.getQuickPickLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.quickPickLimitInfo");
+        return callApi("workbench.getQuickPickLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

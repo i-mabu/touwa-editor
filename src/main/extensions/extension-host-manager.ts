@@ -480,6 +480,15 @@ import {
   type QuickPickRuleInfo,
 } from "../../shared/quickpick-info.ts";
 import {
+  QUICKPICK_LIMIT_CATEGORY_VALUES,
+  QUICKPICK_LIMIT_LIMITS,
+  QUICKPICK_LIMIT_RULES,
+  QUICKPICK_LIMIT_RULE_FIELDS,
+  quickPickLimitRuleForId,
+  type QuickPickLimitCategoryId,
+  type QuickPickLimitRuleInfo,
+} from "../../shared/quickpick-limit-info.ts";
+import {
   INPUTBOX_CATEGORY_VALUES,
   INPUTBOX_RULES,
   INPUTBOX_RULE_FIELDS,
@@ -3938,6 +3947,60 @@ export type ExtensionProgressLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 クイックピック制限まわりの規則の一覧。 */
+export type ExtensionQuickPickLimitRuleListResult = {
+  rules: QuickPickLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 クイックピック制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionQuickPickLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: QuickPickLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 クイックピック制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionQuickPickLimitCounts = {
+  total: number;
+  byCategory: Record<QuickPickLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のクイックピックの表示・参照可否と件数・上限・
+ * 💡 宣言・登録の件数。タイトル・項目・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionQuickPickLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseQuickPickInfo: boolean;
+  canUseQuickPickLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canShowQuickPick: boolean;
+  pendingCount: number;
+  pendingItemCount: number;
+  canPickMany: boolean;
+  items: number;
+  labelChars: number;
+  descriptionChars: number;
+  detailChars: number;
+  placeHolderChars: number;
+  valueChars: number;
+  pendingPerWindow: number;
+  timeoutMs: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -4491,8 +4554,15 @@ const MAX_PROGRESS_RULES_RETURNED =
 const MAX_PROGRESS_RULE_ID_CHARS =
   PROGRESS_LIMIT_LIMITS.ruleIdChars;
 const MAX_PROGRESS_RULE_TEXT_CHARS = 512;
-const MAX_QUICKPICK_RULES_RETURNED = 100;
-const MAX_QUICKPICK_RULE_ID_CHARS = 64;
+const MAX_QUICKPICK_LIMIT_RULES_RETURNED =
+  QUICKPICK_LIMIT_LIMITS.rulesReturned;
+const MAX_QUICKPICK_LIMIT_RULE_ID_CHARS =
+  QUICKPICK_LIMIT_LIMITS.ruleIdChars;
+const MAX_QUICKPICK_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_QUICKPICK_RULES_RETURNED =
+  QUICKPICK_LIMIT_LIMITS.rulesReturned;
+const MAX_QUICKPICK_RULE_ID_CHARS =
+  QUICKPICK_LIMIT_LIMITS.ruleIdChars;
 const MAX_QUICKPICK_RULE_TEXT_CHARS = 512;
 const MAX_INPUTBOX_RULES_RETURNED = 100;
 const MAX_INPUTBOX_RULE_ID_CHARS = 64;
@@ -18465,6 +18535,195 @@ function getProgressLimitSelf(
   };
 }
 
+/** 💡 クイックピック制限まわりの規則を公開用に整える。 */
+function asQuickPickLimitRuleInfo(
+  rule: QuickPickLimitRuleInfo,
+): QuickPickLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_QUICKPICK_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_QUICKPICK_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 クイックピック制限まわりの規則の一覧上限を検証する。 */
+function quickPickLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_QUICKPICK_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_QUICKPICK_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `クイックピック制限まわりの規則の上限は1〜${MAX_QUICKPICK_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 クイックピック制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getQuickPickLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionQuickPickLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.quickPickLimitInfo",
+  );
+  const maxResults = quickPickLimitRuleListLimit(args.maxResults);
+  let category: QuickPickLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = QUICKPICK_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as QuickPickLimitCategoryId)
+    ) {
+      throw new Error("クイックピック制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as QuickPickLimitCategoryId;
+  }
+  const filtered = QUICKPICK_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asQuickPickLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでクイックピック制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getQuickPickLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): QuickPickLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.quickPickLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_QUICKPICK_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("クイックピック制限まわりの規則のIDが不正です。");
+  }
+  const rule = quickPickLimitRuleForId(id.trim());
+  return rule === null ? null : asQuickPickLimitRuleInfo(rule);
+}
+
+/** 💡 クイックピック制限まわりの形式と上限を返す。 */
+function getQuickPickLimitFormat(
+  entry: RunningExtension,
+): ExtensionQuickPickLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.quickPickLimitInfo",
+  );
+  return {
+    fields: QUICKPICK_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: QUICKPICK_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_QUICKPICK_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_QUICKPICK_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 クイックピック制限まわりの規則の件数を分類で集計する。 */
+function getQuickPickLimitCounts(
+  entry: RunningExtension,
+): ExtensionQuickPickLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.quickPickLimitInfo",
+  );
+  const counts: ExtensionQuickPickLimitCounts = {
+    total: QUICKPICK_LIMIT_RULES.length,
+    byCategory: {
+      items: 0, text: 0, selection: 0,
+      delivery: 0, lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of QUICKPICK_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のクイックピックの表示・参照可否と件数・上限・
+ * 💡 宣言・登録の件数を返す。タイトル・項目・他の拡張の状態は
+ * 💡 返さない。参照のみで上限は変更できない。
+ */
+function getQuickPickLimitSelf(
+  entry: RunningExtension,
+): ExtensionQuickPickLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.quickPickLimitInfo",
+  );
+  const pending = entry.pendingQuickPick;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseQuickPickInfo: entry.info.capabilities.includes(
+      "workbench.quickPickInfo",
+    ),
+    canUseQuickPickLimitInfo: entry.info.capabilities.includes(
+      "workbench.quickPickLimitInfo",
+    ),
+    ruleCount: QUICKPICK_LIMIT_LIMITS.ruleCount,
+    categoryCount: QUICKPICK_LIMIT_LIMITS.categoryCount,
+    canShowQuickPick: entry.info.capabilities.includes("quickpick"),
+    pendingCount: pending === null ? 0 : 1,
+    pendingItemCount: pending === null ? 0 : pending.items.length,
+    canPickMany: pending === null ? false : pending.canPickMany,
+    items: QUICKPICK_LIMIT_LIMITS.items,
+    labelChars: QUICKPICK_LIMIT_LIMITS.labelChars,
+    descriptionChars: QUICKPICK_LIMIT_LIMITS.descriptionChars,
+    detailChars: QUICKPICK_LIMIT_LIMITS.detailChars,
+    placeHolderChars: QUICKPICK_LIMIT_LIMITS.placeHolderChars,
+    valueChars: QUICKPICK_LIMIT_LIMITS.valueChars,
+    pendingPerWindow: QUICKPICK_LIMIT_LIMITS.pendingPerWindow,
+    timeoutMs: QUICKPICK_LIMIT_LIMITS.timeoutMs,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -20648,6 +20907,21 @@ async function handleApiCall(
     }
     case "workbench.getProgressLimitSelf": {
       return getProgressLimitSelf(entry);
+    }
+    case "workbench.getQuickPickLimitRules": {
+      return getQuickPickLimitRules(entry, args);
+    }
+    case "workbench.getQuickPickLimitRule": {
+      return getQuickPickLimitRule(entry, args);
+    }
+    case "workbench.getQuickPickLimitFormat": {
+      return getQuickPickLimitFormat(entry);
+    }
+    case "workbench.getQuickPickLimitCounts": {
+      return getQuickPickLimitCounts(entry);
+    }
+    case "workbench.getQuickPickLimitSelf": {
+      return getQuickPickLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
