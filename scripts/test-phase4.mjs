@@ -270,7 +270,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.92.0");
+  assert.equal(EXTENSION_API_VERSION, "1.93.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -386,6 +386,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.editorOperationLimitInfo",
       "workbench.workbenchOperationLimitInfo",
       "workbench.languageLimitInfo",
+      "workbench.settingLimitInfo",
     ],
   );
   assert.deepEqual(
@@ -934,6 +935,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.languageLimitInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.93.0",
+    ).map((capability) => capability.id),
+    ["workbench.settingLimitInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -968,7 +975,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.92.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.93.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -6019,9 +6026,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.92.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.93.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.languageLimitInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.settingLimitInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7561,7 +7568,7 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 112);
+    assert.equal(all.total, 113);
     assert.equal(all.truncated, true);
     assert.equal(all.permissions.length, 100);
     assert.equal(all.permissions[0].id, "commands");
@@ -7572,7 +7579,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(all.permissions.at(-1).since, "1.80.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 84);
+    assert.equal(workbench.total, 85);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7600,10 +7607,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 112);
+    assert.equal(counts.total, 113);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 84,
+      storage: 2, editor: 3, workbench: 85,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7669,6 +7676,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.90.0"], 1);
     assert.equal(counts.bySince["1.91.0"], 1);
     assert.equal(counts.bySince["1.92.0"], 1);
+    assert.equal(counts.bySince["1.93.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7939,7 +7947,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.92.0",
+      extensionApiVersion: "1.93.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -12397,7 +12405,7 @@ test("permission limit info is read only and sanitized", async () => {
     assert.equal(self.hasWorkspace, true);
     assert.equal(self.canUsePermissionInfo, true);
     assert.equal(self.canUsePermissionLimitInfo, true);
-    assert.equal(self.catalogCount, 112);
+    assert.equal(self.catalogCount, 113);
     assert.equal(self.categoryCount, 7);
     assert.equal(self.namespaceCount, 24);
     assert.equal(self.workbenchDeclaredCount, 2);
@@ -17869,5 +17877,184 @@ test("language limit info is capability gated separately from other permissions"
     await assert.rejects(invokeExtensionCommand("user", "nolanglimitinfo-ext", "nolanglimitinfo.self"), /workbench\.languageLimitInfo/);
   } finally {
     stopExtension("user", "nolanglimitinfo-ext");
+  }
+});
+
+// ⚙️ 設定制限の情報の追随（拡張API 1.93.0）。
+// ⚙️ 規則とこの拡張自身の参照可否・件数・上限の参照のみで、
+// ⚙️ 現在値・パス・本文・他の拡張の状態は返さず、
+// ⚙️ 上限の変更もできないこと。
+test("setting limit info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "settinglimitinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.93.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "settinglimitinfo.all", title: "All" },
+        { command: "settinglimitinfo.constraint", title: "Constraint" },
+        { command: "settinglimitinfo.one", title: "One" },
+        { command: "settinglimitinfo.unknown", title: "Unknown" },
+        { command: "settinglimitinfo.format", title: "Format" },
+        { command: "settinglimitinfo.counts", title: "Counts" },
+        { command: "settinglimitinfo.self", title: "Self" },
+        { command: "settinglimitinfo.badLimit", title: "Bad Limit" },
+        { command: "settinglimitinfo.badCategory", title: "Bad Category" },
+        { command: "settinglimitinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: [
+      "commands",
+      "workbench.settings",
+      "workbench.settingDefinitions",
+      "workbench.settingLimitInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      touwa.commands.registerCommand("settinglimitinfo.all", async () => touwa.settingLimitInfo.getAll());
+      touwa.commands.registerCommand("settinglimitinfo.constraint", async () => touwa.settingLimitInfo.getAll({ category: "constraint", maxResults: 2 }));
+      touwa.commands.registerCommand("settinglimitinfo.one", async () => touwa.settingLimitInfo.get("request.frequency"));
+      touwa.commands.registerCommand("settinglimitinfo.unknown", async () => touwa.settingLimitInfo.get("request.unknown"));
+      touwa.commands.registerCommand("settinglimitinfo.format", async () => touwa.settingLimitInfo.getFormat());
+      touwa.commands.registerCommand("settinglimitinfo.counts", async () => touwa.settingLimitInfo.getCounts());
+      touwa.commands.registerCommand("settinglimitinfo.self", async () => touwa.settingLimitInfo.getSelf());
+      touwa.commands.registerCommand("settinglimitinfo.badLimit", async () => touwa.settingLimitInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("settinglimitinfo.badCategory", async () => touwa.settingLimitInfo.getAll({ category: "view" }));
+      touwa.commands.registerCommand("settinglimitinfo.badId", async () => touwa.settingLimitInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.101.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 250,
+    onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "catalog.list");
+    assert.equal(all.rules.at(-1).id, "access.isolation");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const constraint = await invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.constraint");
+    assert.equal(constraint.total, 4);
+    assert.equal(constraint.rules.length, 2);
+    assert.equal(constraint.truncated, true);
+    const one = await invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.one");
+    assert.equal(one.category, "request");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["operationsPerWindow", 100],
+      ["operationWindowMs", 10000],
+      ["requestRuleCount", 1],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "catalog", "definition", "constraint", "scope",
+      "request", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      catalog: 3, definition: 3, constraint: 4,
+      scope: 2, request: 1, access: 3,
+    });
+    assert.equal(counts.totalLimits, 25);
+    assert.equal(counts.totalExamples, 9);
+    const self = await invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.self");
+    assert.deepEqual(Object.keys(self), [
+      "scope", "ready", "running", "hasWorkspace",
+      "canUseSettings", "canUseSettingDefinitions",
+      "canUseSettingLimitInfo",
+      "ruleCount", "categoryCount", "definitionCount",
+      "typeCount", "scopeCount", "settingCategoryCount",
+      "editorDefinitionCount", "workbenchDefinitionCount",
+      "bothScopeCount", "userScopeCount",
+      "definitionsReturned", "keyChars", "definitionTextChars",
+      "valuesReturned",
+      "operationCountInWindow", "operationRemainingInWindow",
+      "operationsPerWindow", "operationWindowMs",
+      "registeredCommandCount", "capabilityCount",
+    ]);
+    assert.equal(self.scope, "user");
+    assert.equal(self.ready, true);
+    assert.equal(self.running, true);
+    assert.equal(self.hasWorkspace, true);
+    assert.equal(self.canUseSettings, true);
+    assert.equal(self.canUseSettingDefinitions, true);
+    assert.equal(self.canUseSettingLimitInfo, true);
+    assert.equal(self.ruleCount, 16);
+    assert.equal(self.categoryCount, 6);
+    assert.equal(self.definitionCount, SETTING_DEFS.length);
+    assert.equal(self.typeCount, 4);
+    assert.equal(self.scopeCount, 2);
+    assert.equal(self.settingCategoryCount, 2);
+    assert.equal(self.editorDefinitionCount, 5);
+    assert.equal(self.workbenchDefinitionCount, 2);
+    assert.equal(self.bothScopeCount, 5);
+    assert.equal(self.userScopeCount, 2);
+    assert.equal(self.definitionsReturned, 100);
+    assert.equal(self.keyChars, 128);
+    assert.equal(self.definitionTextChars, 512);
+    assert.equal(self.valuesReturned, 32);
+    assert.equal(self.operationCountInWindow, 7);
+    assert.equal(self.operationRemainingInWindow, 93);
+    assert.equal(self.registeredCommandCount, 10);
+    assert.equal(self.capabilityCount, 4);
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    assert.equal(JSON.stringify(all).includes("editor.fontSize"), false);
+    assert.equal(JSON.stringify(self).includes("editor.fontSize"), false);
+    await assert.rejects(invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "settinglimitinfo-ext", "settinglimitinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "settinglimitinfo-ext");
+  }
+});
+
+test("setting limit info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nosettinglimitinfo-ext", version: "1.0.0", apiVersion: "^1.93.0", main: "main.js",
+    contributes: { commands: [
+      { command: "nosettinglimitinfo.all", title: "All" },
+      { command: "nosettinglimitinfo.self", title: "Self" },
+    ] },
+    capabilities: [
+      "commands",
+      "workbench.settings",
+      "workbench.settingDefinitions",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("nosettinglimitinfo.all", async () => touwa.settingLimitInfo.getAll());
+      touwa.commands.registerCommand("nosettinglimitinfo.self", async () => touwa.settingLimitInfo.getSelf());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.101.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 251,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "nosettinglimitinfo-ext", "nosettinglimitinfo.all"), /workbench\.settingLimitInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "nosettinglimitinfo-ext", "nosettinglimitinfo.self"), /workbench\.settingLimitInfo/);
+  } finally {
+    stopExtension("user", "nosettinglimitinfo-ext");
   }
 });

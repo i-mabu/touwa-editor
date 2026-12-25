@@ -240,6 +240,15 @@ import {
   type LanguageLimitRuleInfo,
 } from "../../shared/language-limit-info.ts";
 import {
+  SETTING_LIMIT_CATEGORY_VALUES,
+  SETTING_LIMIT_LIMITS,
+  SETTING_LIMIT_RULES,
+  SETTING_LIMIT_RULE_FIELDS,
+  settingLimitRuleForId,
+  type SettingLimitCategoryId,
+  type SettingLimitRuleInfo,
+} from "../../shared/setting-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -3862,6 +3871,66 @@ export type ExtensionLanguageLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 設定制限まわりの規則の一覧。 */
+export type ExtensionSettingLimitRuleListResult = {
+  rules: SettingLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 設定制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionSettingLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: SettingLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 設定制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionSettingLimitCounts = {
+  total: number;
+  byCategory: Record<SettingLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の設定の参照可否と件数・上限。
+ * 💡 現在値・パス・本文・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionSettingLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseSettings: boolean;
+  canUseSettingDefinitions: boolean;
+  canUseSettingLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  definitionCount: number;
+  typeCount: number;
+  scopeCount: number;
+  settingCategoryCount: number;
+  editorDefinitionCount: number;
+  workbenchDefinitionCount: number;
+  bothScopeCount: number;
+  userScopeCount: number;
+  definitionsReturned: number;
+  keyChars: number;
+  definitionTextChars: number;
+  valuesReturned: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5498,8 +5567,15 @@ const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const MAX_THEME_INFO_RETURNED = 100;
 const MAX_THEME_INFO_ID_CHARS = 256;
 const MAX_ICON_INFO_RETURNED = 100;
-const MAX_SETTING_DEFINITIONS_RETURNED = 100;
-const MAX_SETTING_DEFINITION_TEXT_CHARS = 512;
+const MAX_SETTING_DEFINITIONS_RETURNED =
+  SETTING_LIMIT_LIMITS.definitionsReturned;
+const MAX_SETTING_DEFINITION_TEXT_CHARS =
+  SETTING_LIMIT_LIMITS.definitionTextChars;
+const MAX_SETTING_LIMIT_RULES_RETURNED =
+  SETTING_LIMIT_LIMITS.rulesReturned;
+const MAX_SETTING_LIMIT_RULE_ID_CHARS =
+  SETTING_LIMIT_LIMITS.ruleIdChars;
+const MAX_SETTING_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_DISPLAY_SURFACES_RETURNED =
   DISPLAY_LIMIT_LIMITS.rulesReturned;
 const MAX_DISPLAY_SURFACE_ID_CHARS =
@@ -11286,7 +11362,7 @@ function asSettingDefinitionInfo(
     min: def.min ?? null,
     max: def.max ?? null,
     maxLength: def.maxLength ?? null,
-    values: (def.values ?? []).slice(0, 32),
+    values: (def.values ?? []).slice(0, SETTING_LIMIT_LIMITS.valuesReturned),
     pattern:
       def.pattern === undefined
         ? null
@@ -18635,6 +18711,233 @@ function getLanguageLimitSelf(
   };
 }
 
+
+/** 💡 設定制限まわりの規則を公開用に整える。 */
+function asSettingLimitRuleInfo(
+  rule: SettingLimitRuleInfo,
+): SettingLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_SETTING_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_SETTING_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 設定制限まわりの規則の一覧上限を検証する。 */
+function settingLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_SETTING_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_SETTING_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `設定制限まわりの規則の上限は1〜${MAX_SETTING_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 設定制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getSettingLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionSettingLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.settingLimitInfo",
+  );
+  const maxResults = settingLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: SettingLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = SETTING_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as SettingLimitCategoryId)
+    ) {
+      throw new Error(
+        "設定制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as SettingLimitCategoryId;
+  }
+  const filtered = SETTING_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asSettingLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで設定制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getSettingLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): SettingLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.settingLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_SETTING_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "設定制限まわりの規則のIDが不正です。");
+  }
+  const rule = settingLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asSettingLimitRuleInfo(rule);
+}
+
+/** 💡 設定制限まわりの形式と上限を返す。 */
+function getSettingLimitFormat(
+  entry: RunningExtension,
+): ExtensionSettingLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.settingLimitInfo",
+  );
+  return {
+    fields: SETTING_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: SETTING_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_SETTING_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_SETTING_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 設定制限まわりの規則の件数を分類で集計する。 */
+function getSettingLimitCounts(
+  entry: RunningExtension,
+): ExtensionSettingLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.settingLimitInfo",
+  );
+  const counts: ExtensionSettingLimitCounts = {
+    total: SETTING_LIMIT_RULES.length,
+    byCategory: {
+      catalog: 0, definition: 0, constraint: 0,
+      scope: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of SETTING_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の設定の参照可否と件数・上限を返す。
+ * 💡 現在値・パス・本文・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getSettingLimitSelf(
+  entry: RunningExtension,
+): ExtensionSettingLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.settingLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  const definitions = SETTING_DEFS.map((def) =>
+    asSettingDefinitionInfo(def));
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseSettings: entry.info.capabilities.includes(
+      "workbench.settings",
+    ),
+    canUseSettingDefinitions:
+      entry.info.capabilities.includes(
+        "workbench.settingDefinitions",
+      ),
+    canUseSettingLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.settingLimitInfo",
+      ),
+    ruleCount: SETTING_LIMIT_LIMITS.ruleCount,
+    categoryCount: SETTING_LIMIT_LIMITS.categoryCount,
+    definitionCount: SETTING_DEFS.length,
+    typeCount: SETTING_LIMIT_LIMITS.typeCount,
+    scopeCount: SETTING_LIMIT_LIMITS.scopeCount,
+    settingCategoryCount:
+      SETTING_LIMIT_LIMITS.settingCategoryCount,
+    editorDefinitionCount: definitions.filter(
+      (definition) => definition.category === "editor",
+    ).length,
+    workbenchDefinitionCount: definitions.filter(
+      (definition) => definition.category === "workbench",
+    ).length,
+    bothScopeCount: definitions.filter(
+      (definition) => definition.scope === "both",
+    ).length,
+    userScopeCount: definitions.filter(
+      (definition) => definition.scope === "user",
+    ).length,
+    definitionsReturned:
+      SETTING_LIMIT_LIMITS.definitionsReturned,
+    keyChars: SETTING_LIMIT_LIMITS.keyChars,
+    definitionTextChars:
+      SETTING_LIMIT_LIMITS.definitionTextChars,
+    valuesReturned: SETTING_LIMIT_LIMITS.valuesReturned,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      SETTING_LIMIT_LIMITS.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow:
+      SETTING_LIMIT_LIMITS.operationsPerWindow,
+    operationWindowMs:
+      SETTING_LIMIT_LIMITS.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -25387,6 +25690,21 @@ async function handleApiCall(
     }
     case "workbench.getLanguageLimitSelf": {
       return getLanguageLimitSelf(entry);
+    }
+    case "workbench.getSettingLimitRules": {
+      return getSettingLimitRules(entry, args);
+    }
+    case "workbench.getSettingLimitRule": {
+      return getSettingLimitRule(entry, args);
+    }
+    case "workbench.getSettingLimitFormat": {
+      return getSettingLimitFormat(entry);
+    }
+    case "workbench.getSettingLimitCounts": {
+      return getSettingLimitCounts(entry);
+    }
+    case "workbench.getSettingLimitSelf": {
+      return getSettingLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

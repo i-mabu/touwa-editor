@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.92.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.93.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -154,6 +154,7 @@ extensions/
 - `workbench.editorOperationLimitInfo` 権限（拡張API 1.90.0）では `await touwa.editorOperationLimitInfo.getAll()` で拡張のエディタ操作制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.editorOperationLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限を参照できます。相対パス・本文・選択内容・他の拡張の状態は返らず、上限の変更もできません
 - `workbench.workbenchOperationLimitInfo` 権限（拡張API 1.91.0）では `await touwa.workbenchOperationLimitInfo.getAll()` で拡張のワークベンチ操作制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.workbenchOperationLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限を参照できます。コマンド名・パス・本文・他の拡張の状態は返らず、上限の変更もできません
 - `workbench.languageLimitInfo` 権限（拡張API 1.92.0）では `await touwa.languageLimitInfo.getAll()` で拡張の言語制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.languageLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限を参照できます。パス・本文・他の拡張の状態は返らず、上限の変更もできません
+- `workbench.settingLimitInfo` 権限（拡張API 1.93.0）では `await touwa.settingLimitInfo.getAll()` で拡張の設定制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.settingLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限を参照できます。現在値・パス・本文・他の拡張の状態は返らず、上限の変更もできません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。
