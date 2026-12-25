@@ -270,7 +270,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.81.0");
+  assert.equal(EXTENSION_API_VERSION, "1.82.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -375,6 +375,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.inputBoxLimitInfo",
       "workbench.statusBarLimitInfo",
       "workbench.treeViewLimitInfo",
+      "workbench.webviewLimitInfo",
     ],
   );
   assert.deepEqual(
@@ -857,6 +858,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.treeViewLimitInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.82.0",
+    ).map((capability) => capability.id),
+    ["workbench.webviewLimitInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -891,7 +898,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.81.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.82.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5942,9 +5949,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.81.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.82.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.treeViewLimitInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.webviewLimitInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7484,7 +7491,7 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 101);
+    assert.equal(all.total, 102);
     assert.equal(all.truncated, true);
     assert.equal(all.permissions.length, 100);
     assert.equal(all.permissions[0].id, "commands");
@@ -7495,7 +7502,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(all.permissions.at(-1).since, "1.80.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 73);
+    assert.equal(workbench.total, 74);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7523,10 +7530,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 101);
+    assert.equal(counts.total, 102);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 73,
+      storage: 2, editor: 3, workbench: 74,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7581,6 +7588,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.79.0"], 1);
     assert.equal(counts.bySince["1.80.0"], 1);
     assert.equal(counts.bySince["1.81.0"], 1);
+    assert.equal(counts.bySince["1.82.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7851,7 +7859,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.81.0",
+      extensionApiVersion: "1.82.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -12309,7 +12317,7 @@ test("permission limit info is read only and sanitized", async () => {
     assert.equal(self.hasWorkspace, true);
     assert.equal(self.canUsePermissionInfo, true);
     assert.equal(self.canUsePermissionLimitInfo, true);
-    assert.equal(self.catalogCount, 101);
+    assert.equal(self.catalogCount, 102);
     assert.equal(self.categoryCount, 7);
     assert.equal(self.namespaceCount, 24);
     assert.equal(self.workbenchDeclaredCount, 2);
@@ -15708,5 +15716,170 @@ test("tree view limit info is capability gated separately from other permissions
     await assert.rejects(invokeExtensionCommand("user", "notvlinfo2-ext", "notvlinfo2.self"), /workbench\.treeViewLimitInfo/);
   } finally {
     stopExtension("user", "notvlinfo2-ext");
+  }
+});
+
+// 🔎 Webview制限の情報の追随（拡張API 1.82.0）。
+// 🔎 規則とこの拡張自身の表示・参照可否・件数・上限・宣言・
+// 🔎 登録の件数の参照のみで、タイトル・HTML本文・メッセージ本文・
+// 🔎 他の拡張の状態は返さず、上限の変更もできないこと。
+test("webview limit info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "wvlinfo2-ext",
+    version: "1.0.0",
+    apiVersion: "^1.82.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "wvlinfo2.all", title: "All" },
+        { command: "wvlinfo2.panel", title: "Panel" },
+        { command: "wvlinfo2.one", title: "One" },
+        { command: "wvlinfo2.unknown", title: "Unknown" },
+        { command: "wvlinfo2.format", title: "Format" },
+        { command: "wvlinfo2.counts", title: "Counts" },
+        { command: "wvlinfo2.self", title: "Self" },
+        { command: "wvlinfo2.badLimit", title: "Bad Limit" },
+        { command: "wvlinfo2.badCategory", title: "Bad Category" },
+        { command: "wvlinfo2.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: [
+      "commands", "webview",
+      "workbench.webviewInfo",
+      "workbench.webviewLimitInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("wvlinfo2.all", async () => touwa.webviewLimitInfo.getAll());
+      touwa.commands.registerCommand("wvlinfo2.panel", async () => touwa.webviewLimitInfo.getAll({ category: "panel", maxResults: 1 }));
+      touwa.commands.registerCommand("wvlinfo2.one", async () => touwa.webviewLimitInfo.get("panel.count"));
+      touwa.commands.registerCommand("wvlinfo2.unknown", async () => touwa.webviewLimitInfo.get("panel.unknown"));
+      touwa.commands.registerCommand("wvlinfo2.format", async () => touwa.webviewLimitInfo.getFormat());
+      touwa.commands.registerCommand("wvlinfo2.counts", async () => touwa.webviewLimitInfo.getCounts());
+      touwa.commands.registerCommand("wvlinfo2.self", async () => touwa.webviewLimitInfo.getSelf());
+      touwa.commands.registerCommand("wvlinfo2.badLimit", async () => touwa.webviewLimitInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("wvlinfo2.badCategory", async () => touwa.webviewLimitInfo.getAll({ category: "view" }));
+      touwa.commands.registerCommand("wvlinfo2.badId", async () => touwa.webviewLimitInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.89.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 228,
+    onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "panel.count");
+    assert.equal(all.rules.at(-1).id, "access.validation");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const panel = await invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.panel");
+    assert.equal(panel.total, 3);
+    assert.equal(panel.rules.length, 1);
+    assert.equal(panel.truncated, true);
+    const one = await invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.one");
+    assert.equal(one.category, "panel");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["panelsPerExtension", 4],
+      ["panelRuleCount", 3],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "panel", "document", "message", "delivery", "lifecycle", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      panel: 3, document: 3, message: 3,
+      delivery: 2, lifecycle: 2, access: 3,
+    });
+    assert.equal(counts.totalLimits, 25);
+    assert.equal(counts.totalExamples, 2);
+    const self = await invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.self");
+    assert.deepEqual(Object.keys(self), [
+      "scope", "ready", "running", "hasWorkspace",
+      "canUseWebviewInfo", "canUseWebviewLimitInfo",
+      "ruleCount", "categoryCount", "canCreateWebviewPanel",
+      "panelCount", "visibleCount", "totalDocumentChars",
+      "panelsPerExtension", "titleChars", "htmlChars",
+      "messageChars", "messageDepth", "messageKeys", "messageKeyChars",
+      "messagesPerWindow", "messageWindowMs",
+      "declaredCommandCount", "registeredCommandCount", "capabilityCount",
+    ]);
+    assert.equal(self.scope, "user");
+    assert.equal(self.ready, true);
+    assert.equal(self.running, true);
+    assert.equal(self.hasWorkspace, true);
+    assert.equal(self.canUseWebviewInfo, true);
+    assert.equal(self.canUseWebviewLimitInfo, true);
+    assert.equal(self.ruleCount, 16);
+    assert.equal(self.categoryCount, 6);
+    assert.equal(self.canCreateWebviewPanel, true);
+    assert.equal(self.panelCount, 0);
+    assert.equal(self.visibleCount, 0);
+    assert.equal(self.totalDocumentChars, 0);
+    assert.equal(self.panelsPerExtension, 4);
+    assert.equal(self.titleChars, 64);
+    assert.equal(self.htmlChars, 262144);
+    assert.equal(self.messageChars, 65536);
+    assert.equal(self.messageDepth, 8);
+    assert.equal(self.messageKeys, 256);
+    assert.equal(self.messageKeyChars, 256);
+    assert.equal(self.messagesPerWindow, 100);
+    assert.equal(self.messageWindowMs, 10000);
+    assert.equal(self.declaredCommandCount, 10);
+    assert.equal(self.registeredCommandCount, 10);
+    assert.equal(self.capabilityCount, 4);
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    await assert.rejects(invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "wvlinfo2-ext", "wvlinfo2.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "wvlinfo2-ext");
+  }
+});
+
+test("webview limit info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nowvlinfo2-ext", version: "1.0.0", apiVersion: "^1.82.0", main: "main.js",
+    contributes: { commands: [
+      { command: "nowvlinfo2.all", title: "All" },
+      { command: "nowvlinfo2.self", title: "Self" },
+    ] },
+    capabilities: ["commands", "webview", "workbench.webviewInfo"],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("nowvlinfo2.all", async () => touwa.webviewLimitInfo.getAll());
+      touwa.commands.registerCommand("nowvlinfo2.self", async () => touwa.webviewLimitInfo.getSelf());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.89.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 229,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "nowvlinfo2-ext", "nowvlinfo2.all"), /workbench\.webviewLimitInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "nowvlinfo2-ext", "nowvlinfo2.self"), /workbench\.webviewLimitInfo/);
+  } finally {
+    stopExtension("user", "nowvlinfo2-ext");
   }
 });

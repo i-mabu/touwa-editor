@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.89.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.82.0`）: `workbench.webviewLimitInfo` 権限に対応するWebview制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索・言語機能・診断・タスク実行・デバッグ実行・ターミナル・出力・通知・進捗・クイックピック・入力ボックス・ステータスバー・ツリービューの制限情報）で次に来るWebview側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、Webviewの情報（`workbench.webviewInfo`）とは分離した。`touwa.webviewLimitInfo.getAll(options?)` は拡張のWebview制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.webviewLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.webviewLimitInfo.getSelf()` はこの拡張自身のWebviewの表示・参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseWebviewInfo, canUseWebviewLimitInfo, ruleCount, categoryCount, canCreateWebviewPanel, panelCount, visibleCount, totalDocumentChars, panelsPerExtension, titleChars, htmlChars, messageChars, messageDepth, messageKeys, messageKeyChars, messagesPerWindow, messageWindowMs, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則はパネルの上限・パネルの作成・パネルの更新、タイトルの上限・HTML の上限と組み立て・文書の隔離、メッセージの形・メッセージの大きさの上限・受信メッセージの頻度上限、所有ウィンドウへの配信・表示・非表示の切り替え、パネルの破棄・無効化・終了時の片付け、権限ごとの分離と参照のみ・所有の分離・Main 側の検証で、タイトル・HTML本文・メッセージ本文や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは102件
+
+### Changed
+
+- Webview制限まわりの上限（Webviewまわりの規則・分類・パネルと文書とメッセージと配信と終了・片付けと分離の件数・パネルの件数・タイトルとHTMLとメッセージの文字数・深さ・キー数・頻度・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/webview-limit-info.ts` へ集約し、Webview・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。Webviewの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.89.0`・拡張API `~1.82.0` / `1.82.x` へ追随
+
 ## [1.88.0] - 2026-12-25
 
 ### Added
