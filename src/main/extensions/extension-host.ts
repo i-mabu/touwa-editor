@@ -2983,6 +2983,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getTabWorkspaceLimitSelf", {});
       },
     }),
+    searchReplaceLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.searchReplaceLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getSearchReplaceLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.searchReplaceLimitInfo");
+        return callApi("workbench.getSearchReplaceLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.searchReplaceLimitInfo");
+        return callApi("workbench.getSearchReplaceLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.searchReplaceLimitInfo");
+        return callApi("workbench.getSearchReplaceLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.searchReplaceLimitInfo");
+        return callApi("workbench.getSearchReplaceLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

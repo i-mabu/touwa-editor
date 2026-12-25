@@ -159,6 +159,15 @@ import {
   type TabWorkspaceLimitRuleInfo,
 } from "../../shared/tab-workspace-limit-info.ts";
 import {
+  SEARCH_REPLACE_LIMIT_CATEGORY_VALUES,
+  SEARCH_REPLACE_LIMIT_LIMITS,
+  SEARCH_REPLACE_LIMIT_RULES,
+  SEARCH_REPLACE_LIMIT_RULE_FIELDS,
+  searchReplaceLimitRuleForId,
+  type SearchReplaceLimitCategoryId,
+  type SearchReplaceLimitRuleInfo,
+} from "../../shared/search-replace-limit-info.ts";
+import {
   WORKBENCH_OPERATION_CATEGORY_VALUES,
   WORKBENCH_OPERATION_LIMITS,
   WORKBENCH_OPERATION_RULES,
@@ -3161,6 +3170,75 @@ export type ExtensionTabWorkspaceLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 検索・置換制限まわりの規則の一覧。 */
+export type ExtensionSearchReplaceLimitRuleListResult = {
+  rules: SearchReplaceLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 検索・置換制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionSearchReplaceLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: SearchReplaceLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 検索・置換制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionSearchReplaceLimitCounts = {
+  total: number;
+  byCategory: Record<SearchReplaceLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の検索・置換の参照可否と件数・上限・宣言・登録の件数。
+ * 💡 検索語・置換文字列・ファイルパス・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionSearchReplaceLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseSearchInfo: boolean;
+  canUseSearchLimitInfo: boolean;
+  canUseSearchReplaceLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canSearch: boolean;
+  canWorkbenchSearch: boolean;
+  canUseEditor: boolean;
+  recentSearchCount: number;
+  pendingRequestCount: number;
+  queryChars: number;
+  globPatternChars: number;
+  resultsDefault: number;
+  resultsMax: number;
+  lineChars: number;
+  searchesPerWindow: number;
+  searchWindowMs: number;
+  filesScanned: number;
+  matchesCollected: number;
+  fileBytes: number;
+  walkDepth: number;
+  skippedDirCount: number;
+  replacementTextChars: number;
+  maxPosition: number;
+  pathChars: number;
+  pendingRequestsPerExtension: number;
+  requestsPerWindow: number;
+  requestWindowMs: number;
+  requestTimeoutMs: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 ワークベンチ操作制限まわりの規則の一覧。 */
 export type ExtensionWorkbenchOperationRuleListResult = {
   rules: WorkbenchOperationRuleInfo[];
@@ -4887,9 +4965,9 @@ const MAX_FILE_OPERATION_RULE_ID_CHARS =
   FILE_OPERATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_FILE_OPERATION_TEXT_CHARS = 512;
 const MAX_SEARCH_RULES_RETURNED =
-  SEARCH_LIMIT_LIMITS.rulesReturned;
+  SEARCH_REPLACE_LIMIT_LIMITS.rulesReturned;
 const MAX_SEARCH_RULE_ID_CHARS =
-  SEARCH_LIMIT_LIMITS.ruleIdChars;
+  SEARCH_REPLACE_LIMIT_LIMITS.ruleIdChars;
 const MAX_SEARCH_TEXT_CHARS = 512;
 const MAX_LANGUAGE_FEATURE_RULES_RETURNED =
   LANGUAGE_FEATURE_LIMIT_LIMITS.rulesReturned;
@@ -5070,9 +5148,14 @@ const MAX_FILE_OPERATION_LIMIT_RULE_ID_CHARS =
   FILE_OPERATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_FILE_OPERATION_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_SEARCH_LIMIT_RULES_RETURNED =
-  SEARCH_LIMIT_LIMITS.rulesReturned;
+  SEARCH_REPLACE_LIMIT_LIMITS.rulesReturned;
 const MAX_SEARCH_LIMIT_RULE_ID_CHARS =
-  SEARCH_LIMIT_LIMITS.ruleIdChars;
+  SEARCH_REPLACE_LIMIT_LIMITS.ruleIdChars;
+const MAX_SEARCH_REPLACE_LIMIT_RULES_RETURNED =
+  SEARCH_REPLACE_LIMIT_LIMITS.rulesReturned;
+const MAX_SEARCH_REPLACE_LIMIT_RULE_ID_CHARS =
+  SEARCH_REPLACE_LIMIT_LIMITS.ruleIdChars;
+const MAX_SEARCH_REPLACE_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_SEARCH_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_LANGUAGE_FEATURE_LIMIT_RULES_RETURNED =
   LANGUAGE_FEATURE_LIMIT_LIMITS.rulesReturned;
@@ -15844,6 +15927,227 @@ function getTabWorkspaceLimitSelf(
   };
 }
 
+/** 💡 検索・置換制限まわりの規則を公開用に整える。 */
+function asSearchReplaceLimitRuleInfo(
+  rule: SearchReplaceLimitRuleInfo,
+): SearchReplaceLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_SEARCH_REPLACE_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_SEARCH_REPLACE_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 検索・置換制限まわりの規則の一覧上限を検証する。 */
+function searchReplaceLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_SEARCH_REPLACE_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_SEARCH_REPLACE_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `検索・置換制限まわりの規則の上限は1〜${MAX_SEARCH_REPLACE_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 検索・置換制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getSearchReplaceLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionSearchReplaceLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.searchReplaceLimitInfo",
+  );
+  const maxResults = searchReplaceLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: SearchReplaceLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = SEARCH_REPLACE_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as SearchReplaceLimitCategoryId)
+    ) {
+      throw new Error(
+        "検索・置換制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as SearchReplaceLimitCategoryId;
+  }
+  const filtered = SEARCH_REPLACE_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asSearchReplaceLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで検索・置換制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getSearchReplaceLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): SearchReplaceLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.searchReplaceLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_SEARCH_REPLACE_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "検索・置換制限まわりの規則のIDが不正です。");
+  }
+  const rule = searchReplaceLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asSearchReplaceLimitRuleInfo(rule);
+}
+
+/** 💡 検索・置換制限まわりの形式と上限を返す。 */
+function getSearchReplaceLimitFormat(
+  entry: RunningExtension,
+): ExtensionSearchReplaceLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.searchReplaceLimitInfo",
+  );
+  return {
+    fields: SEARCH_REPLACE_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: SEARCH_REPLACE_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_SEARCH_REPLACE_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_SEARCH_REPLACE_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 検索・置換制限まわりの規則の件数を分類で集計する。 */
+function getSearchReplaceLimitCounts(
+  entry: RunningExtension,
+): ExtensionSearchReplaceLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.searchReplaceLimitInfo",
+  );
+  const counts: ExtensionSearchReplaceLimitCounts = {
+    total: SEARCH_REPLACE_LIMIT_RULES.length,
+    byCategory: {
+      search: 0, replace: 0, scope: 0, results: 0,
+      request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of SEARCH_REPLACE_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のワークスペース・ファイルの参照可否と件数・上限・
+ * 💡 宣言・登録の件数を返す。検索語・置換文字列・ファイルパス・
+ * 💡 他の拡張の状態は返さない。参照のみで上限は変更できない。
+ */
+function getSearchReplaceLimitSelf(
+  entry: RunningExtension,
+): ExtensionSearchReplaceLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.searchReplaceLimitInfo",
+  );
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseSearchInfo: entry.info.capabilities.includes(
+      "workbench.searchInfo",
+    ),
+    canUseSearchLimitInfo: entry.info.capabilities.includes(
+      "workbench.searchLimitInfo",
+    ),
+    canUseSearchReplaceLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.searchReplaceLimitInfo",
+      ),
+    ruleCount: SEARCH_REPLACE_LIMIT_LIMITS.ruleCount,
+    categoryCount: SEARCH_REPLACE_LIMIT_LIMITS.categoryCount,
+    canSearch: entry.info.capabilities.includes("workspace.search"),
+    canWorkbenchSearch:
+      entry.info.capabilities.includes("workbench.search"),
+    canUseEditor: entry.info.capabilities.includes("editor"),
+    recentSearchCount: entry.searchTimes.filter(
+      (time) =>
+        Date.now() - time < SEARCH_REPLACE_LIMIT_LIMITS.searchWindowMs,
+    ).length,
+    pendingRequestCount: entry.pendingEditorRequests.size,
+    queryChars: SEARCH_REPLACE_LIMIT_LIMITS.queryChars,
+    globPatternChars: SEARCH_REPLACE_LIMIT_LIMITS.globPatternChars,
+    resultsDefault: SEARCH_REPLACE_LIMIT_LIMITS.resultsDefault,
+    resultsMax: SEARCH_REPLACE_LIMIT_LIMITS.resultsMax,
+    lineChars: SEARCH_REPLACE_LIMIT_LIMITS.lineChars,
+    searchesPerWindow: SEARCH_REPLACE_LIMIT_LIMITS.searchesPerWindow,
+    searchWindowMs: SEARCH_REPLACE_LIMIT_LIMITS.searchWindowMs,
+    filesScanned: SEARCH_REPLACE_LIMIT_LIMITS.filesScanned,
+    matchesCollected: SEARCH_REPLACE_LIMIT_LIMITS.matchesCollected,
+    fileBytes: SEARCH_REPLACE_LIMIT_LIMITS.fileBytes,
+    walkDepth: SEARCH_REPLACE_LIMIT_LIMITS.walkDepth,
+    skippedDirCount: SEARCH_REPLACE_LIMIT_LIMITS.skippedDirCount,
+    replacementTextChars:
+      SEARCH_REPLACE_LIMIT_LIMITS.replacementTextChars,
+    maxPosition: SEARCH_REPLACE_LIMIT_LIMITS.maxPosition,
+    pathChars: SEARCH_REPLACE_LIMIT_LIMITS.pathChars,
+    pendingRequestsPerExtension:
+      SEARCH_REPLACE_LIMIT_LIMITS.pendingRequestsPerExtension,
+    requestsPerWindow: SEARCH_REPLACE_LIMIT_LIMITS.requestsPerWindow,
+    requestWindowMs: SEARCH_REPLACE_LIMIT_LIMITS.requestWindowMs,
+    requestTimeoutMs: SEARCH_REPLACE_LIMIT_LIMITS.requestTimeoutMs,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
+
 /** 💡 ワークベンチ操作制限まわりの規則を公開用に整える。 */
 function asWorkbenchOperationRuleInfo(
   rule: WorkbenchOperationRuleInfo,
@@ -22632,6 +22936,21 @@ async function handleApiCall(
     }
     case "workbench.getTabWorkspaceLimitSelf": {
       return getTabWorkspaceLimitSelf(entry);
+    }
+    case "workbench.getSearchReplaceLimitRules": {
+      return getSearchReplaceLimitRules(entry, args);
+    }
+    case "workbench.getSearchReplaceLimitRule": {
+      return getSearchReplaceLimitRule(entry, args);
+    }
+    case "workbench.getSearchReplaceLimitFormat": {
+      return getSearchReplaceLimitFormat(entry);
+    }
+    case "workbench.getSearchReplaceLimitCounts": {
+      return getSearchReplaceLimitCounts(entry);
+    }
+    case "workbench.getSearchReplaceLimitSelf": {
+      return getSearchReplaceLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

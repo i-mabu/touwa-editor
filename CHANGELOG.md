@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.92.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.85.0`）: `workbench.searchReplaceLimitInfo` 権限に対応する検索・置換制限の情報の追随APIを追加。検索の情報（`workbench.searchInfo`）や検索制限の情報（`workbench.searchLimitInfo`）とは分離した新権限・名前空間とし、置換側の制限を補う判断とした。`touwa.searchReplaceLimitInfo.getAll(options?)` は拡張の検索・置換制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.searchReplaceLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.searchReplaceLimitInfo.getSelf()` はこの拡張自身の検索・置換の参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseSearchInfo, canUseSearchLimitInfo, canUseSearchReplaceLimitInfo, ruleCount, categoryCount, canSearch, canWorkbenchSearch, canUseEditor, recentSearchCount, pendingRequestCount, queryChars, globPatternChars, resultsDefault, resultsMax, lineChars, searchesPerWindow, searchWindowMs, filesScanned, matchesCollected, fileBytes, walkDepth, skippedDirCount, replacementTextChars, maxPosition, pathChars, pendingRequestsPerExtension, requestsPerWindow, requestWindowMs, requestTimeoutMs, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は検索文字列・オプションと正規表現・glob と相対パターンの上限、置換文字列・置き換える範囲・現在のエディタだけが対象で一括置換の経路が無いこと・保存を行わないこと、ワークスペース必須・除外規則・大きなファイルと走査の上限、結果の件数と形・一致行の切り捨て、検索・置換と参照の頻度・一覧とIDの入力検証、権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、検索語・置換文字列・ファイルパスや他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは105件
+
+### Changed
+
+- 検索・置換制限まわりの上限（検索・置換・対象範囲・結果・要求・分離の規則と分類の件数・検索文字列と glob パターンと一致行と置換文字列の文字数・結果の件数・走査と一致収集の件数・ファイルの大きさと走査の深さ・除外フォルダーの件数・位置と相対パスの上限・同時応答待ちと要求頻度と応答待ち時間・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/search-replace-limit-info.ts` へ集約し、検索・エディタ操作・ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。検索の情報と検索制限の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.92.0`・拡張API `~1.85.0` / `1.85.x` へ追随
+
 ## [1.91.0] - 2026-12-25
 
 ### Added
