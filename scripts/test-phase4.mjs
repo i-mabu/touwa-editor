@@ -270,7 +270,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.96.0");
+  assert.equal(EXTENSION_API_VERSION, "1.97.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -390,6 +390,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.extensionLimitInfo",
       "workbench.gitLimitInfo",
       "workbench.workspaceLimitInfo",
+      "workbench.editorTabLimitInfo",
     ],
   );
   assert.deepEqual(
@@ -962,6 +963,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.workspaceLimitInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.97.0",
+    ).map((capability) => capability.id),
+    ["workbench.editorTabLimitInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -996,7 +1003,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.96.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.97.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -6047,9 +6054,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.96.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.97.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.workspaceLimitInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.editorTabLimitInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7589,7 +7596,7 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 116);
+    assert.equal(all.total, 117);
     assert.equal(all.truncated, true);
     assert.equal(all.permissions.length, 100);
     assert.equal(all.permissions[0].id, "commands");
@@ -7600,7 +7607,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(all.permissions.at(-1).since, "1.80.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 88);
+    assert.equal(workbench.total, 89);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7628,10 +7635,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 116);
+    assert.equal(counts.total, 117);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 88,
+      storage: 2, editor: 3, workbench: 89,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7701,6 +7708,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.94.0"], 1);
     assert.equal(counts.bySince["1.95.0"], 1);
     assert.equal(counts.bySince["1.96.0"], 1);
+    assert.equal(counts.bySince["1.97.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7971,7 +7979,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.96.0",
+      extensionApiVersion: "1.97.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -12429,7 +12437,7 @@ test("permission limit info is read only and sanitized", async () => {
     assert.equal(self.hasWorkspace, true);
     assert.equal(self.canUsePermissionInfo, true);
     assert.equal(self.canUsePermissionLimitInfo, true);
-    assert.equal(self.catalogCount, 116);
+    assert.equal(self.catalogCount, 117);
     assert.equal(self.categoryCount, 7);
     assert.equal(self.namespaceCount, 24);
     assert.equal(self.workbenchDeclaredCount, 2);
@@ -18200,7 +18208,7 @@ test("extension limit info is read only and sanitized", async () => {
     assert.equal(self.canUseExtensionLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 116);
+    assert.equal(self.capabilityCatalogCount, 117);
     assert.equal(self.scopeCount, 2);
     assert.equal(self.enabledReturned, 100);
     assert.equal(self.extensionIdChars, 256);
@@ -18379,7 +18387,7 @@ test("git limit info is read only and sanitized", async () => {
     assert.equal(self.canUseGitLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 116);
+    assert.equal(self.capabilityCatalogCount, 117);
     assert.equal(self.statusEntriesReturned, 200);
     assert.equal(self.logDefault, 20);
     assert.equal(self.logMax, 50);
@@ -18554,7 +18562,7 @@ test("workspace limit info is read only and sanitized", async () => {
     assert.equal(self.canUseWorkspaceLimitInfo, true);
     assert.equal(self.ruleCount, 16);
     assert.equal(self.categoryCount, 6);
-    assert.equal(self.capabilityCatalogCount, 116);
+    assert.equal(self.capabilityCatalogCount, 117);
     assert.equal(self.rootEntriesDefault, 100);
     assert.equal(self.rootEntriesMax, 200);
     assert.equal(self.nameChars, 256);
@@ -18610,5 +18618,188 @@ test("workspace limit info is capability gated separately from other permissions
     await assert.rejects(invokeExtensionCommand("user", "noworkspacelimitinfo-ext", "noworkspacelimitinfo.self"), /workbench\.workspaceLimitInfo/);
   } finally {
     stopExtension("user", "noworkspacelimitinfo-ext");
+  }
+});
+
+// 🧩 エディター・タブ制限の情報の追随（拡張API 1.97.0）。
+// 🧩 規則とこの拡張自身の参照可否・件数・上限の参照のみで、
+// 🧩 パス・本文・設定値・秘密情報・他の拡張の状態は返さず、
+// 🧩 上限の変更もできないこと。
+test("editor tab limit info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "editortablimitinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.97.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "editortablimitinfo.all", title: "All" },
+        { command: "editortablimitinfo.tabs", title: "Scan" },
+        { command: "editortablimitinfo.one", title: "One" },
+        { command: "editortablimitinfo.unknown", title: "Unknown" },
+        { command: "editortablimitinfo.format", title: "Format" },
+        { command: "editortablimitinfo.counts", title: "Counts" },
+        { command: "editortablimitinfo.self", title: "Self" },
+        { command: "editortablimitinfo.badLimit", title: "Bad Limit" },
+        { command: "editortablimitinfo.badCategory", title: "Bad Category" },
+        { command: "editortablimitinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: [
+      "commands",
+      "editor",
+      "tabs",
+      "workbench.editorTabLimitInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      touwa.commands.registerCommand("editortablimitinfo.all", async () => touwa.editorTabLimitInfo.getAll());
+      touwa.commands.registerCommand("editortablimitinfo.tabs", async () => touwa.editorTabLimitInfo.getAll({ category: "tabs", maxResults: 2 }));
+      touwa.commands.registerCommand("editortablimitinfo.one", async () => touwa.editorTabLimitInfo.get("request.frequency"));
+      touwa.commands.registerCommand("editortablimitinfo.unknown", async () => touwa.editorTabLimitInfo.get("request.unknown"));
+      touwa.commands.registerCommand("editortablimitinfo.format", async () => touwa.editorTabLimitInfo.getFormat());
+      touwa.commands.registerCommand("editortablimitinfo.counts", async () => touwa.editorTabLimitInfo.getCounts());
+      touwa.commands.registerCommand("editortablimitinfo.self", async () => touwa.editorTabLimitInfo.getSelf());
+      touwa.commands.registerCommand("editortablimitinfo.badLimit", async () => touwa.editorTabLimitInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("editortablimitinfo.badCategory", async () => touwa.editorTabLimitInfo.getAll({ category: "view" }));
+      touwa.commands.registerCommand("editortablimitinfo.badId", async () => touwa.editorTabLimitInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.105.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 258,
+    onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "editor.selectionText");
+    assert.equal(all.rules.at(-1).id, "access.isolation");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const tabs = await invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.tabs");
+    assert.equal(tabs.total, 3);
+    assert.equal(tabs.rules.length, 2);
+    assert.equal(tabs.truncated, true);
+    const one = await invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.one");
+    assert.equal(one.category, "request");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["pendingRequestsPerExtension", 4],
+      ["requestsPerWindow", 100],
+      ["requestWindowMs", 10000],
+      ["requestRuleCount", 2],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "editor", "tabs", "position", "request",
+      "scope", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      editor: 3, tabs: 3, position: 2,
+      request: 2, scope: 3, access: 3,
+    });
+    assert.equal(counts.totalLimits, 30);
+    assert.equal(counts.totalExamples, 2);
+    const self = await invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.self");
+    assert.deepEqual(Object.keys(self), [
+      "scope", "ready", "running", "hasWorkspace",
+      "canUseEditor", "canUseTabs", "canUseEditorTabLimitInfo",
+      "ruleCount", "categoryCount", "capabilityCatalogCount",
+      "textChars", "maxPosition", "pendingRequestsPerExtension",
+      "requestsPerWindow", "requestWindowMs", "requestTimeoutMs",
+      "tabsReturned", "pathChars", "languageIdChars",
+      "maxGroupIndex", "pendingRequestCount",
+      "pendingRequestRemaining", "requestCountInWindow",
+      "requestRemainingInWindow",
+      "operationCountInWindow", "operationRemainingInWindow",
+      "operationsPerWindow", "operationWindowMs",
+      "registeredCommandCount", "capabilityCount",
+    ]);
+    assert.equal(self.scope, "user");
+    assert.equal(self.ready, true);
+    assert.equal(self.running, true);
+    assert.equal(self.hasWorkspace, true);
+    assert.equal(self.canUseEditor, true);
+    assert.equal(self.canUseTabs, true);
+    assert.equal(self.canUseEditorTabLimitInfo, true);
+    assert.equal(self.ruleCount, 16);
+    assert.equal(self.categoryCount, 6);
+    assert.equal(self.capabilityCatalogCount, 117);
+    assert.equal(self.textChars, 100000);
+    assert.equal(self.maxPosition, 1000000);
+    assert.equal(self.pendingRequestsPerExtension, 4);
+    assert.equal(self.requestsPerWindow, 100);
+    assert.equal(self.requestWindowMs, 10000);
+    assert.equal(self.requestTimeoutMs, 5000);
+    assert.equal(self.tabsReturned, 200);
+    assert.equal(self.pathChars, 1024);
+    assert.equal(self.languageIdChars, 64);
+    assert.equal(self.maxGroupIndex, 7);
+    assert.equal(self.pendingRequestCount, 0);
+    assert.equal(self.pendingRequestRemaining, 4);
+    assert.equal(self.requestCountInWindow, 0);
+    assert.equal(self.requestRemainingInWindow, 100);
+    assert.equal(self.operationCountInWindow, 7);
+    assert.equal(self.operationRemainingInWindow, 93);
+    assert.equal(self.registeredCommandCount, 10);
+    assert.equal(self.capabilityCount, 4);
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    assert.equal(JSON.stringify(all).includes("editortablimitinfo-ext"), false);
+    assert.equal(JSON.stringify(self).includes("editortablimitinfo-ext"), false);
+    await assert.rejects(invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "editortablimitinfo-ext", "editortablimitinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "editortablimitinfo-ext");
+  }
+});
+
+test("editor tab limit info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noeditortablimitinfo-ext", version: "1.0.0", apiVersion: "^1.97.0", main: "main.js",
+    contributes: { commands: [
+      { command: "noeditortablimitinfo.all", title: "All" },
+      { command: "noeditortablimitinfo.self", title: "Self" },
+    ] },
+    capabilities: [
+      "commands",
+      "editor",
+      "tabs",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("noeditortablimitinfo.all", async () => touwa.editorTabLimitInfo.getAll());
+      touwa.commands.registerCommand("noeditortablimitinfo.self", async () => touwa.editorTabLimitInfo.getSelf());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.105.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 259,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "noeditortablimitinfo-ext", "noeditortablimitinfo.all"), /workbench\.editorTabLimitInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "noeditortablimitinfo-ext", "noeditortablimitinfo.self"), /workbench\.editorTabLimitInfo/);
+  } finally {
+    stopExtension("user", "noeditortablimitinfo-ext");
   }
 });

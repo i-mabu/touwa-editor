@@ -276,6 +276,15 @@ import {
   type WorkspaceLimitRuleInfo,
 } from "../../shared/workspace-limit-info.ts";
 import {
+  EDITOR_TAB_LIMIT_CATEGORY_VALUES,
+  EDITOR_TAB_LIMIT_LIMITS,
+  EDITOR_TAB_LIMIT_RULES,
+  EDITOR_TAB_LIMIT_RULE_FIELDS,
+  editorTabLimitRuleForId,
+  type EditorTabLimitCategoryId,
+  type EditorTabLimitRuleInfo,
+} from "../../shared/editor-tab-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4140,6 +4149,69 @@ export type ExtensionWorkspaceLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 エディター・タブ制限まわりの規則の一覧。 */
+export type ExtensionEditorTabLimitRuleListResult = {
+  rules: EditorTabLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 エディター・タブ制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionEditorTabLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: EditorTabLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 エディター・タブ制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionEditorTabLimitCounts = {
+  total: number;
+  byCategory: Record<EditorTabLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のエディター・タブ操作の可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionEditorTabLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseEditor: boolean;
+  canUseTabs: boolean;
+  canUseEditorTabLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  textChars: number;
+  maxPosition: number;
+  pendingRequestsPerExtension: number;
+  requestsPerWindow: number;
+  requestWindowMs: number;
+  requestTimeoutMs: number;
+  tabsReturned: number;
+  pathChars: number;
+  languageIdChars: number;
+  maxGroupIndex: number;
+  pendingRequestCount: number;
+  pendingRequestRemaining: number;
+  requestCountInWindow: number;
+  requestRemainingInWindow: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5723,14 +5795,22 @@ const MAX_ICON_THEMES_PER_EXTENSION = THEME_ICON_LIMITS.iconThemesPerExtension;
 const MAX_ICONS_PER_THEME = THEME_ICON_LIMITS.iconsPerTheme;
 const MAX_ICON_ASSOCIATIONS = THEME_ICON_LIMITS.iconAssociations;
 const MAX_ICON_GLYPH_CODE_POINTS = THEME_ICON_LIMITS.iconGlyphCodePoints;
-const MAX_EDITOR_TEXT_CHARS = EDITOR_TAB_LIMITS.textChars;
-const MAX_EDITOR_POSITION = EDITOR_TAB_LIMITS.maxPosition;
+const MAX_EDITOR_TEXT_CHARS = EDITOR_TAB_LIMIT_LIMITS.textChars;
+const MAX_EDITOR_POSITION = EDITOR_TAB_LIMIT_LIMITS.maxPosition;
 const MAX_PENDING_EDITOR_REQUESTS_PER_EXTENSION =
-  EDITOR_TAB_LIMITS.pendingRequestsPerExtension;
-const MAX_EDITOR_REQUESTS_PER_WINDOW = EDITOR_TAB_LIMITS.requestsPerWindow;
-const EDITOR_REQUEST_WINDOW_MS = EDITOR_TAB_LIMITS.requestWindowMs;
-const EDITOR_REQUEST_TIMEOUT_MS = EDITOR_TAB_LIMITS.requestTimeoutMs;
-const MAX_TABS_RETURNED = EDITOR_TAB_LIMITS.tabsReturned;
+  EDITOR_TAB_LIMIT_LIMITS.pendingRequestsPerExtension;
+const MAX_EDITOR_REQUESTS_PER_WINDOW =
+  EDITOR_TAB_LIMIT_LIMITS.requestsPerWindow;
+const EDITOR_REQUEST_WINDOW_MS =
+  EDITOR_TAB_LIMIT_LIMITS.requestWindowMs;
+const EDITOR_REQUEST_TIMEOUT_MS =
+  EDITOR_TAB_LIMIT_LIMITS.requestTimeoutMs;
+const MAX_TABS_RETURNED = EDITOR_TAB_LIMIT_LIMITS.tabsReturned;
+const MAX_EDITOR_TAB_LIMIT_RULES_RETURNED =
+  EDITOR_TAB_LIMIT_LIMITS.rulesReturned;
+const MAX_EDITOR_TAB_LIMIT_RULE_ID_CHARS =
+  EDITOR_TAB_LIMIT_LIMITS.ruleIdChars;
+const MAX_EDITOR_TAB_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_WORKBENCH_COMMAND_ID_CHARS = WORKBENCH_LIMITS.commandIdChars;
 const MAX_SETTING_KEY_CHARS = WORKBENCH_LIMITS.settingKeyChars;
 const MAX_TERMINALS_RETURNED = WORKBENCH_LIMITS.terminalsReturned;
@@ -9035,7 +9115,7 @@ function asTabInfo(value: unknown): ExtensionTabInfo | null {
     typeof record.groupIndex !== "number" ||
     !Number.isInteger(record.groupIndex) ||
     record.groupIndex < 0 ||
-    record.groupIndex > EDITOR_TAB_LIMITS.maxGroupIndex ||
+    record.groupIndex > EDITOR_TAB_LIMIT_LIMITS.maxGroupIndex ||
     typeof record.tabIndex !== "number" ||
     !Number.isInteger(record.tabIndex) ||
     record.tabIndex < 0 ||
@@ -19830,6 +19910,231 @@ function getWorkspaceLimitSelf(
   };
 }
 
+/** 💡 エディター・タブ制限まわりの規則を公開用に整える。 */
+function asEditorTabLimitRuleInfo(
+  rule: EditorTabLimitRuleInfo,
+): EditorTabLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_EDITOR_TAB_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_EDITOR_TAB_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 エディター・タブ制限まわりの規則の一覧上限を検証する。 */
+function editorTabLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_EDITOR_TAB_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_EDITOR_TAB_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `エディター・タブ制限まわりの規則の上限は1〜${MAX_EDITOR_TAB_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 エディター・タブ制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getEditorTabLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionEditorTabLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorTabLimitInfo",
+  );
+  const maxResults = editorTabLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: EditorTabLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = EDITOR_TAB_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as EditorTabLimitCategoryId)
+    ) {
+      throw new Error(
+        "エディター・タブ制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as EditorTabLimitCategoryId;
+  }
+  const filtered = EDITOR_TAB_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asEditorTabLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでエディター・タブ制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getEditorTabLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): EditorTabLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorTabLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_EDITOR_TAB_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "エディター・タブ制限まわりの規則のIDが不正です。");
+  }
+  const rule = editorTabLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asEditorTabLimitRuleInfo(rule);
+}
+
+/** 💡 エディター・タブ制限まわりの形式と上限を返す。 */
+function getEditorTabLimitFormat(
+  entry: RunningExtension,
+): ExtensionEditorTabLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorTabLimitInfo",
+  );
+  return {
+    fields: EDITOR_TAB_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: EDITOR_TAB_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_EDITOR_TAB_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_EDITOR_TAB_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 エディター・タブ制限まわりの規則の件数を分類で集計する。 */
+function getEditorTabLimitCounts(
+  entry: RunningExtension,
+): ExtensionEditorTabLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorTabLimitInfo",
+  );
+  const counts: ExtensionEditorTabLimitCounts = {
+    total: EDITOR_TAB_LIMIT_RULES.length,
+    byCategory: {
+      editor: 0, tabs: 0, position: 0,
+      request: 0, scope: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of EDITOR_TAB_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のエディター・タブ操作の可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getEditorTabLimitSelf(
+  entry: RunningExtension,
+): ExtensionEditorTabLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorTabLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  const now = Date.now();
+  const requestCountInWindow = entry.editorRequestTimes.filter(
+    (time) => now - time < EDITOR_REQUEST_WINDOW_MS,
+  ).length;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseEditor: entry.info.capabilities.includes("editor"),
+    canUseTabs: entry.info.capabilities.includes("tabs"),
+    canUseEditorTabLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.editorTabLimitInfo",
+      ),
+    ruleCount: EDITOR_TAB_LIMIT_LIMITS.ruleCount,
+    categoryCount: EDITOR_TAB_LIMIT_LIMITS.categoryCount,
+    capabilityCatalogCount:
+      EDITOR_TAB_LIMIT_LIMITS.capabilityCatalogCount,
+    textChars: EDITOR_TAB_LIMIT_LIMITS.textChars,
+    maxPosition: EDITOR_TAB_LIMIT_LIMITS.maxPosition,
+    pendingRequestsPerExtension:
+      EDITOR_TAB_LIMIT_LIMITS.pendingRequestsPerExtension,
+    requestsPerWindow:
+      EDITOR_TAB_LIMIT_LIMITS.requestsPerWindow,
+    requestWindowMs: EDITOR_TAB_LIMIT_LIMITS.requestWindowMs,
+    requestTimeoutMs:
+      EDITOR_TAB_LIMIT_LIMITS.requestTimeoutMs,
+    tabsReturned: EDITOR_TAB_LIMIT_LIMITS.tabsReturned,
+    pathChars: EDITOR_TAB_LIMIT_LIMITS.pathChars,
+    languageIdChars: EDITOR_TAB_LIMIT_LIMITS.languageIdChars,
+    maxGroupIndex: EDITOR_TAB_LIMIT_LIMITS.maxGroupIndex,
+    pendingRequestCount: entry.pendingEditorRequests.size,
+    pendingRequestRemaining: remaining(
+      EDITOR_TAB_LIMIT_LIMITS.pendingRequestsPerExtension,
+      entry.pendingEditorRequests.size,
+    ),
+    requestCountInWindow,
+    requestRemainingInWindow: remaining(
+      EDITOR_TAB_LIMIT_LIMITS.requestsPerWindow,
+      requestCountInWindow,
+    ),
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      EDITOR_TAB_LIMIT_LIMITS.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow:
+      EDITOR_TAB_LIMIT_LIMITS.operationsPerWindow,
+    operationWindowMs:
+      EDITOR_TAB_LIMIT_LIMITS.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -26642,6 +26947,21 @@ async function handleApiCall(
     }
     case "workbench.getWorkspaceLimitSelf": {
       return getWorkspaceLimitSelf(entry);
+    }
+    case "workbench.getEditorTabLimitRules": {
+      return getEditorTabLimitRules(entry, args);
+    }
+    case "workbench.getEditorTabLimitRule": {
+      return getEditorTabLimitRule(entry, args);
+    }
+    case "workbench.getEditorTabLimitFormat": {
+      return getEditorTabLimitFormat(entry);
+    }
+    case "workbench.getEditorTabLimitCounts": {
+      return getEditorTabLimitCounts(entry);
+    }
+    case "workbench.getEditorTabLimitSelf": {
+      return getEditorTabLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

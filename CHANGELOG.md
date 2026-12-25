@@ -8,6 +8,16 @@
 
 - 依存関係の安定化（#115）。CI にロック済み依存の監査（`npm audit --audit-level=high`）を追加し、Dependabot を週次化して minor/patch を生態系ごとにグループ化した（major は個別 PR のまま）。更新・戻し手順を CONTRIBUTING（英日）に明記。ロック内容とバージョン表記は不変
 
+## [1.105.0] - 2026-12-25
+
+### 追加
+
+- 拡張APIのさらなる拡大（拡張API `1.97.0`）: `workbench.editorTabLimitInfo` 権限に対応するエディター・タブ制限の情報の追随APIを追加（#114）。既存の情報APIと制限情報APIを棚卸しし、未整備だった editor-tab / run-configuration / workbench のうち、実在上限が定数化されているエディター・タブ操作側を新権限・名前空間で補う判断とし、エディター操作（`editor`）・タブ操作（`tabs`）とは分離した。run-configuration は上限が説明文へ埋め込まれており定数化されていないため、workbench は各領域の制限情報で既に覆われているため選ばなかった。`touwa.editorTabLimitInfo.getAll(options?)` は拡張のエディター・タブ制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.editorTabLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.editorTabLimitInfo.getSelf()` はこの拡張自身のエディター・タブ操作可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseEditor, canUseTabs, canUseEditorTabLimitInfo, ruleCount, categoryCount, capabilityCatalogCount, textChars, maxPosition, pendingRequestsPerExtension, requestsPerWindow, requestWindowMs, requestTimeoutMs, tabsReturned, pathChars, languageIdChars, maxGroupIndex, pendingRequestCount, pendingRequestRemaining, requestCountInWindow, requestRemainingInWindow, operationCountInWindow, operationRemainingInWindow, operationsPerWindow, operationWindowMs, registeredCommandCount, capabilityCount }` を返す。規則は選択範囲の文字列・書き込む文字列・選択範囲と表示行・タブ一覧・タブの切り替え・ファイルを開く操作・行と列・エディタグループ番号・要求の頻度と同時応答待ち・応答時間と検証・相対パス・ワークスペースと所有ウィンドウの境界・無効化と終了時の片付け・権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、パス・本文・設定値・秘密情報や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは117件
+
+### 変更
+
+- エディター・タブ制限まわりの上限（エディタ・タブ・位置・頻度・境界・終了・片付け・分離の規則と分類の件数・文字列と相対パスと言語IDの上限・位置とグループ番号とタブ件数の上限・同時応答待ちと頻度と応答時間の上限・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/editor-tab-limit-info.ts` へ集約し、エディター・タブ操作・権限カタログの正本と同じ値を参照するよう統一。エディター・タブ操作で使う文字列・位置・応答待ち・頻度・応答時間・タブ件数・グループ番号の上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.105.0`・拡張API `~1.97.0` へ追随
+
 ## [1.104.0] - 2026-12-25
 
 ### 追加
