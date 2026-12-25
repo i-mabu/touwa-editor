@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.72.0";
+export const EXTENSION_API_VERSION = "1.73.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -520,6 +520,12 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       since: "1.72.0",
       description:
         "拡張のタスク実行制限まわりの規則とこの拡張の提供・実行可否・プロバイダーと提供タスクと実行中タスクの件数・上限・宣言・登録の件数の参照（変更はできない）",
+    },
+    {
+      id: "workbench.debugExecutionLimitInfo",
+      since: "1.73.0",
+      description:
+        "拡張のデバッグ実行制限まわりの規則とこの拡張の開始・提供・参照可否・プロバイダーと提供構成の件数・デバッグ中かどうか・上限・宣言・登録の件数の参照（変更はできない）",
     },
   ];
 

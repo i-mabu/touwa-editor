@@ -358,6 +358,15 @@ import {
   type TaskExecutionLimitRuleInfo,
 } from "../../shared/task-execution-limit-info.ts";
 import {
+  DEBUG_EXECUTION_LIMIT_CATEGORY_VALUES,
+  DEBUG_EXECUTION_LIMIT_LIMITS,
+  DEBUG_EXECUTION_LIMIT_RULES,
+  DEBUG_EXECUTION_LIMIT_RULE_FIELDS,
+  debugExecutionLimitRuleForId,
+  type DebugExecutionLimitCategoryId,
+  type DebugExecutionLimitRuleInfo,
+} from "../../shared/debug-execution-limit-info.ts";
+import {
   SEARCH_CATEGORY_VALUES,
   SEARCH_LIMITS,
   SEARCH_RULES,
@@ -3640,6 +3649,58 @@ export type ExtensionTaskExecutionLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 デバッグ実行制限まわりの規則の一覧。 */
+export type ExtensionDebugExecutionLimitRuleListResult = {
+  rules: DebugExecutionLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 デバッグ実行制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionDebugExecutionLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: DebugExecutionLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 デバッグ実行制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionDebugExecutionLimitCounts = {
+  total: number;
+  byCategory: Record<DebugExecutionLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のデバッグの開始・提供・参照可否と件数・上限・宣言・
+ * 💡 登録の件数。コマンド文字列・引数の値・変数の値・出力・他の拡張の
+ * 💡 状態は含めない。参照のみで上限は変更できない。
+ */
+export type ExtensionDebugExecutionLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseDebugExecutionInfo: boolean;
+  canUseDebugExecutionLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canStartDebugging: boolean;
+  canProvideConfigurations: boolean;
+  canReadSession: boolean;
+  providerCount: number;
+  providedConfigurationCount: number;
+  debugging: boolean;
+  providersPerExtension: number;
+  providedConfigurationsTotal: number;
+  breakpoints: number;
+  dapRequestTimeoutMs: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -4158,8 +4219,10 @@ const MAX_TASK_EXECUTION_RULES_RETURNED =
 const MAX_TASK_EXECUTION_RULE_ID_CHARS =
   TASK_EXECUTION_LIMIT_LIMITS.ruleIdChars;
 const MAX_TASK_EXECUTION_TEXT_CHARS = 512;
-const MAX_DEBUG_EXECUTION_RULES_RETURNED = 100;
-const MAX_DEBUG_EXECUTION_RULE_ID_CHARS = 64;
+const MAX_DEBUG_EXECUTION_RULES_RETURNED =
+  DEBUG_EXECUTION_LIMIT_LIMITS.rulesReturned;
+const MAX_DEBUG_EXECUTION_RULE_ID_CHARS =
+  DEBUG_EXECUTION_LIMIT_LIMITS.ruleIdChars;
 const MAX_DEBUG_EXECUTION_TEXT_CHARS = 512;
 const MAX_TERMINAL_RULES_RETURNED = 100;
 const MAX_TERMINAL_RULE_ID_CHARS = 64;
@@ -4272,6 +4335,11 @@ const MAX_TASK_EXECUTION_LIMIT_RULES_RETURNED =
 const MAX_TASK_EXECUTION_LIMIT_RULE_ID_CHARS =
   TASK_EXECUTION_LIMIT_LIMITS.ruleIdChars;
 const MAX_TASK_EXECUTION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_DEBUG_EXECUTION_LIMIT_RULES_RETURNED =
+  DEBUG_EXECUTION_LIMIT_LIMITS.rulesReturned;
+const MAX_DEBUG_EXECUTION_LIMIT_RULE_ID_CHARS =
+  DEBUG_EXECUTION_LIMIT_LIMITS.ruleIdChars;
+const MAX_DEBUG_EXECUTION_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -17191,6 +17259,196 @@ function getTaskExecutionLimitSelf(
   };
 }
 
+/** 💡 デバッグ実行制限まわりの規則を公開用に整える。 */
+function asDebugExecutionLimitRuleInfo(
+  rule: DebugExecutionLimitRuleInfo,
+): DebugExecutionLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_DEBUG_EXECUTION_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_DEBUG_EXECUTION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 デバッグ実行制限まわりの規則の一覧上限を検証する。 */
+function debugExecutionLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_DEBUG_EXECUTION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_DEBUG_EXECUTION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `デバッグ実行制限まわりの規則の上限は1〜${MAX_DEBUG_EXECUTION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 デバッグ実行制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getDebugExecutionLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionDebugExecutionLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.debugExecutionLimitInfo",
+  );
+  const maxResults = debugExecutionLimitRuleListLimit(args.maxResults);
+  let category: DebugExecutionLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = DEBUG_EXECUTION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as DebugExecutionLimitCategoryId)
+    ) {
+      throw new Error("デバッグ実行制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as DebugExecutionLimitCategoryId;
+  }
+  const filtered = DEBUG_EXECUTION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asDebugExecutionLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでデバッグ実行制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getDebugExecutionLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): DebugExecutionLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.debugExecutionLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_DEBUG_EXECUTION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("デバッグ実行制限まわりの規則のIDが不正です。");
+  }
+  const rule = debugExecutionLimitRuleForId(id.trim());
+  return rule === null ? null : asDebugExecutionLimitRuleInfo(rule);
+}
+
+/** 💡 デバッグ実行制限まわりの形式と上限を返す。 */
+function getDebugExecutionLimitFormat(
+  entry: RunningExtension,
+): ExtensionDebugExecutionLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.debugExecutionLimitInfo",
+  );
+  return {
+    fields: DEBUG_EXECUTION_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: DEBUG_EXECUTION_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_DEBUG_EXECUTION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_DEBUG_EXECUTION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 デバッグ実行制限まわりの規則の件数を分類で集計する。 */
+function getDebugExecutionLimitCounts(
+  entry: RunningExtension,
+): ExtensionDebugExecutionLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.debugExecutionLimitInfo",
+  );
+  const counts: ExtensionDebugExecutionLimitCounts = {
+    total: DEBUG_EXECUTION_LIMIT_RULES.length,
+    byCategory: {
+      provider: 0, definition: 0, adapter: 0,
+      execution: 0, state: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of DEBUG_EXECUTION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のデバッグの開始・提供・参照可否と件数・上限・宣言・
+ * 💡 登録の件数を返す。コマンド文字列・引数の値・変数の値・出力・他の
+ * 💡 拡張の状態は返さない。参照のみで上限は変更できない。
+ */
+function getDebugExecutionLimitSelf(
+  entry: RunningExtension,
+): ExtensionDebugExecutionLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.debugExecutionLimitInfo",
+  );
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseDebugExecutionInfo: entry.info.capabilities.includes(
+      "workbench.debugExecutionInfo",
+    ),
+    canUseDebugExecutionLimitInfo: entry.info.capabilities.includes(
+      "workbench.debugExecutionLimitInfo",
+    ),
+    ruleCount: DEBUG_EXECUTION_LIMIT_LIMITS.ruleCount,
+    categoryCount: DEBUG_EXECUTION_LIMIT_LIMITS.categoryCount,
+    canStartDebugging: entry.info.capabilities.includes("debug.start"),
+    canProvideConfigurations: entry.info.capabilities.includes(
+      "debug.configurations",
+    ),
+    canReadSession: entry.info.capabilities.includes("workbench.debug"),
+    providerCount: entry.debugConfigurationProviders.size,
+    providedConfigurationCount: entry.providedDebugConfigurations.size,
+    debugging: entry.debugging,
+    providersPerExtension:
+      DEBUG_EXECUTION_LIMIT_LIMITS.providersPerExtension,
+    providedConfigurationsTotal:
+      DEBUG_EXECUTION_LIMIT_LIMITS.providedConfigurationsTotal,
+    breakpoints: DEBUG_EXECUTION_LIMIT_LIMITS.breakpoints,
+    dapRequestTimeoutMs: DEBUG_EXECUTION_LIMIT_LIMITS.dapRequestTimeoutMs,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -19299,6 +19557,21 @@ async function handleApiCall(
     }
     case "workbench.getTaskExecutionLimitSelf": {
       return getTaskExecutionLimitSelf(entry);
+    }
+    case "workbench.getDebugExecutionLimitRules": {
+      return getDebugExecutionLimitRules(entry, args);
+    }
+    case "workbench.getDebugExecutionLimitRule": {
+      return getDebugExecutionLimitRule(entry, args);
+    }
+    case "workbench.getDebugExecutionLimitFormat": {
+      return getDebugExecutionLimitFormat(entry);
+    }
+    case "workbench.getDebugExecutionLimitCounts": {
+      return getDebugExecutionLimitCounts(entry);
+    }
+    case "workbench.getDebugExecutionLimitSelf": {
+      return getDebugExecutionLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
