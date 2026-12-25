@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.88.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.81.0`）: `workbench.treeViewLimitInfo` 権限に対応するツリービュー制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索・言語機能・診断・タスク実行・デバッグ実行・ターミナル・出力・通知・進捗・クイックピック・入力ボックス・ステータスバーの制限情報）で次に来るツリービュー側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、ツリービューの情報（`workbench.treeViewInfo`）とは分離した。`touwa.treeViewLimitInfo.getAll(options?)` は拡張のツリービュー制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.treeViewLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.treeViewLimitInfo.getSelf()` はこの拡張自身のツリービューの表示・参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseTreeViewInfo, canUseTreeViewLimitInfo, ruleCount, categoryCount, canCreateTreeView, viewCount, visibleCount, totalItemCount, commandItemCount, maxDepth, viewsPerExtension, titleChars, items, depth, labelChars, descriptionChars, tooltipChars, commandArgs, commandArgChars, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則はビューの上限・ビューの作成・ビューの更新、項目の上限・入れ子の深さと展開・項目の表示文字列の上限、宣言済みコマンドだけ指定可・コマンド引数の上限と保持・クリックでの実行、所有ウィンドウへの配信・表示・非表示の切り替え、ビューの破棄・無効化・終了時の片付け、権限ごとの分離と参照のみ・所有の分離・Main 側の検証で、タイトル・項目名・説明・ツールチップ・コマンド名・引数や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは101件
+
+### Changed
+
+- ツリービュー制限まわりの上限（ツリービューまわりの規則・分類・ビューと項目とコマンドと配信と終了・片付けと分離の件数・ビューと項目の件数・深さ・タイトルとラベルと説明とツールチップと引数の文字数・引数の個数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/treeview-limit-info.ts` へ集約し、ツリービュー・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。ツリービューの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.88.0`・拡張API `~1.81.0` / `1.81.x` へ追随
+
 ### Fixed
 
 - ワークスペース未オープン時の表示の粗を修正: Source Control／Problems／Tasks／Terminal が英語の生IPCエラー（`Error invoking remote method ... No workspace is open.`）を赤文字表示していたのを、IPCを呼ばず「フォルダーを開く」案内表示に変更（Explorer／Search も同じ案内に統一）。画面表示用エラーメッセージはIPCの生接頭辞を取り除き、ワークスペース未オープンは日本語の案内へ寄せる

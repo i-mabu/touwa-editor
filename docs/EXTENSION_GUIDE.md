@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.80.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.81.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -142,6 +142,7 @@ extensions/
 - `workbench.quickPickLimitInfo` 権限（拡張API 1.78.0）では `await touwa.quickPickLimitInfo.getAll()` で拡張のクイックピック制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.quickPickLimitInfo.get("items.count")` で1件を、`await touwa.quickPickLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.quickPickLimitInfo.getSelf()` でこの拡張自身のクイックピックの表示・参照可否・件数・上限・宣言・登録の件数（規則・分類・表示・参照可否・表示中件数・上限・宣言／登録コマンドの件数など）を参照できます。タイトル・項目・他の拡張の状態は返らず、上限の変更もできません
 - `workbench.inputBoxLimitInfo` 権限（拡張API 1.79.0）では `await touwa.inputBoxLimitInfo.getAll()` で拡張の入力ボックス制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.inputBoxLimitInfo.get("prompt.text")` で1件を、`await touwa.inputBoxLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.inputBoxLimitInfo.getSelf()` でこの拡張自身の入力ボックスの表示・参照可否・件数・上限・宣言・登録の件数（規則・分類・表示・参照可否・表示中件数・上限・宣言／登録コマンドの件数など）を参照できます。案内文・初期値・入力結果・他の拡張の状態は返らず、上限の変更もできません
 - `workbench.statusBarLimitInfo` 権限（拡張API 1.80.0）では `await touwa.statusBarLimitInfo.getAll()` で拡張のステータスバー制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.statusBarLimitInfo.get("item.count")` で1件を、`await touwa.statusBarLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.statusBarLimitInfo.getSelf()` でこの拡張自身のステータスバーの表示・参照可否・件数・上限・宣言・登録の件数（規則・分類・表示・参照可否・項目件数・上限・宣言／登録コマンドの件数など）を参照できます。表示文字列・ツールチップ・コマンド名・他の拡張の状態は返らず、上限の変更もできません
+- `workbench.treeViewLimitInfo` 権限（拡張API 1.81.0）では `await touwa.treeViewLimitInfo.getAll()` で拡張のツリービュー制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.treeViewLimitInfo.get("view.count")` で1件を、`await touwa.treeViewLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.treeViewLimitInfo.getSelf()` でこの拡張自身のツリービューの表示・参照可否・件数・上限・宣言・登録の件数（規則・分類・表示・参照可否・ビューと項目の件数・上限・宣言／登録コマンドの件数など）を参照できます。タイトル・項目名・説明・ツールチップ・コマンド名・引数・他の拡張の状態は返らず、上限の変更もできません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

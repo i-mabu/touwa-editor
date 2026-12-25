@@ -533,6 +533,15 @@ import {
   type TreeViewRuleInfo,
 } from "../../shared/treeview-info.ts";
 import {
+  TREEVIEW_LIMIT_CATEGORY_VALUES,
+  TREEVIEW_LIMIT_LIMITS,
+  TREEVIEW_LIMIT_RULES,
+  TREEVIEW_LIMIT_RULE_FIELDS,
+  treeViewLimitRuleForId,
+  type TreeViewLimitCategoryId,
+  type TreeViewLimitRuleInfo,
+} from "../../shared/treeview-limit-info.ts";
+import {
   WEBVIEW_CATEGORY_VALUES,
   WEBVIEW_LIMITS,
   WEBVIEW_RULES,
@@ -4120,6 +4129,64 @@ export type ExtensionStatusBarLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 ツリービュー制限まわりの規則の一覧。 */
+export type ExtensionTreeViewLimitRuleListResult = {
+  rules: TreeViewLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 ツリービュー制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionTreeViewLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: TreeViewLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 ツリービュー制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionTreeViewLimitCounts = {
+  total: number;
+  byCategory: Record<TreeViewLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のツリービューの表示・参照可否と件数・上限・
+ * 💡 宣言・登録の件数。タイトル・項目名・説明・ツールチップ・
+ * 💡 コマンド名・引数・他の拡張の状態は含めない。参照のみで
+ * 💡 上限は変更できない。
+ */
+export type ExtensionTreeViewLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseTreeViewInfo: boolean;
+  canUseTreeViewLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canCreateTreeView: boolean;
+  viewCount: number;
+  visibleCount: number;
+  totalItemCount: number;
+  commandItemCount: number;
+  maxDepth: number;
+  viewsPerExtension: number;
+  titleChars: number;
+  items: number;
+  depth: number;
+  labelChars: number;
+  descriptionChars: number;
+  tooltipChars: number;
+  commandArgs: number;
+  commandArgChars: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -4703,8 +4770,15 @@ const MAX_STATUSBAR_RULES_RETURNED =
 const MAX_STATUSBAR_RULE_ID_CHARS =
   STATUSBAR_LIMIT_LIMITS.ruleIdChars;
 const MAX_STATUSBAR_RULE_TEXT_CHARS = 512;
-const MAX_TREEVIEW_RULES_RETURNED = 100;
-const MAX_TREEVIEW_RULE_ID_CHARS = 64;
+const MAX_TREEVIEW_LIMIT_RULES_RETURNED =
+  TREEVIEW_LIMIT_LIMITS.rulesReturned;
+const MAX_TREEVIEW_LIMIT_RULE_ID_CHARS =
+  TREEVIEW_LIMIT_LIMITS.ruleIdChars;
+const MAX_TREEVIEW_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_TREEVIEW_RULES_RETURNED =
+  TREEVIEW_LIMIT_LIMITS.rulesReturned;
+const MAX_TREEVIEW_RULE_ID_CHARS =
+  TREEVIEW_LIMIT_LIMITS.ruleIdChars;
 const MAX_TREEVIEW_RULE_TEXT_CHARS = 512;
 const MAX_WEBVIEW_RULES_RETURNED = 100;
 const MAX_WEBVIEW_RULE_ID_CHARS = 64;
@@ -19228,6 +19302,211 @@ function getStatusBarLimitSelf(
   };
 }
 
+/** 💡 ツリービュー制限まわりの規則を公開用に整える。 */
+function asTreeViewLimitRuleInfo(
+  rule: TreeViewLimitRuleInfo,
+): TreeViewLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_TREEVIEW_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_TREEVIEW_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 ツリービュー制限まわりの規則の一覧上限を検証する。 */
+function treeViewLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_TREEVIEW_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_TREEVIEW_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `ツリービュー制限まわりの規則の上限は1〜${MAX_TREEVIEW_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 ツリービュー制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getTreeViewLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionTreeViewLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.treeViewLimitInfo",
+  );
+  const maxResults = treeViewLimitRuleListLimit(args.maxResults);
+  let category: TreeViewLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = TREEVIEW_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as TreeViewLimitCategoryId)
+    ) {
+      throw new Error("ツリービュー制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as TreeViewLimitCategoryId;
+  }
+  const filtered = TREEVIEW_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asTreeViewLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでツリービュー制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getTreeViewLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): TreeViewLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.treeViewLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_TREEVIEW_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("ツリービュー制限まわりの規則のIDが不正です。");
+  }
+  const rule = treeViewLimitRuleForId(id.trim());
+  return rule === null ? null : asTreeViewLimitRuleInfo(rule);
+}
+
+/** 💡 ツリービュー制限まわりの形式と上限を返す。 */
+function getTreeViewLimitFormat(
+  entry: RunningExtension,
+): ExtensionTreeViewLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.treeViewLimitInfo",
+  );
+  return {
+    fields: TREEVIEW_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: TREEVIEW_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_TREEVIEW_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_TREEVIEW_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 ツリービュー制限まわりの規則の件数を分類で集計する。 */
+function getTreeViewLimitCounts(
+  entry: RunningExtension,
+): ExtensionTreeViewLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.treeViewLimitInfo",
+  );
+  const counts: ExtensionTreeViewLimitCounts = {
+    total: TREEVIEW_LIMIT_RULES.length,
+    byCategory: {
+      view: 0, item: 0, command: 0,
+      delivery: 0, lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of TREEVIEW_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のツリービューの表示・参照可否と件数・上限・
+ * 💡 宣言・登録の件数を返す。タイトル・項目名・説明・ツールチップ・
+ * 💡 コマンド名・引数・他の拡張の状態は返さない。参照のみで上限は
+ * 💡 変更できない。
+ */
+function getTreeViewLimitSelf(
+  entry: RunningExtension,
+): ExtensionTreeViewLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.treeViewLimitInfo",
+  );
+  const views = [...entry.treeViews.values()];
+  let totalItemCount = 0;
+  let commandItemCount = 0;
+  let maxDepth = 0;
+  const walk = (items: StoredExtensionTreeItem[], depth: number): void => {
+    for (const item of items) {
+      totalItemCount += 1;
+      if (item.command !== null) commandItemCount += 1;
+      if (depth > maxDepth) maxDepth = depth;
+      walk(item.children, depth + 1);
+    }
+  };
+  for (const view of views) walk(view.items, 1);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseTreeViewInfo: entry.info.capabilities.includes(
+      "workbench.treeViewInfo",
+    ),
+    canUseTreeViewLimitInfo: entry.info.capabilities.includes(
+      "workbench.treeViewLimitInfo",
+    ),
+    ruleCount: TREEVIEW_LIMIT_LIMITS.ruleCount,
+    categoryCount: TREEVIEW_LIMIT_LIMITS.categoryCount,
+    canCreateTreeView: entry.info.capabilities.includes("treeview"),
+    viewCount: views.length,
+    visibleCount: views.filter((view) => view.visible).length,
+    totalItemCount,
+    commandItemCount,
+    maxDepth,
+    viewsPerExtension: TREEVIEW_LIMIT_LIMITS.viewsPerExtension,
+    titleChars: TREEVIEW_LIMIT_LIMITS.titleChars,
+    items: TREEVIEW_LIMIT_LIMITS.items,
+    depth: TREEVIEW_LIMIT_LIMITS.depth,
+    labelChars: TREEVIEW_LIMIT_LIMITS.labelChars,
+    descriptionChars: TREEVIEW_LIMIT_LIMITS.descriptionChars,
+    tooltipChars: TREEVIEW_LIMIT_LIMITS.tooltipChars,
+    commandArgs: TREEVIEW_LIMIT_LIMITS.commandArgs,
+    commandArgChars: TREEVIEW_LIMIT_LIMITS.commandArgChars,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -21456,6 +21735,21 @@ async function handleApiCall(
     }
     case "workbench.getStatusBarLimitSelf": {
       return getStatusBarLimitSelf(entry);
+    }
+    case "workbench.getTreeViewLimitRules": {
+      return getTreeViewLimitRules(entry, args);
+    }
+    case "workbench.getTreeViewLimitRule": {
+      return getTreeViewLimitRule(entry, args);
+    }
+    case "workbench.getTreeViewLimitFormat": {
+      return getTreeViewLimitFormat(entry);
+    }
+    case "workbench.getTreeViewLimitCounts": {
+      return getTreeViewLimitCounts(entry);
+    }
+    case "workbench.getTreeViewLimitSelf": {
+      return getTreeViewLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
