@@ -3,7 +3,7 @@
 // 💡 マニフェスト宣言と現在のAPI面を同じ規則で照合できるようにする。
 
 /** 💡 現在の拡張APIバージョン。互換性を壊す変更ではメジャーを上げる。 */
-export const EXTENSION_API_VERSION = "1.74.0";
+export const EXTENSION_API_VERSION = "1.75.0";
 
 /** 💡 拡張が宣言できる権限と、その権限がAPIへ入った版。 */
 export interface ExtensionCapabilityDefinition {
@@ -532,6 +532,12 @@ export const EXTENSION_CAPABILITIES: readonly ExtensionCapabilityDefinition[] =
       since: "1.74.0",
       description:
         "拡張のターミナル制限まわりの規則とこの拡張の作成・参照可否・ターミナル件数・上限・宣言・登録の件数の参照（変更はできない）",
+    },
+    {
+      id: "workbench.outputLimitInfo",
+      since: "1.75.0",
+      description:
+        "拡張の出力制限まわりの規則とこの拡張の書き込み・参照可否・チャンネル件数・上限・宣言・登録の件数の参照（変更はできない）",
     },
   ];
 
