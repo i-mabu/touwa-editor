@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- README・CONTRIBUTING・SECURITY を英日二本立てにした（英語 `README.md` 等／日本語 `*.ja.md`、冒頭に言語切替リンク）。`docs/` 入口（`docs/README.md` / `docs/README.ja.md`）も追加。陳腐化しやすい版数・テスト件数表記を README から外し、拡張API版の照合（verify-dist）は英語表記へ追随
+
 ### Fixed
 
 - 開発依存（electron-builder配下）の脆弱性対応: `tar` 7.5.24→8.2.0、`minimatch` 9.0.9 / 10.2.6→11.0.22、`semver` 7.7.4→7.8.6 を `package.json` のスコープ付き `overrides`（app-builder-lib / @electron/universal / node-gyp 配下のみ）で固定。本番依存に脆弱性はなく、対象はいずれもビルド時のみの間接依存。OSV照会で脆弱性0件を確認

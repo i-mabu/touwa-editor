@@ -1,31 +1,47 @@
 # CONTRIBUTING
 
-コントリビューションありがとうございます。
+[English](CONTRIBUTING.md) | [日本語](CONTRIBUTING.ja.md)
 
-## 流れ
+Thank you for contributing.
 
-1. **Issue を立てる** — バグ報告・機能要望・タスクのテンプレートがあります。空白の Issue は無効です
-2. **ブランチを切る** — `feat/...` / `fix/...` / `chore/...` など、変更の性質が分かる名前で
-3. **実装する** — 既存の構成（Main のサービス / IPC / Preload / Renderer のペイン）に沿ってください。新規の IPC チャンネルは `docs/IPC_API.md` の更新も必須です
-4. **検証する** — 以下がすべて通ることを確認してください
+## Flow
+
+1. **Open an issue** — there are templates for bug reports, feature
+   requests and tasks. Blank issues are disabled
+2. **Create a branch** — name it after the change, e.g. `feat/...`,
+   `fix/...`, `chore/...`
+3. **Implement** — follow the existing structure (Main services / IPC
+   / Preload / Renderer panes). A new IPC channel also requires
+   updating `docs/IPC_API.md`
+4. **Verify** — make sure all of these pass
    - `npm run typecheck`
    - `npm test`
    - `npm run verify:all`
    - `npm run build`
-5. **PR を出す** — テンプレートに沿って概要・理由・変更内容・検証結果を記入してください。CI（windows-latest）が緑になってから rebase してマージします
+5. **Open a PR** — fill in the template (summary, reason, changes,
+   verification results). Merge by rebasing once CI is green
 
-## コミット
+## Commits
 
-- 英語の Conventional Commits（`feat:` / `fix:` / `docs:` / `test:` / `chore:` など）
-- 1コミット1関心事を心がけてください
+- English Conventional Commits (`feat:` / `fix:` / `docs:` /
+  `test:` / `chore:` etc.)
+- One concern per commit
 
-## コーディング方針
+## Coding policy
 
-- レンダラーに Node.js API を持ち込まない（検証スクリプトでもチェックしています）
-- Main の新しいファイル操作は必ずワークスペース境界チェックを通す
-- 子プロセスは共通ランナー経由で起動する（`shell: false` を崩さない）
-- ドキュメントは日本語で統一する
+- Never bring Node.js APIs into the renderer (verification scripts
+  check this too)
+- New file operations in Main must go through the workspace-boundary
+  check
+- Child processes go through the shared runner (keep
+  `shell: false`)
+- README, CONTRIBUTING and SECURITY are bilingual (English in
+  `README.md` etc., Japanese in `*.ja.md`, with a language switcher
+  at the top). Keep both sides in step when you change one. Other
+  documents are unified in Japanese
 
-## セキュリティに関わる変更
+## Security-related changes
 
-ワークスペース境界、IPC の引数検証、プロセス実行まわりに触れる変更は、PR の「セキュリティ」欄に配慮内容を明記し、対応するテストを追加してください。
+For changes touching the workspace boundary, IPC argument validation,
+or process execution, describe the considerations in the PR's
+security section and add corresponding tests.
