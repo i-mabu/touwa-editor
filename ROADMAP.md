@@ -113,7 +113,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.treeViewLimitInfo` 権限の拡張のツリービュー制限まわりの規則と自身の表示・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.81.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.webviewLimitInfo` 権限の拡張のWebview制限まわりの規則と自身の表示・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.82.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.configurationSecretsLimitInfo` 権限の拡張の設定・シークレット制限まわりの規則と自身の参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.83.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.83.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.tabWorkspaceLimitInfo` 権限の拡張のワークスペース・ファイル制限まわりの規則と自身の参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.84.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.84.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 
