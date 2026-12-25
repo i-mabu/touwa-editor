@@ -3283,6 +3283,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getExtensionLimitSelf", {});
       },
     }),
+    gitLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.gitLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getGitLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.gitLimitInfo");
+        return callApi("workbench.getGitLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.gitLimitInfo");
+        return callApi("workbench.getGitLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.gitLimitInfo");
+        return callApi("workbench.getGitLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.gitLimitInfo");
+        return callApi("workbench.getGitLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

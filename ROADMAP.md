@@ -124,7 +124,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.languageLimitInfo` 権限の拡張の言語制限まわりの規則と自身の参照可否・件数・上限の参照、拡張API `1.92.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.settingLimitInfo` 権限の拡張の設定制限まわりの規則と自身の参照可否・件数・上限の参照、拡張API `1.93.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.extensionLimitInfo` 権限の拡張の拡張制限まわりの規則と自身の参照可否・件数・上限の参照、拡張API `1.94.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.94.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.gitLimitInfo` 権限の拡張のGit制限まわりの規則と自身の参照可否・件数・上限の参照、拡張API `1.95.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.95.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

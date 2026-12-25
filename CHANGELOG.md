@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.103.0] - 2026-12-25
+
+### 追加
+
+- 拡張APIのさらなる拡大（拡張API `1.95.0`）: `workbench.gitLimitInfo` 権限に対応するGit制限の情報の追随APIを追加（#112）。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だったGit参照側を新権限・名前空間で補う判断とし、Git参照（`workbench.git`）とは分離した。`touwa.gitLimitInfo.getAll(options?)` は拡張のGit制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.gitLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.gitLimitInfo.getSelf()` はこの拡張自身のGit参照可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseGit, canUseGitLimitInfo, ruleCount, categoryCount, capabilityCatalogCount, statusEntriesReturned, logDefault, logMax, labelChars, subjectChars, authorNameChars, pathChars, statusCodeChars, hashMinChars, hashMaxChars, shortHashMinChars, shortHashMaxChars, operationCountInWindow, operationRemainingInWindow, operationsPerWindow, operationWindowMs, registeredCommandCount, capabilityCount }` を返す。規則は状態・変更項目・ブランチ情報・履歴・件数指定・コミット情報・公開項目・状態コード・ハッシュ・時刻・ワークスペースと所有ウィンドウの境界・操作の頻度と応答の検証・無効化と終了時の片付け・権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、パス・本文・設定値・秘密情報や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは115件
+
+### 変更
+
+- Git制限まわりの上限（状態・履歴・公開項目・境界・頻度・終了・片付け・分離の規則と分類の件数・変更項目と履歴の件数・ブランチ名と件名と作者名と相対パスと状態コードとハッシュの上限・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/git-limit-info.ts` へ集約し、ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。Git参照で使う変更項目・履歴件数・ブランチ名・件名・作者名の上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.103.0`・拡張API `~1.95.0` / `1.95.x` へ追随
+
 ## [1.102.0] - 2026-12-25
 
 ### Added

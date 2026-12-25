@@ -258,6 +258,15 @@ import {
   type ExtensionLimitRuleInfo,
 } from "../../shared/extension-limit-info.ts";
 import {
+  GIT_LIMIT_CATEGORY_VALUES,
+  GIT_LIMIT_LIMITS,
+  GIT_LIMIT_RULES,
+  GIT_LIMIT_RULE_FIELDS,
+  gitLimitRuleForId,
+  type GitLimitCategoryId,
+  type GitLimitRuleInfo,
+} from "../../shared/git-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4003,6 +4012,66 @@ export type ExtensionExtensionLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 Git制限まわりの規則の一覧。 */
+export type ExtensionGitLimitRuleListResult = {
+  rules: GitLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 Git制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionGitLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: GitLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 Git制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionGitLimitCounts = {
+  total: number;
+  byCategory: Record<GitLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のGit参照の可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionGitLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseGit: boolean;
+  canUseGitLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  statusEntriesReturned: number;
+  logDefault: number;
+  logMax: number;
+  labelChars: number;
+  subjectChars: number;
+  authorNameChars: number;
+  pathChars: number;
+  statusCodeChars: number;
+  hashMinChars: number;
+  hashMaxChars: number;
+  shortHashMinChars: number;
+  shortHashMaxChars: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5604,9 +5673,15 @@ const MAX_RUNNING_WORKBENCH_TASKS_PER_EXTENSION =
 const MAX_WORKBENCH_OPERATIONS_PER_WINDOW =
   WORKBENCH_LIMITS.operationsPerWindow;
 const MAX_DEBUG_FRAMES_RETURNED = WORKBENCH_LIMITS.debugFramesReturned;
-const MAX_GIT_ENTRIES_RETURNED = WORKBENCH_LIMITS.gitEntriesReturned;
-const MAX_GIT_LOG_LIMIT = WORKBENCH_LIMITS.gitLogMax;
-const DEFAULT_GIT_LOG_LIMIT = WORKBENCH_LIMITS.gitLogDefault;
+const MAX_GIT_ENTRIES_RETURNED =
+  GIT_LIMIT_LIMITS.statusEntriesReturned;
+const MAX_GIT_LOG_LIMIT = GIT_LIMIT_LIMITS.logMax;
+const DEFAULT_GIT_LOG_LIMIT = GIT_LIMIT_LIMITS.logDefault;
+const MAX_GIT_LIMIT_RULES_RETURNED =
+  GIT_LIMIT_LIMITS.rulesReturned;
+const MAX_GIT_LIMIT_RULE_ID_CHARS =
+  GIT_LIMIT_LIMITS.ruleIdChars;
+const MAX_GIT_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_PROBLEMS_RETURNED = WORKBENCH_LIMITS.problemsReturned;
 const MAX_PROBLEM_MESSAGE_CHARS = WORKBENCH_LIMITS.problemMessageChars;
 const MAX_PROBLEM_SOURCE_CHARS = WORKBENCH_LIMITS.problemSourceChars;
@@ -9439,7 +9514,7 @@ async function getWorkbenchGitStatus(
     if (value === null) return null;
     const text = sanitizeStatusBarText(
       value,
-      WORKBENCH_LIMITS.gitLabelChars,
+      GIT_LIMIT_LIMITS.labelChars,
     ).trim();
     return text === "" ? null : text;
   };
@@ -9488,11 +9563,11 @@ async function getWorkbenchGitLog(
         shortHash: commit.shortHash,
         subject: sanitizeStatusBarText(
           commit.subject,
-          WORKBENCH_LIMITS.gitSubjectChars,
+          GIT_LIMIT_LIMITS.subjectChars,
         ).trim(),
         authorName: sanitizeStatusBarText(
           commit.authorName,
-          WORKBENCH_LIMITS.gitAuthorNameChars,
+          GIT_LIMIT_LIMITS.authorNameChars,
         ).trim(),
         authorTime:
           Number.isFinite(commit.authorTime) && commit.authorTime > 0
@@ -19252,6 +19327,218 @@ function getExtensionLimitSelf(
   };
 }
 
+/** 💡 Git制限まわりの規則を公開用に整える。 */
+function asGitLimitRuleInfo(
+  rule: GitLimitRuleInfo,
+): GitLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_GIT_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_GIT_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 Git制限まわりの規則の一覧上限を検証する。 */
+function gitLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_GIT_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_GIT_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `Git制限まわりの規則の上限は1〜${MAX_GIT_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 Git制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getGitLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionGitLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.gitLimitInfo",
+  );
+  const maxResults = gitLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: GitLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = GIT_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as GitLimitCategoryId)
+    ) {
+      throw new Error(
+        "Git制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as GitLimitCategoryId;
+  }
+  const filtered = GIT_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asGitLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでGit制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getGitLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): GitLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.gitLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_GIT_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "Git制限まわりの規則のIDが不正です。");
+  }
+  const rule = gitLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asGitLimitRuleInfo(rule);
+}
+
+/** 💡 Git制限まわりの形式と上限を返す。 */
+function getGitLimitFormat(
+  entry: RunningExtension,
+): ExtensionGitLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.gitLimitInfo",
+  );
+  return {
+    fields: GIT_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: GIT_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_GIT_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_GIT_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 Git制限まわりの規則の件数を分類で集計する。 */
+function getGitLimitCounts(
+  entry: RunningExtension,
+): ExtensionGitLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.gitLimitInfo",
+  );
+  const counts: ExtensionGitLimitCounts = {
+    total: GIT_LIMIT_RULES.length,
+    byCategory: {
+      status: 0, log: 0, definition: 0,
+      scope: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of GIT_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のGit参照の可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getGitLimitSelf(
+  entry: RunningExtension,
+): ExtensionGitLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.gitLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseGit: entry.info.capabilities.includes(
+      "workbench.git",
+    ),
+    canUseGitLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.gitLimitInfo",
+      ),
+    ruleCount: GIT_LIMIT_LIMITS.ruleCount,
+    categoryCount: GIT_LIMIT_LIMITS.categoryCount,
+    capabilityCatalogCount:
+      GIT_LIMIT_LIMITS.capabilityCatalogCount,
+    statusEntriesReturned:
+      GIT_LIMIT_LIMITS.statusEntriesReturned,
+    logDefault: GIT_LIMIT_LIMITS.logDefault,
+    logMax: GIT_LIMIT_LIMITS.logMax,
+    labelChars: GIT_LIMIT_LIMITS.labelChars,
+    subjectChars: GIT_LIMIT_LIMITS.subjectChars,
+    authorNameChars: GIT_LIMIT_LIMITS.authorNameChars,
+    pathChars: GIT_LIMIT_LIMITS.pathChars,
+    statusCodeChars: GIT_LIMIT_LIMITS.statusCodeChars,
+    hashMinChars: GIT_LIMIT_LIMITS.hashMinChars,
+    hashMaxChars: GIT_LIMIT_LIMITS.hashMaxChars,
+    shortHashMinChars: GIT_LIMIT_LIMITS.shortHashMinChars,
+    shortHashMaxChars: GIT_LIMIT_LIMITS.shortHashMaxChars,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      GIT_LIMIT_LIMITS.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow:
+      GIT_LIMIT_LIMITS.operationsPerWindow,
+    operationWindowMs:
+      GIT_LIMIT_LIMITS.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -26034,6 +26321,21 @@ async function handleApiCall(
     }
     case "workbench.getExtensionLimitSelf": {
       return getExtensionLimitSelf(entry);
+    }
+    case "workbench.getGitLimitRules": {
+      return getGitLimitRules(entry, args);
+    }
+    case "workbench.getGitLimitRule": {
+      return getGitLimitRule(entry, args);
+    }
+    case "workbench.getGitLimitFormat": {
+      return getGitLimitFormat(entry);
+    }
+    case "workbench.getGitLimitCounts": {
+      return getGitLimitCounts(entry);
+    }
+    case "workbench.getGitLimitSelf": {
+      return getGitLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
