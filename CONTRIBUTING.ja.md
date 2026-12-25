@@ -28,6 +28,19 @@
 - 子プロセスは共通ランナー経由で起動する（`shell: false` を崩さない）
 - README・CONTRIBUTING・SECURITY は英日二本立て（英語 `README.md` 等／日本語 `*.ja.md`、冒頭に言語切替リンク）。片方を変えたらもう片方も追随させる。その他のドキュメントは日本語で統一する
 
+## 依存関係
+
+- ロックの正本は `package-lock.json`。CI は `npm ci` で
+  ロックどおりに入れ、`npm audit --audit-level=high` で
+  ロック済み依存を監査します。
+- Dependabot は週次で更新を提案します。minor/patch は生態系ごとに
+  1 PR へまとめ、major は個別 PR で1件ずつ確認します。
+- 手動更新は `npm update`（major は `npm install <pkg>@<version>`）で
+  行い、`package.json` と `package-lock.json` を同じコミットに入れて
+  `npm test`・`npm run verify:all`・`npm run build` を通します。
+- 戻す場合は更新コミット（`package.json` と `package-lock.json` の
+  両方）を revert し、`npm ci` で入れ直します。
+
 ## セキュリティに関わる変更
 
 ワークスペース境界、IPC の引数検証、プロセス実行まわりに触れる変更は、PR の「セキュリティ」欄に配慮内容を明記し、対応するテストを追加してください。

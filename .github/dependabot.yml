@@ -1,3 +1,5 @@
+# 🤖 依存関係の更新 PR を週次で受け取る
+# minor/patch は生態系ごとに1 PRへまとめ、major は個別 PR で1件ずつ確認する
 version: 2
 updates:
   - package-ecosystem: "npm"
@@ -8,11 +10,22 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
+      day: "monday"
     commit-message:
       prefix: "ci(deps)"
     open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch

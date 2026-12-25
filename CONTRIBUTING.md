@@ -40,6 +40,20 @@ Thank you for contributing.
   at the top). Keep both sides in step when you change one. Other
   documents are unified in Japanese
 
+## Dependencies
+
+- `package-lock.json` is the lockfile of record. CI installs with
+  `npm ci` and audits the locked tree with
+  `npm audit --audit-level=high`.
+- Dependabot proposes weekly updates: minor/patch updates are grouped
+  into one PR per ecosystem, major updates arrive as separate PRs and
+  are reviewed one by one.
+- To update manually, run `npm update` (or `npm install <pkg>@<version>`
+  for a major bump), commit `package.json` and `package-lock.json`
+  together, and run `npm test`, `npm run verify:all` and `npm run build`.
+- To roll back a dependency update, revert the update commit (both
+  `package.json` and `package-lock.json`) and reinstall with `npm ci`.
+
 ## Security-related changes
 
 For changes touching the workspace boundary, IPC argument validation,
