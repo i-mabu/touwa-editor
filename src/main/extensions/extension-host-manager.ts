@@ -249,6 +249,15 @@ import {
   type SettingLimitRuleInfo,
 } from "../../shared/setting-limit-info.ts";
 import {
+  EXTENSION_LIMIT_CATEGORY_VALUES,
+  EXTENSION_LIMIT_LIMITS,
+  EXTENSION_LIMIT_RULES,
+  EXTENSION_LIMIT_RULE_FIELDS,
+  extensionLimitRuleForId,
+  type ExtensionLimitCategoryId,
+  type ExtensionLimitRuleInfo,
+} from "../../shared/extension-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -3931,6 +3940,69 @@ export type ExtensionSettingLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 拡張制限まわりの規則の一覧。 */
+export type ExtensionExtensionLimitRuleListResult = {
+  rules: ExtensionLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 拡張制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionExtensionLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: ExtensionLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 拡張制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionExtensionLimitCounts = {
+  total: number;
+  byCategory: Record<ExtensionLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の拡張情報の参照可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionExtensionLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseExtensions: boolean;
+  canUseExtensionLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  scopeCount: number;
+  enabledReturned: number;
+  extensionIdChars: number;
+  textChars: number;
+  nameChars: number;
+  versionChars: number;
+  publisherChars: number;
+  capabilitiesReturned: number;
+  commandsReturned: number;
+  commandTitleChars: number;
+  activationEventsReturned: number;
+  activationEventChars: number;
+  requirementChars: number;
+  compatibilityStatusChars: number;
+  appVersionChars: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5548,9 +5620,17 @@ const MAX_WORKSPACE_EXTENSIONS =
   WORKBENCH_LIMITS.workspaceExtensionsReturned;
 const MAX_WORKSPACE_TOP_DIRECTORIES =
   WORKBENCH_LIMITS.workspaceTopDirectoriesReturned;
-const MAX_ENABLED_EXTENSIONS_RETURNED = 100;
-const MAX_EXTENSION_ID_CHARS = 256;
-const MAX_EXTENSION_TEXT_CHARS = 1024;
+const MAX_ENABLED_EXTENSIONS_RETURNED =
+  EXTENSION_LIMIT_LIMITS.enabledReturned;
+const MAX_EXTENSION_ID_CHARS =
+  EXTENSION_LIMIT_LIMITS.extensionIdChars;
+const MAX_EXTENSION_TEXT_CHARS =
+  EXTENSION_LIMIT_LIMITS.textChars;
+const MAX_EXTENSION_LIMIT_RULES_RETURNED =
+  EXTENSION_LIMIT_LIMITS.rulesReturned;
+const MAX_EXTENSION_LIMIT_RULE_ID_CHARS =
+  EXTENSION_LIMIT_LIMITS.ruleIdChars;
+const MAX_EXTENSION_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_LANGUAGES_RETURNED = LANGUAGE_LIMIT_LIMITS.languagesReturned;
 const MAX_LANGUAGE_ID_CHARS = LANGUAGE_LIMIT_LIMITS.languageIdChars;
 const MAX_LANGUAGE_PATH_CHARS = LANGUAGE_LIMIT_LIMITS.pathChars;
@@ -9916,33 +9996,47 @@ function asExtensionPublicInfo(
   requester: RunningExtension,
   target: RunningExtension,
 ): ExtensionPublicInfo {
-  const clean = (value: string, max = MAX_EXTENSION_TEXT_CHARS): string =>
+  const clean = (value: string, max: number = MAX_EXTENSION_TEXT_CHARS): string =>
     sanitizeStatusBarText(value, max).trim();
   return {
     id: clean(target.info.id, MAX_EXTENSION_ID_CHARS),
-    name: clean(target.info.name, 128),
-    displayName: clean(target.info.displayName, 128),
-    version: clean(target.info.version, 64),
+    name: clean(target.info.name, EXTENSION_LIMIT_LIMITS.nameChars),
+    displayName: clean(target.info.displayName, EXTENSION_LIMIT_LIMITS.nameChars),
+    version: clean(target.info.version, EXTENSION_LIMIT_LIMITS.versionChars),
     description: clean(target.info.description),
-    publisher: clean(target.info.publisher, 64),
+    publisher: clean(target.info.publisher, EXTENSION_LIMIT_LIMITS.publisherChars),
     scope: target.info.scope,
-    capabilities: target.info.capabilities.slice(0, 100),
-    commands: target.info.commands.slice(0, 64).map((command) => ({
+    capabilities: target.info.capabilities.slice(
+      0, EXTENSION_LIMIT_LIMITS.capabilitiesReturned),
+    commands: target.info.commands.slice(
+      0, EXTENSION_LIMIT_LIMITS.commandsReturned).map((command) => ({
       command: clean(command.command, MAX_EXTENSION_ID_CHARS),
-      title: clean(command.title, 256),
+      title: clean(
+        command.title,
+        EXTENSION_LIMIT_LIMITS.commandTitleChars,
+      ),
     })),
     activationEvents: target.info.activationEvents
-      .slice(0, 32)
-      .map((event) => clean(event, 128)),
+      .slice(0, EXTENSION_LIMIT_LIMITS.activationEventsReturned)
+      .map((event) => clean(event, EXTENSION_LIMIT_LIMITS.activationEventChars)),
     engineRequirement:
       target.info.engineRequirement === null
         ? null
-        : clean(target.info.engineRequirement, 128),
+        : clean(
+          target.info.engineRequirement,
+          EXTENSION_LIMIT_LIMITS.requirementChars,
+        ),
     apiVersionRequirement:
       target.info.apiVersionRequirement === null
         ? null
-        : clean(target.info.apiVersionRequirement, 128),
-    compatibilityStatus: clean(target.info.compatibilityStatus, 64),
+        : clean(
+          target.info.apiVersionRequirement,
+          EXTENSION_LIMIT_LIMITS.requirementChars,
+        ),
+    compatibilityStatus: clean(
+      target.info.compatibilityStatus,
+      EXTENSION_LIMIT_LIMITS.compatibilityStatusChars,
+    ),
     isSelf: target.key === requester.key,
     running: true,
     ready: target.ready,
@@ -9967,7 +10061,7 @@ function getAppInfo(entry: RunningExtension): ExtensionAppInfo {
   if (
     typeof version !== "string" ||
     version.trim() === "" ||
-    version.length > 64 ||
+    version.length > EXTENSION_LIMIT_LIMITS.appVersionChars ||
     /[\u0000-\u001f\u007f]/.test(version)
   ) {
     throw new Error("この環境では本体情報を参照できません。");
@@ -9990,7 +10084,7 @@ function getEnabledExtensions(
   args: Record<string, unknown>,
 ): ExtensionEnabledResult {
   requireWorkbenchInfoOperation(entry, "workbench.extensions");
-  let maxResults = MAX_ENABLED_EXTENSIONS_RETURNED;
+  let maxResults: number = MAX_ENABLED_EXTENSIONS_RETURNED;
   if (args.maxResults !== undefined && args.maxResults !== null) {
     if (
       typeof args.maxResults !== "number" ||
@@ -18938,6 +19032,226 @@ function getSettingLimitSelf(
   };
 }
 
+
+/** 💡 拡張制限まわりの規則を公開用に整える。 */
+function asExtensionLimitRuleInfo(
+  rule: ExtensionLimitRuleInfo,
+): ExtensionLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_EXTENSION_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_EXTENSION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 拡張制限まわりの規則の一覧上限を検証する。 */
+function extensionLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_EXTENSION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_EXTENSION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `拡張制限まわりの規則の上限は1〜${MAX_EXTENSION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 拡張制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getExtensionLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionExtensionLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.extensionLimitInfo",
+  );
+  const maxResults = extensionLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: ExtensionLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = EXTENSION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as ExtensionLimitCategoryId)
+    ) {
+      throw new Error(
+        "拡張制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ExtensionLimitCategoryId;
+  }
+  const filtered = EXTENSION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asExtensionLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで拡張制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getExtensionLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.extensionLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_EXTENSION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "拡張制限まわりの規則のIDが不正です。");
+  }
+  const rule = extensionLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asExtensionLimitRuleInfo(rule);
+}
+
+/** 💡 拡張制限まわりの形式と上限を返す。 */
+function getExtensionLimitFormat(
+  entry: RunningExtension,
+): ExtensionExtensionLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.extensionLimitInfo",
+  );
+  return {
+    fields: EXTENSION_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: EXTENSION_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_EXTENSION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_EXTENSION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 拡張制限まわりの規則の件数を分類で集計する。 */
+function getExtensionLimitCounts(
+  entry: RunningExtension,
+): ExtensionExtensionLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.extensionLimitInfo",
+  );
+  const counts: ExtensionExtensionLimitCounts = {
+    total: EXTENSION_LIMIT_RULES.length,
+    byCategory: {
+      catalog: 0, definition: 0, constraint: 0,
+      scope: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of EXTENSION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の拡張情報の参照可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getExtensionLimitSelf(
+  entry: RunningExtension,
+): ExtensionExtensionLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.extensionLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseExtensions: entry.info.capabilities.includes(
+      "workbench.extensions",
+    ),
+    canUseExtensionLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.extensionLimitInfo",
+      ),
+    ruleCount: EXTENSION_LIMIT_LIMITS.ruleCount,
+    categoryCount: EXTENSION_LIMIT_LIMITS.categoryCount,
+    capabilityCatalogCount:
+      EXTENSION_LIMIT_LIMITS.capabilityCatalogCount,
+    scopeCount: EXTENSION_LIMIT_LIMITS.scopeCount,
+    enabledReturned: EXTENSION_LIMIT_LIMITS.enabledReturned,
+    extensionIdChars: EXTENSION_LIMIT_LIMITS.extensionIdChars,
+    textChars: EXTENSION_LIMIT_LIMITS.textChars,
+    nameChars: EXTENSION_LIMIT_LIMITS.nameChars,
+    versionChars: EXTENSION_LIMIT_LIMITS.versionChars,
+    publisherChars: EXTENSION_LIMIT_LIMITS.publisherChars,
+    capabilitiesReturned:
+      EXTENSION_LIMIT_LIMITS.capabilitiesReturned,
+    commandsReturned: EXTENSION_LIMIT_LIMITS.commandsReturned,
+    commandTitleChars:
+      EXTENSION_LIMIT_LIMITS.commandTitleChars,
+    activationEventsReturned:
+      EXTENSION_LIMIT_LIMITS.activationEventsReturned,
+    activationEventChars:
+      EXTENSION_LIMIT_LIMITS.activationEventChars,
+    requirementChars: EXTENSION_LIMIT_LIMITS.requirementChars,
+    compatibilityStatusChars:
+      EXTENSION_LIMIT_LIMITS.compatibilityStatusChars,
+    appVersionChars: EXTENSION_LIMIT_LIMITS.appVersionChars,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      EXTENSION_LIMIT_LIMITS.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow:
+      EXTENSION_LIMIT_LIMITS.operationsPerWindow,
+    operationWindowMs:
+      EXTENSION_LIMIT_LIMITS.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -25705,6 +26019,21 @@ async function handleApiCall(
     }
     case "workbench.getSettingLimitSelf": {
       return getSettingLimitSelf(entry);
+    }
+    case "workbench.getExtensionLimitRules": {
+      return getExtensionLimitRules(entry, args);
+    }
+    case "workbench.getExtensionLimitRule": {
+      return getExtensionLimitRule(entry, args);
+    }
+    case "workbench.getExtensionLimitFormat": {
+      return getExtensionLimitFormat(entry);
+    }
+    case "workbench.getExtensionLimitCounts": {
+      return getExtensionLimitCounts(entry);
+    }
+    case "workbench.getExtensionLimitSelf": {
+      return getExtensionLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

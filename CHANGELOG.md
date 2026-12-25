@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.102.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.94.0`）: `workbench.extensionLimitInfo` 権限に対応する拡張制限の情報の追随APIを追加（#111）。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だった拡張自身・本体・有効な拡張の情報側を新権限・名前空間で補う判断とし、拡張情報の参照（`workbench.extensions`）とは分離した。`touwa.extensionLimitInfo.getAll(options?)` は拡張の拡張制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.extensionLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.extensionLimitInfo.getSelf()` はこの拡張自身の拡張情報の参照可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseExtensions, canUseExtensionLimitInfo, ruleCount, categoryCount, capabilityCatalogCount, scopeCount, enabledReturned, extensionIdChars, textChars, nameChars, versionChars, publisherChars, capabilitiesReturned, commandsReturned, commandTitleChars, activationEventsReturned, activationEventChars, requirementChars, compatibilityStatusChars, appVersionChars, operationCountInWindow, operationRemainingInWindow, operationsPerWindow, operationWindowMs, registeredCommandCount, capabilityCount }` を返す。規則は有効な拡張の一覧・取得と本体情報・公開項目・スコープ・互換要件と互換状態・公開文字列・入れ子・本体版・取得指定の制約・所有ウィンドウと同IDの扱い・操作の頻度と応答の検証・無効化と終了時の片付け・権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、パス・本文・設定値・秘密情報や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは114件
+
+### Changed
+
+- 拡張制限まわりの上限（一覧・定義・制約・範囲・頻度・終了・片付け・分離の規則と分類の件数・スコープの件数・一覧・ID・公開文字列・入れ子・本体版の上限・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/extension-limit-info.ts` へ集約し、拡張情報・ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。拡張情報の参照で使う一覧・ID・公開文字列・入れ子・本体版の上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.102.0`・拡張API `~1.94.0` / `1.94.x` へ追随
+
 ## [1.101.0] - 2026-12-25
 
 ### Added
