@@ -3073,6 +3073,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getKeybindingSnippetLimitSelf", {});
       },
     }),
+    themeIconLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.themeIconLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getThemeIconLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.themeIconLimitInfo");
+        return callApi("workbench.getThemeIconLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.themeIconLimitInfo");
+        return callApi("workbench.getThemeIconLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.themeIconLimitInfo");
+        return callApi("workbench.getThemeIconLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.themeIconLimitInfo");
+        return callApi("workbench.getThemeIconLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

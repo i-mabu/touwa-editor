@@ -186,6 +186,15 @@ import {
   type KeybindingSnippetLimitRuleInfo,
 } from "../../shared/keybinding-snippet-limit-info.ts";
 import {
+  THEME_ICON_LIMIT_CATEGORY_VALUES,
+  THEME_ICON_LIMIT_LIMITS,
+  THEME_ICON_LIMIT_RULES,
+  THEME_ICON_LIMIT_RULE_FIELDS,
+  themeIconLimitRuleForId,
+  type ThemeIconLimitCategoryId,
+  type ThemeIconLimitRuleInfo,
+} from "../../shared/theme-icon-limit-info.ts";
+import {
   WORKBENCH_OPERATION_CATEGORY_VALUES,
   WORKBENCH_OPERATION_LIMITS,
   WORKBENCH_OPERATION_RULES,
@@ -3391,6 +3400,91 @@ export type ExtensionKeybindingSnippetLimitSelfInfo = {
   capabilityCount: number;
 };
 
+
+/** 💡 テーマ・アイコン制限まわりの規則の一覧。 */
+export type ExtensionThemeIconLimitRuleListResult = {
+  rules: ThemeIconLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 テーマ・アイコン制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionThemeIconLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: ThemeIconLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 テーマ・アイコン制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionThemeIconLimitCounts = {
+  total: number;
+  byCategory: Record<ThemeIconLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のテーマ・アイコンの参照可否と件数・
+ * 💡 上限・宣言・登録の件数。テーマ・アイコンの id・表示名・
+ * 💡 色・グリフ・対応付け・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionThemeIconLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseThemeIconInfo: boolean;
+  canUseThemeIconLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canRegisterColorThemes: boolean;
+  canRegisterIconThemes: boolean;
+  colorThemeRegistrationCount: number;
+  colorThemeCount: number;
+  colorThemeRegistrationRemaining: number;
+  colorThemeRemaining: number;
+  iconThemeRegistrationCount: number;
+  iconThemeCount: number;
+  iconThemeRegistrationRemaining: number;
+  iconThemeRemaining: number;
+  iconCount: number;
+  builtinColorThemeCount: number;
+  builtinIconThemeCount: number;
+  builtinColorThemes: number;
+  builtinIconThemes: number;
+  colorSchemeValues: number;
+  monacoBaseValues: number;
+  themeRegistrationsPerExtension: number;
+  themesPerRegistration: number;
+  themesPerExtension: number;
+  themeIdChars: number;
+  themeLabelChars: number;
+  themeColorKeys: number;
+  requiredThemeColorKeys: number;
+  editorColorKeys: number;
+  tokenColorsPerTheme: number;
+  tokenChars: number;
+  fontStyleValues: number;
+  iconThemeRegistrationsPerExtension: number;
+  iconThemesPerRegistration: number;
+  iconThemesPerExtension: number;
+  iconsPerTheme: number;
+  iconIdChars: number;
+  iconLabelChars: number;
+  iconGlyphCodePoints: number;
+  iconAssociations: number;
+  iconExtensionChars: number;
+  iconFileNameChars: number;
+  defaultIconsPerKind: number;
+  resourceFields: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 ワークベンチ操作制限まわりの規則の一覧。 */
 export type ExtensionWorkbenchOperationRuleListResult = {
   rules: WorkbenchOperationRuleInfo[];
@@ -5251,8 +5345,15 @@ const MAX_KEYBINDING_SNIPPET_LIMIT_RULE_ID_CHARS =
   KEYBINDING_SNIPPET_LIMIT_LIMITS.ruleIdChars;
 const MAX_KEYBINDING_SNIPPET_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_KEYBINDING_SNIPPET_RULE_TEXT_CHARS = 512;
-const MAX_THEME_ICON_RULES_RETURNED = 100;
-const MAX_THEME_ICON_RULE_ID_CHARS = 64;
+const MAX_THEME_ICON_RULES_RETURNED =
+  THEME_ICON_LIMIT_LIMITS.rulesReturned;
+const MAX_THEME_ICON_RULE_ID_CHARS =
+  THEME_ICON_LIMIT_LIMITS.ruleIdChars;
+const MAX_THEME_ICON_LIMIT_RULES_RETURNED =
+  THEME_ICON_LIMIT_LIMITS.rulesReturned;
+const MAX_THEME_ICON_LIMIT_RULE_ID_CHARS =
+  THEME_ICON_LIMIT_LIMITS.ruleIdChars;
+const MAX_THEME_ICON_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_THEME_ICON_RULE_TEXT_CHARS = 512;
 const MAX_EDITOR_OPERATION_RULES_RETURNED = 100;
 const MAX_EDITOR_OPERATION_RULE_ID_CHARS = 64;
@@ -16787,6 +16888,269 @@ function getKeybindingSnippetLimitSelf(
   };
 }
 
+
+/** 💡 テーマ・アイコン制限まわりの規則を公開用に整える。 */
+function asThemeIconLimitRuleInfo(
+  rule: ThemeIconLimitRuleInfo,
+): ThemeIconLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_THEME_ICON_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_THEME_ICON_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 テーマ・アイコン制限まわりの規則の一覧上限を検証する。 */
+function themeIconLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_THEME_ICON_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_THEME_ICON_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `テーマ・アイコン制限まわりの規則の上限は1〜${MAX_THEME_ICON_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 テーマ・アイコン制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getThemeIconLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionThemeIconLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.themeIconLimitInfo",
+  );
+  const maxResults = themeIconLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: ThemeIconLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = THEME_ICON_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as ThemeIconLimitCategoryId)
+    ) {
+      throw new Error(
+        "テーマ・アイコン制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as ThemeIconLimitCategoryId;
+  }
+  const filtered = THEME_ICON_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asThemeIconLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでテーマ・アイコン制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getThemeIconLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ThemeIconLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.themeIconLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_THEME_ICON_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "テーマ・アイコン制限まわりの規則のIDが不正です。");
+  }
+  const rule = themeIconLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asThemeIconLimitRuleInfo(rule);
+}
+
+/** 💡 テーマ・アイコン制限まわりの形式と上限を返す。 */
+function getThemeIconLimitFormat(
+  entry: RunningExtension,
+): ExtensionThemeIconLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.themeIconLimitInfo",
+  );
+  return {
+    fields: THEME_ICON_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: THEME_ICON_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_THEME_ICON_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_THEME_ICON_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 テーマ・アイコン制限まわりの規則の件数を分類で集計する。 */
+function getThemeIconLimitCounts(
+  entry: RunningExtension,
+): ExtensionThemeIconLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.themeIconLimitInfo",
+  );
+  const counts: ExtensionThemeIconLimitCounts = {
+    total: THEME_ICON_LIMIT_RULES.length,
+    byCategory: {
+      theme: 0, icon: 0, registration: 0,
+      conflict: 0, lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of THEME_ICON_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のテーマ・アイコンの参照可否と件数・
+ * 💡 上限・宣言・登録の件数を返す。テーマ・アイコンの id・
+ * 💡 表示名・色・グリフ・対応付け・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getThemeIconLimitSelf(
+  entry: RunningExtension,
+): ExtensionThemeIconLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.themeIconLimitInfo",
+  );
+  const colorThemeCount = [...entry.colorThemeRegistrations.values()]
+    .reduce((sum, registration) => sum + registration.themes.length, 0);
+  const iconThemeCount = [...entry.iconThemeRegistrations.values()]
+    .reduce((sum, registration) => sum + registration.themes.length, 0);
+  const iconCount = [...entry.iconThemeRegistrations.values()].reduce(
+    (sum, registration) =>
+      sum + registration.themes.reduce(
+        (inner, theme) => inner + theme.icons.length, 0), 0);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseThemeIconInfo: entry.info.capabilities.includes(
+      "workbench.themeIconInfo",
+    ),
+    canUseThemeIconLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.themeIconLimitInfo",
+      ),
+    ruleCount: THEME_ICON_LIMIT_LIMITS.ruleCount,
+    categoryCount: THEME_ICON_LIMIT_LIMITS.categoryCount,
+    canRegisterColorThemes:
+      entry.info.capabilities.includes("themes"),
+    canRegisterIconThemes:
+      entry.info.capabilities.includes("icons"),
+    colorThemeRegistrationCount: entry.colorThemeRegistrations.size,
+    colorThemeCount,
+    colorThemeRegistrationRemaining: Math.max(
+      0,
+      THEME_ICON_LIMIT_LIMITS.themeRegistrationsPerExtension -
+        entry.colorThemeRegistrations.size,
+    ),
+    colorThemeRemaining: Math.max(
+      0,
+      THEME_ICON_LIMIT_LIMITS.themesPerExtension - colorThemeCount,
+    ),
+    iconThemeRegistrationCount: entry.iconThemeRegistrations.size,
+    iconThemeCount,
+    iconThemeRegistrationRemaining: Math.max(
+      0,
+      THEME_ICON_LIMIT_LIMITS.iconThemeRegistrationsPerExtension -
+        entry.iconThemeRegistrations.size,
+    ),
+    iconThemeRemaining: Math.max(
+      0,
+      THEME_ICON_LIMIT_LIMITS.iconThemesPerExtension - iconThemeCount,
+    ),
+    iconCount,
+    builtinColorThemeCount:
+      THEME_ICON_LIMIT_LIMITS.builtinColorThemes,
+    builtinIconThemeCount:
+      THEME_ICON_LIMIT_LIMITS.builtinIconThemes,
+    builtinColorThemes: THEME_ICON_LIMIT_LIMITS.builtinColorThemes,
+    builtinIconThemes: THEME_ICON_LIMIT_LIMITS.builtinIconThemes,
+    colorSchemeValues: THEME_ICON_LIMIT_LIMITS.colorSchemeValues,
+    monacoBaseValues: THEME_ICON_LIMIT_LIMITS.monacoBaseValues,
+    themeRegistrationsPerExtension:
+      THEME_ICON_LIMIT_LIMITS.themeRegistrationsPerExtension,
+    themesPerRegistration:
+      THEME_ICON_LIMIT_LIMITS.themesPerRegistration,
+    themesPerExtension: THEME_ICON_LIMIT_LIMITS.themesPerExtension,
+    themeIdChars: THEME_ICON_LIMIT_LIMITS.themeIdChars,
+    themeLabelChars: THEME_ICON_LIMIT_LIMITS.themeLabelChars,
+    themeColorKeys: THEME_ICON_LIMIT_LIMITS.themeColorKeys,
+    requiredThemeColorKeys:
+      THEME_ICON_LIMIT_LIMITS.requiredThemeColorKeys,
+    editorColorKeys: THEME_ICON_LIMIT_LIMITS.editorColorKeys,
+    tokenColorsPerTheme:
+      THEME_ICON_LIMIT_LIMITS.tokenColorsPerTheme,
+    tokenChars: THEME_ICON_LIMIT_LIMITS.tokenChars,
+    fontStyleValues: THEME_ICON_LIMIT_LIMITS.fontStyleValues,
+    iconThemeRegistrationsPerExtension:
+      THEME_ICON_LIMIT_LIMITS.iconThemeRegistrationsPerExtension,
+    iconThemesPerRegistration:
+      THEME_ICON_LIMIT_LIMITS.iconThemesPerRegistration,
+    iconThemesPerExtension:
+      THEME_ICON_LIMIT_LIMITS.iconThemesPerExtension,
+    iconsPerTheme: THEME_ICON_LIMIT_LIMITS.iconsPerTheme,
+    iconIdChars: THEME_ICON_LIMIT_LIMITS.iconIdChars,
+    iconLabelChars: THEME_ICON_LIMIT_LIMITS.iconLabelChars,
+    iconGlyphCodePoints:
+      THEME_ICON_LIMIT_LIMITS.iconGlyphCodePoints,
+    iconAssociations: THEME_ICON_LIMIT_LIMITS.iconAssociations,
+    iconExtensionChars: THEME_ICON_LIMIT_LIMITS.iconExtensionChars,
+    iconFileNameChars: THEME_ICON_LIMIT_LIMITS.iconFileNameChars,
+    defaultIconsPerKind:
+      THEME_ICON_LIMIT_LIMITS.defaultIconsPerKind,
+    resourceFields: THEME_ICON_LIMIT_LIMITS.resourceFields,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 ワークベンチ操作制限まわりの規則を公開用に整える。 */
 function asWorkbenchOperationRuleInfo(
   rule: WorkbenchOperationRuleInfo,
@@ -23620,6 +23984,21 @@ async function handleApiCall(
     }
     case "workbench.getKeybindingSnippetLimitSelf": {
       return getKeybindingSnippetLimitSelf(entry);
+    }
+    case "workbench.getThemeIconLimitRules": {
+      return getThemeIconLimitRules(entry, args);
+    }
+    case "workbench.getThemeIconLimitRule": {
+      return getThemeIconLimitRule(entry, args);
+    }
+    case "workbench.getThemeIconLimitFormat": {
+      return getThemeIconLimitFormat(entry);
+    }
+    case "workbench.getThemeIconLimitCounts": {
+      return getThemeIconLimitCounts(entry);
+    }
+    case "workbench.getThemeIconLimitSelf": {
+      return getThemeIconLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

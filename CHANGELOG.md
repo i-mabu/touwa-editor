@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.95.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.88.0`）: `workbench.themeIconLimitInfo` 権限に対応するテーマ・アイコン制限の情報の追随APIを追加。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だったテーマ・アイコン側を新権限・名前空間で補う判断とし、テーマ・アイコンの情報（`workbench.themeIconInfo`）とは分離した。`touwa.themeIconLimitInfo.getAll(options?)` は拡張のテーマ・アイコン制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.themeIconLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.themeIconLimitInfo.getSelf()` はこの拡張自身のテーマ・アイコンの参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseThemeIconInfo, canUseThemeIconLimitInfo, ruleCount, categoryCount, canRegisterColorThemes, canRegisterIconThemes, colorThemeRegistrationCount, colorThemeCount, colorThemeRegistrationRemaining, colorThemeRemaining, iconThemeRegistrationCount, iconThemeCount, iconThemeRegistrationRemaining, iconThemeRemaining, iconCount, builtinColorThemeCount, builtinIconThemeCount, builtinColorThemes, builtinIconThemes, colorSchemeValues, monacoBaseValues, themeRegistrationsPerExtension, themesPerRegistration, themesPerExtension, themeIdChars, themeLabelChars, themeColorKeys, requiredThemeColorKeys, editorColorKeys, tokenColorsPerTheme, tokenChars, fontStyleValues, iconThemeRegistrationsPerExtension, iconThemesPerRegistration, iconThemesPerExtension, iconsPerTheme, iconIdChars, iconLabelChars, iconGlyphCodePoints, iconAssociations, iconExtensionChars, iconFileNameChars, defaultIconsPerKind, resourceFields, registeredCommandCount, capabilityCount }` を返す。規則はテーマの id と label・配色の向きと土台・画面色・エディタ色・トークン色の上限、アイコンテーマとアイコンの id と label・グリフと色・対応付け・既定アイコンとフォルダーの上限、登録件数の上限・登録の破棄と所有、名前空間化・同じ拡張内での重なり、無効化・終了時の片付け、権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、テーマ・アイコンの id・表示名・色・グリフ・対応付けや他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは108件
+
+### Changed
+
+- テーマ・アイコン制限まわりの上限（テーマ・アイコン・登録・競合・終了・片付け・分離の規則と分類の件数・組み込みテーマの件数・登録回数と登録件数と合計件数・id と label と token と拡張子とファイル名の文字数・許可キーと必須キーとトークン色とアイコンと対応付けの件数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/theme-icon-limit-info.ts` へ集約し、テーマ・アイコン・ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。テーマ・アイコンの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.95.0`・拡張API `~1.88.0` / `1.88.x` へ追随
+
 ## [1.94.0] - 2026-12-25
 
 ### Added

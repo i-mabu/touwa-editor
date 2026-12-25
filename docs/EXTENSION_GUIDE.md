@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.87.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.88.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -149,6 +149,7 @@ extensions/
 - `workbench.searchReplaceLimitInfo` 権限（拡張API 1.85.0）では `await touwa.searchReplaceLimitInfo.getAll()` で拡張の検索・置換制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.searchReplaceLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限・宣言・登録の件数を参照できます。検索語・置換文字列・ファイルパス・他の拡張の状態は返らず、上限の変更もできません
 - `workbench.commandLimitInfo` 権限（拡張API 1.86.0）では `await touwa.commandLimitInfo.getAll()` で拡張のコマンド制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.commandLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限・宣言・登録の件数を参照できます。コマンド名・表示名・引数・他の拡張の状態は返らず、上限の変更もできません
 - `workbench.keybindingSnippetLimitInfo` 権限（拡張API 1.87.0）では `await touwa.keybindingSnippetLimitInfo.getAll()` で拡張のキーバインド・スニペット制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.keybindingSnippetLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限・宣言・登録の件数を参照できます。キー・コマンドID・引数の値・prefix・本文・他の拡張の状態は返らず、上限の変更もできません
+- `workbench.themeIconLimitInfo` 権限（拡張API 1.88.0）では `await touwa.themeIconLimitInfo.getAll()` で拡張のテーマ・アイコン制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.themeIconLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限・宣言・登録の件数を参照できます。テーマ・アイコンの id・表示名・色・グリフ・対応付け・他の拡張の状態は返らず、上限の変更もできません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

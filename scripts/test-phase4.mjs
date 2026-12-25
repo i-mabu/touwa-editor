@@ -270,7 +270,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.87.0");
+  assert.equal(EXTENSION_API_VERSION, "1.88.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -381,6 +381,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.searchReplaceLimitInfo",
       "workbench.commandLimitInfo",
       "workbench.keybindingSnippetLimitInfo",
+      "workbench.themeIconLimitInfo",
     ],
   );
   assert.deepEqual(
@@ -899,6 +900,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.keybindingSnippetLimitInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.88.0",
+    ).map((capability) => capability.id),
+    ["workbench.themeIconLimitInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -933,7 +940,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.87.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.88.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5984,9 +5991,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.87.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.88.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.keybindingSnippetLimitInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.themeIconLimitInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7526,7 +7533,7 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 107);
+    assert.equal(all.total, 108);
     assert.equal(all.truncated, true);
     assert.equal(all.permissions.length, 100);
     assert.equal(all.permissions[0].id, "commands");
@@ -7537,7 +7544,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(all.permissions.at(-1).since, "1.80.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 79);
+    assert.equal(workbench.total, 80);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7565,10 +7572,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 107);
+    assert.equal(counts.total, 108);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 79,
+      storage: 2, editor: 3, workbench: 80,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7629,6 +7636,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.85.0"], 1);
     assert.equal(counts.bySince["1.86.0"], 1);
     assert.equal(counts.bySince["1.87.0"], 1);
+    assert.equal(counts.bySince["1.88.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7899,7 +7907,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.87.0",
+      extensionApiVersion: "1.88.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -12357,7 +12365,7 @@ test("permission limit info is read only and sanitized", async () => {
     assert.equal(self.hasWorkspace, true);
     assert.equal(self.canUsePermissionInfo, true);
     assert.equal(self.canUsePermissionLimitInfo, true);
-    assert.equal(self.catalogCount, 107);
+    assert.equal(self.catalogCount, 108);
     assert.equal(self.categoryCount, 7);
     assert.equal(self.namespaceCount, 24);
     assert.equal(self.workbenchDeclaredCount, 2);
@@ -16845,5 +16853,253 @@ test("keybinding snippet limit info is capability gated separately from other pe
     await assert.rejects(invokeExtensionCommand("user", "nokslinfo-ext", "nokslinfo.self"), /workbench\.keybindingSnippetLimitInfo/);
   } finally {
     stopExtension("user", "nokslinfo-ext");
+  }
+});
+
+
+// 🎨 テーマ・アイコン制限の情報の追随（拡張API 1.88.0）。
+// 🎨 規則とこの拡張自身の参照可否・件数・上限・宣言・登録の
+// 🎨 件数の参照のみで、テーマ・アイコンの id・表示名・色・
+// 🎨 グリフ・対応付け・他の拡張の状態は返さず、上限の変更も
+// 🎨 できないこと。
+test("theme icon limit info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "tilinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.88.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "tilinfo.all", title: "All" },
+        { command: "tilinfo.registration", title: "Registration" },
+        { command: "tilinfo.one", title: "One" },
+        { command: "tilinfo.unknown", title: "Unknown" },
+        { command: "tilinfo.format", title: "Format" },
+        { command: "tilinfo.counts", title: "Counts" },
+        { command: "tilinfo.self", title: "Self" },
+        { command: "tilinfo.badLimit", title: "Bad Limit" },
+        { command: "tilinfo.badCategory", title: "Bad Category" },
+        { command: "tilinfo.badId", title: "Bad Id" },
+      ],
+    },
+    capabilities: [
+      "commands", "themes", "icons",
+      "workbench.themeIconInfo",
+      "workbench.themeIconLimitInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      await touwa.window.registerColorThemes([
+        {
+          id: "secret-theme",
+          label: "Secret Theme",
+          colorScheme: "dark",
+          colors: {
+            background: "#101820", text: "#e8f0f8", accent: "#4cc",
+            editorBackground: "#0d141c", editorForeground: "#e8f0f8",
+          },
+        },
+        {
+          id: "second-theme",
+          label: "Second Theme",
+          colorScheme: "light",
+          colors: {
+            background: "#ffffff", text: "#111111", accent: "#06c",
+            editorBackground: "#ffffff", editorForeground: "#111111",
+          },
+        },
+      ]);
+      await touwa.window.registerFileIconThemes([
+        {
+          id: "secret-icons",
+          label: "Secret Icons",
+          icons: [
+            { id: "typescript", glyph: "TS", color: "#3178c6", extensions: [".ts"] },
+            { id: "folder", glyph: "DIR", folder: true, defaultFolder: true },
+            { id: "file", glyph: "·", defaultFile: true },
+          ],
+        },
+      ]);
+      touwa.commands.registerCommand("tilinfo.all", async () => touwa.themeIconLimitInfo.getAll());
+      touwa.commands.registerCommand("tilinfo.registration", async () => touwa.themeIconLimitInfo.getAll({ category: "registration", maxResults: 1 }));
+      touwa.commands.registerCommand("tilinfo.one", async () => touwa.themeIconLimitInfo.get("registration.counts"));
+      touwa.commands.registerCommand("tilinfo.unknown", async () => touwa.themeIconLimitInfo.get("registration.unknown"));
+      touwa.commands.registerCommand("tilinfo.format", async () => touwa.themeIconLimitInfo.getFormat());
+      touwa.commands.registerCommand("tilinfo.counts", async () => touwa.themeIconLimitInfo.getCounts());
+      touwa.commands.registerCommand("tilinfo.self", async () => touwa.themeIconLimitInfo.getSelf());
+      touwa.commands.registerCommand("tilinfo.badLimit", async () => touwa.themeIconLimitInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("tilinfo.badCategory", async () => touwa.themeIconLimitInfo.getAll({ category: "view" }));
+      touwa.commands.registerCommand("tilinfo.badId", async () => touwa.themeIconLimitInfo.get(""));
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.95.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 240,
+    onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "theme.idLabel");
+    assert.equal(all.rules.at(-1).id, "access.isolation");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const registration = await invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.registration");
+    assert.equal(registration.total, 2);
+    assert.equal(registration.rules.length, 1);
+    assert.equal(registration.truncated, true);
+    const one = await invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.one");
+    assert.equal(one.category, "registration");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["themeRegistrationsPerExtension", 4],
+      ["themesPerRegistration", 20],
+      ["themesPerExtension", 50],
+      ["iconThemeRegistrationsPerExtension", 4],
+      ["iconThemesPerRegistration", 20],
+      ["iconThemesPerExtension", 50],
+      ["registrationRuleCount", 2],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "theme", "icon", "registration", "conflict",
+      "lifecycle", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      theme: 5, icon: 4, registration: 2,
+      conflict: 2, lifecycle: 1, access: 2,
+    });
+    assert.equal(counts.totalLimits, 41);
+    assert.equal(counts.totalExamples, 3);
+    const self = await invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.self");
+    assert.deepEqual(Object.keys(self), [
+      "scope", "ready", "running", "hasWorkspace",
+      "canUseThemeIconInfo", "canUseThemeIconLimitInfo",
+      "ruleCount", "categoryCount",
+      "canRegisterColorThemes", "canRegisterIconThemes",
+      "colorThemeRegistrationCount", "colorThemeCount",
+      "colorThemeRegistrationRemaining", "colorThemeRemaining",
+      "iconThemeRegistrationCount", "iconThemeCount",
+      "iconThemeRegistrationRemaining", "iconThemeRemaining",
+      "iconCount", "builtinColorThemeCount", "builtinIconThemeCount",
+      "builtinColorThemes", "builtinIconThemes",
+      "colorSchemeValues", "monacoBaseValues",
+      "themeRegistrationsPerExtension", "themesPerRegistration",
+      "themesPerExtension", "themeIdChars", "themeLabelChars",
+      "themeColorKeys", "requiredThemeColorKeys", "editorColorKeys",
+      "tokenColorsPerTheme", "tokenChars", "fontStyleValues",
+      "iconThemeRegistrationsPerExtension", "iconThemesPerRegistration",
+      "iconThemesPerExtension", "iconsPerTheme", "iconIdChars",
+      "iconLabelChars", "iconGlyphCodePoints", "iconAssociations",
+      "iconExtensionChars", "iconFileNameChars", "defaultIconsPerKind",
+      "resourceFields", "registeredCommandCount", "capabilityCount",
+    ]);
+    assert.equal(self.scope, "user");
+    assert.equal(self.ready, true);
+    assert.equal(self.running, true);
+    assert.equal(self.hasWorkspace, true);
+    assert.equal(self.canUseThemeIconInfo, true);
+    assert.equal(self.canUseThemeIconLimitInfo, true);
+    assert.equal(self.ruleCount, 16);
+    assert.equal(self.categoryCount, 6);
+    assert.equal(self.canRegisterColorThemes, true);
+    assert.equal(self.canRegisterIconThemes, true);
+    assert.equal(self.colorThemeRegistrationCount, 1);
+    assert.equal(self.colorThemeCount, 2);
+    assert.equal(self.colorThemeRegistrationRemaining, 3);
+    assert.equal(self.colorThemeRemaining, 48);
+    assert.equal(self.iconThemeRegistrationCount, 1);
+    assert.equal(self.iconThemeCount, 1);
+    assert.equal(self.iconThemeRegistrationRemaining, 3);
+    assert.equal(self.iconThemeRemaining, 49);
+    assert.equal(self.iconCount, 3);
+    assert.equal(self.builtinColorThemeCount, 3);
+    assert.equal(self.builtinIconThemeCount, 1);
+    assert.equal(self.builtinColorThemes, 3);
+    assert.equal(self.builtinIconThemes, 1);
+    assert.equal(self.colorSchemeValues, 2);
+    assert.equal(self.monacoBaseValues, 3);
+    assert.equal(self.themeRegistrationsPerExtension, 4);
+    assert.equal(self.themesPerRegistration, 20);
+    assert.equal(self.themesPerExtension, 50);
+    assert.equal(self.themeIdChars, 64);
+    assert.equal(self.themeLabelChars, 64);
+    assert.equal(self.themeColorKeys, 34);
+    assert.equal(self.requiredThemeColorKeys, 5);
+    assert.equal(self.editorColorKeys, 20);
+    assert.equal(self.tokenColorsPerTheme, 100);
+    assert.equal(self.tokenChars, 128);
+    assert.equal(self.fontStyleValues, 4);
+    assert.equal(self.iconThemeRegistrationsPerExtension, 4);
+    assert.equal(self.iconThemesPerRegistration, 20);
+    assert.equal(self.iconThemesPerExtension, 50);
+    assert.equal(self.iconsPerTheme, 200);
+    assert.equal(self.iconIdChars, 64);
+    assert.equal(self.iconLabelChars, 64);
+    assert.equal(self.iconGlyphCodePoints, 8);
+    assert.equal(self.iconAssociations, 50);
+    assert.equal(self.iconExtensionChars, 64);
+    assert.equal(self.iconFileNameChars, 128);
+    assert.equal(self.defaultIconsPerKind, 1);
+    assert.equal(self.resourceFields, 12);
+    assert.equal(self.registeredCommandCount, 10);
+    assert.equal(self.capabilityCount, 5);
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    assert.equal(JSON.stringify(all).includes("secret"), false);
+    assert.equal(JSON.stringify(self).includes("secret"), false);
+    assert.equal(JSON.stringify(self).includes("#101820"), false);
+    await assert.rejects(invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "tilinfo-ext", "tilinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "tilinfo-ext");
+  }
+});
+
+test("theme icon limit info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "notilinfo-ext", version: "1.0.0", apiVersion: "^1.88.0", main: "main.js",
+    contributes: { commands: [
+      { command: "notilinfo.all", title: "All" },
+      { command: "notilinfo.self", title: "Self" },
+    ] },
+    capabilities: [
+      "commands", "themes", "icons",
+      "workbench.themeIconInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("notilinfo.all", async () => touwa.themeIconLimitInfo.getAll());
+      touwa.commands.registerCommand("notilinfo.self", async () => touwa.themeIconLimitInfo.getSelf());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.95.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 241,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "notilinfo-ext", "notilinfo.all"), /workbench\.themeIconLimitInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "notilinfo-ext", "notilinfo.self"), /workbench\.themeIconLimitInfo/);
+  } finally {
+    stopExtension("user", "notilinfo-ext");
   }
 });
