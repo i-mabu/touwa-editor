@@ -23,13 +23,36 @@ function check(condition, message) {
 for (const rel of [
   "out/main/main.js",
   "out/main/extension-host.js",
-  "out/preload/preload.mjs",
+  "out/preload/preload.cjs",
   "out/renderer/index.html",
 ]) {
   const target = path.join(root, rel);
   check(
     existsSync(target) && statSync(target).size > 0,
     `${rel} exists and is not empty`,
+  );
+}
+
+// 🛡️ sandbox有効時のpreloadはESM importを使えない。成果物が
+// 💡 CommonJS（require）であることを中身でも確認する。
+const preloadOut = path.join(root, "out/preload/preload.cjs");
+if (existsSync(preloadOut)) {
+  const preloadText = readFileSync(preloadOut, "utf8");
+  check(
+    !/^\s*import\s/m.test(preloadText),
+    "preload.cjs contains no ESM import (sandbox cannot load it)",
+  );
+  check(
+    preloadText.includes('require("electron")') ||
+      preloadText.includes("require('electron')"),
+    "preload.cjs loads electron via require",
+  );
+}
+const mainOut = path.join(root, "out/main/main.js");
+if (existsSync(mainOut)) {
+  check(
+    readFileSync(mainOut, "utf8").includes("preload.cjs"),
+    "built main.js references preload.cjs",
   );
 }
 

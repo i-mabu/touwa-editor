@@ -18,7 +18,13 @@ export default defineConfig({
   },
   preload: {
     build: {
-      rollupOptions: { input: "src/preload/preload.ts" },
+      rollupOptions: {
+        input: "src/preload/preload.ts",
+        // 🛡️ sandbox有効時のpreloadはESM importを使えないため、
+        // 💡 必ずCommonJS（.cjs）で出力する。ESMのままだと実機で
+        // 💡 preloadが読み込めず window.touwa が無くなり真っ黒になる。
+        output: { format: "cjs", entryFileNames: "[name].cjs" },
+      },
     },
   },
   renderer: {

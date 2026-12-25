@@ -48,6 +48,17 @@ check(
 
 const config = readFileSync(path.join(root, "electron.vite.config.ts"), "utf8");
 check(config.includes("node-pty"), "electron-vite keeps node-pty external");
+// 🛡️ sandbox有効時のpreloadはESM importを使えないため、出力は
+// 💡 CommonJS（.cjs）でなければならない（真っ黒画面の再発防止）。
+check(
+  config.includes('format: "cjs"') && config.includes("[name].cjs"),
+  "electron-vite builds the preload as CommonJS (.cjs) for the sandbox",
+);
+const mainSource = readFileSync(path.join(root, "src/main/main.ts"), "utf8");
+check(
+  mainSource.includes("preload.cjs") && !mainSource.includes("preload.mjs"),
+  "main.ts loads the CommonJS preload",
+);
 
 if (failures > 0) {
   console.error(`${failures} electron check(s) failed`);

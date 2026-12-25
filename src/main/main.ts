@@ -24,7 +24,8 @@ function createWindow(): void {
     minHeight: 600,
     backgroundColor: "#10141c",
     webPreferences: {
-      preload: path.join(dirname, "../preload/preload.mjs"),
+      // 🛡️ sandbox有効時のpreloadはCommonJSのみ読み込める。
+      preload: path.join(dirname, "../preload/preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -51,6 +52,20 @@ function createWindow(): void {
   window.webContents.session.setPermissionRequestHandler(
     (_webContents, _permission, callback) => {
       callback(false);
+    },
+  );
+
+  // 🚨 起動失敗を無言の真っ黒画面にしないため、preloadと読み込みの
+  // 💡 失敗を必ずログへ残す（画面側でもエラー表示を出す）。
+  window.webContents.on("preload-error", (_event, preloadPath, error) => {
+    console.error(`Failed to load preload script: ${preloadPath}`, error);
+  });
+  window.webContents.on(
+    "did-fail-load",
+    (_event, errorCode, errorDescription, validatedURL) => {
+      console.error(
+        `Failed to load renderer: ${validatedURL} (${errorCode} ${errorDescription})`,
+      );
     },
   );
 
