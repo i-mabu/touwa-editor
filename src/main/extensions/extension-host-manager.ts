@@ -204,6 +204,15 @@ import {
   type DisplayLimitRuleInfo,
 } from "../../shared/display-limit-info.ts";
 import {
+  EDITOR_OPERATION_LIMIT_CATEGORY_VALUES,
+  EDITOR_OPERATION_LIMIT_LIMITS,
+  EDITOR_OPERATION_LIMIT_RULES,
+  EDITOR_OPERATION_LIMIT_RULE_FIELDS,
+  editorOperationLimitRuleForId,
+  type EditorOperationLimitCategoryId,
+  type EditorOperationLimitRuleInfo,
+} from "../../shared/editor-operation-limit-info.ts";
+import {
   WORKBENCH_OPERATION_CATEGORY_VALUES,
   WORKBENCH_OPERATION_LIMITS,
   WORKBENCH_OPERATION_RULES,
@@ -3604,6 +3613,65 @@ export type ExtensionDisplayLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 エディタ操作制限まわりの規則の一覧。 */
+export type ExtensionEditorOperationLimitRuleListResult = {
+  rules: EditorOperationLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 エディタ操作制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionEditorOperationLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: EditorOperationLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 エディタ操作制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionEditorOperationLimitCounts = {
+  total: number;
+  byCategory: Record<EditorOperationLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のエディタ操作の参照可否と件数・上限。
+ * 💡 相対パス・本文・選択内容・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionEditorOperationLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseEditorOperationInfo: boolean;
+  canUseEditorOperationLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  editorOperationInfoRuleCount: number;
+  canUseEditor: boolean;
+  canUseTabs: boolean;
+  pendingRequestCount: number;
+  pendingRequestRemaining: number;
+  editorOperationCount: number;
+  textChars: number;
+  maxPosition: number;
+  pathChars: number;
+  languageIdChars: number;
+  pendingRequestsPerExtension: number;
+  requestsPerWindow: number;
+  requestWindowMs: number;
+  requestTimeoutMs: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 ワークベンチ操作制限まわりの規則の一覧。 */
 export type ExtensionWorkbenchOperationRuleListResult = {
   rules: WorkbenchOperationRuleInfo[];
@@ -5293,6 +5361,11 @@ const MAX_DISPLAY_LIMIT_RULES_RETURNED =
 const MAX_DISPLAY_LIMIT_RULE_ID_CHARS =
   DISPLAY_LIMIT_LIMITS.ruleIdChars;
 const MAX_DISPLAY_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_EDITOR_OPERATION_LIMIT_RULES_RETURNED =
+  EDITOR_OPERATION_LIMIT_LIMITS.rulesReturned;
+const MAX_EDITOR_OPERATION_LIMIT_RULE_ID_CHARS =
+  EDITOR_OPERATION_LIMIT_LIMITS.ruleIdChars;
+const MAX_EDITOR_OPERATION_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_EDITOR_TAB_OPERATIONS_RETURNED = 100;
 const MAX_EDITOR_TAB_OPERATION_ID_CHARS = 64;
 const MAX_EDITOR_TAB_TEXT_CHARS = 512;
@@ -5481,8 +5554,10 @@ const MAX_THEME_ICON_LIMIT_RULE_ID_CHARS =
   THEME_ICON_LIMIT_LIMITS.ruleIdChars;
 const MAX_THEME_ICON_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_THEME_ICON_RULE_TEXT_CHARS = 512;
-const MAX_EDITOR_OPERATION_RULES_RETURNED = 100;
-const MAX_EDITOR_OPERATION_RULE_ID_CHARS = 64;
+const MAX_EDITOR_OPERATION_RULES_RETURNED =
+  EDITOR_OPERATION_LIMIT_LIMITS.rulesReturned;
+const MAX_EDITOR_OPERATION_RULE_ID_CHARS =
+  EDITOR_OPERATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_EDITOR_OPERATION_RULE_TEXT_CHARS = 512;
 const MAX_TAB_WORKSPACE_LIMIT_RULES_RETURNED =
   TAB_WORKSPACE_LIMIT_LIMITS.rulesReturned;
@@ -17592,6 +17667,222 @@ function getDisplayLimitSelf(
   };
 }
 
+/** 💡 エディタ操作制限まわりの規則を公開用に整える。 */
+function asEditorOperationLimitRuleInfo(
+  rule: EditorOperationLimitRuleInfo,
+): EditorOperationLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_EDITOR_OPERATION_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_EDITOR_OPERATION_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 エディタ操作制限まわりの規則の一覧上限を検証する。 */
+function editorOperationLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_EDITOR_OPERATION_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_EDITOR_OPERATION_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `エディタ操作制限まわりの規則の上限は1〜${MAX_EDITOR_OPERATION_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 エディタ操作制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getEditorOperationLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionEditorOperationLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorOperationLimitInfo",
+  );
+  const maxResults = editorOperationLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: EditorOperationLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = EDITOR_OPERATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as EditorOperationLimitCategoryId)
+    ) {
+      throw new Error(
+        "エディタ操作制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as EditorOperationLimitCategoryId;
+  }
+  const filtered = EDITOR_OPERATION_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asEditorOperationLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでエディタ操作制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getEditorOperationLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): EditorOperationLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorOperationLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_EDITOR_OPERATION_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "エディタ操作制限まわりの規則のIDが不正です。");
+  }
+  const rule = editorOperationLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asEditorOperationLimitRuleInfo(rule);
+}
+
+/** 💡 エディタ操作制限まわりの形式と上限を返す。 */
+function getEditorOperationLimitFormat(
+  entry: RunningExtension,
+): ExtensionEditorOperationLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorOperationLimitInfo",
+  );
+  return {
+    fields: EDITOR_OPERATION_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: EDITOR_OPERATION_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_EDITOR_OPERATION_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_EDITOR_OPERATION_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 エディタ操作制限まわりの規則の件数を分類で集計する。 */
+function getEditorOperationLimitCounts(
+  entry: RunningExtension,
+): ExtensionEditorOperationLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorOperationLimitInfo",
+  );
+  const counts: ExtensionEditorOperationLimitCounts = {
+    total: EDITOR_OPERATION_LIMIT_RULES.length,
+    byCategory: {
+      target: 0, read: 0, edit: 0,
+      selection: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of EDITOR_OPERATION_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のエディタ操作の参照可否と件数・上限を返す。
+ * 💡 相対パス・本文・選択内容・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getEditorOperationLimitSelf(
+  entry: RunningExtension,
+): ExtensionEditorOperationLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.editorOperationLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseEditorOperationInfo: entry.info.capabilities.includes(
+      "workbench.editorOperationInfo",
+    ),
+    canUseEditorOperationLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.editorOperationLimitInfo",
+      ),
+    ruleCount: EDITOR_OPERATION_LIMIT_LIMITS.ruleCount,
+    categoryCount: EDITOR_OPERATION_LIMIT_LIMITS.categoryCount,
+    editorOperationInfoRuleCount:
+      EDITOR_OPERATION_LIMIT_LIMITS.editorOperationInfoRuleCount,
+    canUseEditor: entry.info.capabilities.includes("editor"),
+    canUseTabs: entry.info.capabilities.includes("tabs"),
+    pendingRequestCount: entry.pendingEditorRequests.size,
+    pendingRequestRemaining: remaining(
+      EDITOR_OPERATION_LIMIT_LIMITS.pendingRequestsPerExtension,
+      entry.pendingEditorRequests.size,
+    ),
+    editorOperationCount:
+      EDITOR_OPERATION_LIMIT_LIMITS.editorOperations,
+    textChars: EDITOR_OPERATION_LIMIT_LIMITS.textChars,
+    maxPosition: EDITOR_OPERATION_LIMIT_LIMITS.maxPosition,
+    pathChars: EDITOR_OPERATION_LIMIT_LIMITS.pathChars,
+    languageIdChars:
+      EDITOR_OPERATION_LIMIT_LIMITS.languageIdChars,
+    pendingRequestsPerExtension:
+      EDITOR_OPERATION_LIMIT_LIMITS.pendingRequestsPerExtension,
+    requestsPerWindow:
+      EDITOR_OPERATION_LIMIT_LIMITS.requestsPerWindow,
+    requestWindowMs:
+      EDITOR_OPERATION_LIMIT_LIMITS.requestWindowMs,
+    requestTimeoutMs:
+      EDITOR_OPERATION_LIMIT_LIMITS.requestTimeoutMs,
+    operationsPerWindow:
+      EDITOR_OPERATION_LIMIT_LIMITS.operationsPerWindow,
+    operationWindowMs:
+      EDITOR_OPERATION_LIMIT_LIMITS.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 ワークベンチ操作制限まわりの規則を公開用に整える。 */
 function asWorkbenchOperationRuleInfo(
   rule: WorkbenchOperationRuleInfo,
@@ -24455,6 +24746,21 @@ async function handleApiCall(
     }
     case "workbench.getDisplayLimitSelf": {
       return getDisplayLimitSelf(entry);
+    }
+    case "workbench.getEditorOperationLimitRules": {
+      return getEditorOperationLimitRules(entry, args);
+    }
+    case "workbench.getEditorOperationLimitRule": {
+      return getEditorOperationLimitRule(entry, args);
+    }
+    case "workbench.getEditorOperationLimitFormat": {
+      return getEditorOperationLimitFormat(entry);
+    }
+    case "workbench.getEditorOperationLimitCounts": {
+      return getEditorOperationLimitCounts(entry);
+    }
+    case "workbench.getEditorOperationLimitSelf": {
+      return getEditorOperationLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

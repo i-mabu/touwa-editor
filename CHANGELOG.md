@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.97.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.90.0`）: `workbench.editorOperationLimitInfo` 権限に対応するエディタ操作制限の情報の追随APIを追加。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だったエディタ操作側を新権限・名前空間で補う判断とし、エディタ操作の情報（`workbench.editorOperationInfo`）とは分離した。`touwa.editorOperationLimitInfo.getAll(options?)` は拡張のエディタ操作制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.editorOperationLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.editorOperationLimitInfo.getSelf()` はこの拡張自身のエディタ操作の参照可否・件数・上限 `{ scope, ready, running, hasWorkspace, canUseEditorOperationInfo, canUseEditorOperationLimitInfo, ruleCount, categoryCount, editorOperationInfoRuleCount, canUseEditor, canUseTabs, pendingRequestCount, pendingRequestRemaining, editorOperationCount, textChars, maxPosition, pathChars, languageIdChars, pendingRequestsPerExtension, requestsPerWindow, requestWindowMs, requestTimeoutMs, operationsPerWindow, operationWindowMs, registeredCommandCount, capabilityCount }` を返す。規則は操作対象・ワークスペース・現在のエディタの取得と結果検証・書き込む文字列と範囲・保存を行わないこと・選択範囲と指定行の表示・同時応答待ちと頻度と応答待ち上限・無効化・終了時の片付け・権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、相対パス・本文・選択内容や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは110件
+
+### Changed
+
+- エディタ操作制限まわりの上限（対象・取得・編集・選択・表示・要求・終了・片付け・分離の規則と分類とエディタ操作の情報の規則の件数・操作の種類・文字列と位置とパスと言語IDの上限・同時応答待ちと頻度と応答待ち時間・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/editor-operation-limit-info.ts` へ集約し、エディタ操作・ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。エディタ操作の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.97.0`・拡張API `~1.90.0` / `1.90.x` へ追随
+
 ## [1.96.0] - 2026-12-25
 
 ### Added
