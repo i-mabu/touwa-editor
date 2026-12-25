@@ -340,6 +340,15 @@ import {
   type LanguageFeatureLimitRuleInfo,
 } from "../../shared/language-feature-limit-info.ts";
 import {
+  DIAGNOSTIC_LIMIT_CATEGORY_VALUES,
+  DIAGNOSTIC_LIMIT_LIMITS,
+  DIAGNOSTIC_LIMIT_RULES,
+  DIAGNOSTIC_LIMIT_RULE_FIELDS,
+  diagnosticLimitRuleForId,
+  type DiagnosticLimitCategoryId,
+  type DiagnosticLimitRuleInfo,
+} from "../../shared/diagnostic-limit-info.ts";
+import {
   SEARCH_CATEGORY_VALUES,
   SEARCH_LIMITS,
   SEARCH_RULES,
@@ -3517,6 +3526,58 @@ export type ExtensionLanguageFeatureLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 診断制限まわりの規則の一覧。 */
+export type ExtensionDiagnosticLimitRuleListResult = {
+  rules: DiagnosticLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 診断制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionDiagnosticLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: DiagnosticLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 診断制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionDiagnosticLimitCounts = {
+  total: number;
+  byCategory: Record<DiagnosticLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の診断の表示可否と件数・上限・宣言・登録の件数。
+ * 💡 診断の本文・コレクション名・対象パス・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionDiagnosticLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseDiagnosticInfo: boolean;
+  canUseDiagnosticLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canPublishDiagnostics: boolean;
+  collectionCount: number;
+  diagnosticCount: number;
+  maxDiagnosticsInCollection: number;
+  errorCount: number;
+  warningCount: number;
+  informationCount: number;
+  hintCount: number;
+  collectionsPerExtension: number;
+  diagnosticsPerCollection: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -4025,8 +4086,10 @@ const MAX_LANGUAGE_FEATURE_RULES_RETURNED =
 const MAX_LANGUAGE_FEATURE_RULE_ID_CHARS =
   LANGUAGE_FEATURE_LIMIT_LIMITS.ruleIdChars;
 const MAX_LANGUAGE_FEATURE_TEXT_CHARS = 512;
-const MAX_DIAGNOSTIC_RULES_RETURNED = 100;
-const MAX_DIAGNOSTIC_RULE_ID_CHARS = 64;
+const MAX_DIAGNOSTIC_RULES_RETURNED =
+  DIAGNOSTIC_LIMIT_LIMITS.rulesReturned;
+const MAX_DIAGNOSTIC_RULE_ID_CHARS =
+  DIAGNOSTIC_LIMIT_LIMITS.ruleIdChars;
 const MAX_DIAGNOSTIC_TEXT_CHARS = 512;
 const MAX_TASK_EXECUTION_RULES_RETURNED = 100;
 const MAX_TASK_EXECUTION_RULE_ID_CHARS = 64;
@@ -4135,6 +4198,11 @@ const MAX_LANGUAGE_FEATURE_LIMIT_RULES_RETURNED =
 const MAX_LANGUAGE_FEATURE_LIMIT_RULE_ID_CHARS =
   LANGUAGE_FEATURE_LIMIT_LIMITS.ruleIdChars;
 const MAX_LANGUAGE_FEATURE_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_DIAGNOSTIC_LIMIT_RULES_RETURNED =
+  DIAGNOSTIC_LIMIT_LIMITS.rulesReturned;
+const MAX_DIAGNOSTIC_LIMIT_RULE_ID_CHARS =
+  DIAGNOSTIC_LIMIT_LIMITS.ruleIdChars;
+const MAX_DIAGNOSTIC_LIMIT_RULE_TEXT_CHARS = 512;
 const WORKBENCH_OPERATION_WINDOW_MS = WORKBENCH_LIMITS.operationWindowMs;
 const APPEARANCE_LOCAL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const HEX_COLOR_PATTERN =
@@ -16666,6 +16734,204 @@ function getLanguageFeatureLimitSelf(
   };
 }
 
+/** 💡 診断制限まわりの規則を公開用に整える。 */
+function asDiagnosticLimitRuleInfo(
+  rule: DiagnosticLimitRuleInfo,
+): DiagnosticLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_DIAGNOSTIC_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_DIAGNOSTIC_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 診断制限まわりの規則の一覧上限を検証する。 */
+function diagnosticLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_DIAGNOSTIC_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_DIAGNOSTIC_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `診断制限まわりの規則の上限は1〜${MAX_DIAGNOSTIC_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 診断制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getDiagnosticLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionDiagnosticLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.diagnosticLimitInfo",
+  );
+  const maxResults = diagnosticLimitRuleListLimit(args.maxResults);
+  let category: DiagnosticLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = DIAGNOSTIC_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as DiagnosticLimitCategoryId)
+    ) {
+      throw new Error("診断制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as DiagnosticLimitCategoryId;
+  }
+  const filtered = DIAGNOSTIC_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asDiagnosticLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで診断制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getDiagnosticLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): DiagnosticLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.diagnosticLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_DIAGNOSTIC_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("診断制限まわりの規則のIDが不正です。");
+  }
+  const rule = diagnosticLimitRuleForId(id.trim());
+  return rule === null ? null : asDiagnosticLimitRuleInfo(rule);
+}
+
+/** 💡 診断制限まわりの形式と上限を返す。 */
+function getDiagnosticLimitFormat(
+  entry: RunningExtension,
+): ExtensionDiagnosticLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.diagnosticLimitInfo",
+  );
+  return {
+    fields: DIAGNOSTIC_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: DIAGNOSTIC_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_DIAGNOSTIC_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_DIAGNOSTIC_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 診断制限まわりの規則の件数を分類で集計する。 */
+function getDiagnosticLimitCounts(
+  entry: RunningExtension,
+): ExtensionDiagnosticLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.diagnosticLimitInfo",
+  );
+  const counts: ExtensionDiagnosticLimitCounts = {
+    total: DIAGNOSTIC_LIMIT_RULES.length,
+    byCategory: {
+      collection: 0, item: 0, severity: 0, range: 0,
+      text: 0, path: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of DIAGNOSTIC_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の診断の表示可否と件数・上限・宣言・登録の件数を
+ * 💡 返す。診断の本文・コレクション名・対象パス・他の拡張の状態は
+ * 💡 返さない。参照のみで上限は変更できない。
+ */
+function getDiagnosticLimitSelf(
+  entry: RunningExtension,
+): ExtensionDiagnosticLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.diagnosticLimitInfo",
+  );
+  const collections = [...entry.diagnosticCollections.values()];
+  const diagnostics = collections.flatMap(
+    (collection) => collection.diagnostics,
+  );
+  const countSeverity = (severity: ExtensionDiagnosticSeverity): number =>
+    diagnostics.filter((item) => item.severity === severity).length;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseDiagnosticInfo: entry.info.capabilities.includes(
+      "workbench.diagnosticInfo",
+    ),
+    canUseDiagnosticLimitInfo: entry.info.capabilities.includes(
+      "workbench.diagnosticLimitInfo",
+    ),
+    ruleCount: DIAGNOSTIC_LIMIT_LIMITS.ruleCount,
+    categoryCount: DIAGNOSTIC_LIMIT_LIMITS.categoryCount,
+    canPublishDiagnostics:
+      entry.info.capabilities.includes("diagnostics"),
+    collectionCount: collections.length,
+    diagnosticCount: diagnostics.length,
+    maxDiagnosticsInCollection: collections.reduce(
+      (max, collection) => Math.max(max, collection.diagnostics.length),
+      0,
+    ),
+    errorCount: countSeverity("error"),
+    warningCount: countSeverity("warning"),
+    informationCount: countSeverity("information"),
+    hintCount: countSeverity("hint"),
+    collectionsPerExtension:
+      DIAGNOSTIC_LIMIT_LIMITS.collectionsPerExtension,
+    diagnosticsPerCollection:
+      DIAGNOSTIC_LIMIT_LIMITS.diagnosticsPerCollection,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -18744,6 +19010,21 @@ async function handleApiCall(
     }
     case "workbench.getLanguageFeatureLimitSelf": {
       return getLanguageFeatureLimitSelf(entry);
+    }
+    case "workbench.getDiagnosticLimitRules": {
+      return getDiagnosticLimitRules(entry, args);
+    }
+    case "workbench.getDiagnosticLimitRule": {
+      return getDiagnosticLimitRule(entry, args);
+    }
+    case "workbench.getDiagnosticLimitFormat": {
+      return getDiagnosticLimitFormat(entry);
+    }
+    case "workbench.getDiagnosticLimitCounts": {
+      return getDiagnosticLimitCounts(entry);
+    }
+    case "workbench.getDiagnosticLimitSelf": {
+      return getDiagnosticLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

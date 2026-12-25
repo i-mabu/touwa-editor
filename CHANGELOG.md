@@ -10,6 +10,16 @@
 - Releaseワークフローの失敗修正: 上記の `tar` 8系固定が、ストリーム展開APIの変更により `node-gyp` 12系のNodeヘッダ展開（`extract needs input or file`）と非互換で、`npm ci` 中の `node-pty` ビルドが失敗していた。`overrides` を `node-gyp` 自体の13系固定（`tar` 8系へ正式対応）へ差し替え、ワークフローのNodeを22.24.0へ更新。旧タグへの手動実行（workflow_dispatch）時は、チェックアウト後に同じ固定を当てるステップを追加し、既存リリースへのインストーラー・AppImage添付を補完できるようにした。脆弱性はOSV照会で0件を維持
 - CI・互換性まわりの抜け穴修正: CIをWindows＋Ubuntuマトリクス化し失敗時の診断注釈・ログartifact・ビルド成果物検証（verify-dist）を追加、定期CIにNode 24を追加、lockfile更新PRは作成前に検証を実行、リリースはタグ形式・版一致の事前検証と添付物欠落検知（fail_on_unmatched_files＋最終確認ジョブ）・チェックサムのLF統一を実施。設定ファイルは未知キー・不正値をキー単位で読み飛ばして警告し書き込み時に保持（前方互換）、BOM付きJSONを設定・マニフェスト・タスク・デバッグ・拡張保存・有効化保存で受理。拡張のバージョン範囲は部分版（`^1`、`>=1.2` 等）・演算子の空白・`v`接頭辞・`!=`・プレリリース版を受理し、`apiVersion`未指定の従来形式は拡張API 2.0以降で互換なし、権限の追加版より古い版を許す宣言には警告を表示。マニフェストの重複宣言を排除しpublisher形式とcapabilities型を検証、不正な互換宣言は一覧から消さず互換なしで表示。非UTF-8ファイルは置換文字で開かず明示エラー（UTF-16 BOMは読み取り）、検索のCRLF行末・`.GIT`保護・除外フォルダーの大小文字を是正。タスク／デバッグ構成の取得失敗時に前回一覧を保持し、拡張の並行起動・設定と有効化保存の並行書き込みを直列化、有効化保存は原子化＋バックアップ復旧。パッケージ版LSPはasarUnpack＋同梱実行ファイルで起動。tsconfigに`erasableSyntaxOnly`を追加し、ドキュメントの拡張API版表記を現行版へ是正
 
+## [1.78.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.71.0`）: `workbench.diagnosticLimitInfo` 権限に対応する診断制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索・言語機能の制限情報）で次に来る診断側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、診断の情報（`workbench.diagnosticInfo`）とは分離した。`touwa.diagnosticLimitInfo.getAll(options?)` は拡張の診断制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.diagnosticLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.diagnosticLimitInfo.getSelf()` はこの拡張自身の診断の表示可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseDiagnosticInfo, canUseDiagnosticLimitInfo, ruleCount, categoryCount, canPublishDiagnostics, collectionCount, diagnosticCount, maxDiagnosticsInCollection, errorCount, warningCount, informationCount, hintCount, collectionsPerExtension, diagnosticsPerCollection, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は診断コレクションの件数上限・名前・作成と寿命、診断の件数上限・1件の形・操作、重要度の種類・既定値、位置の既定値と上限・範囲の順序、message・source・code の上限、対象パスの形・ワークスペース境界、権限ごとの分離と参照のみで、診断の本文・コレクション名・対象パスや他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは91件
+
+### Changed
+
+- 診断制限まわりの上限（診断まわりの規則・分類・コレクションと診断1件と重要度と位置と文字列と対象パスと分離の件数・コレクションと診断の件数・重要度の種類の件数・コレクション名と message と source と code と相対パスの文字数・行と列の最大値・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/diagnostic-limit-info.ts` へ集約し、診断・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。診断の情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.78.0`・拡張API `~1.71.0` / `1.71.x` へ追随
+
 ## [1.77.0] - 2026-12-25
 
 ### Added
