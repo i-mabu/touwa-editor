@@ -4,13 +4,15 @@
 // JSON counted in bytes), so the client consumes the session's raw
 // binary stream. The same framing is reused by the DAP client.
 
+import { LANGUAGE_SERVER_LIMIT_LIMITS } from "../../shared/language-server-limit-info.ts";
 import {
   SessionManager,
   type SessionStartOptions,
 } from "../process/session-manager.ts";
 
-const MAX_BUFFER_BYTES = 32_000_000;
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const MAX_BUFFER_BYTES = LANGUAGE_SERVER_LIMIT_LIMITS.bufferBytes;
+const DEFAULT_REQUEST_TIMEOUT_MS =
+  LANGUAGE_SERVER_LIMIT_LIMITS.requestTimeoutMs;
 
 /** 💡 Encodes one JSON-RPC message with its Content-Length header. */
 export function encodeLspMessage(message: unknown): Buffer {
@@ -241,7 +243,8 @@ export class LspClient {
     const id = this.sessionId;
     if (id === null) return;
     try {
-      await this.request("shutdown", null, 3000);
+      await this.request(
+        "shutdown", null, LANGUAGE_SERVER_LIMIT_LIMITS.shutdownTimeoutMs);
     } catch {
       // 💡 The server may already be gone; stopping continues regardless.
     }

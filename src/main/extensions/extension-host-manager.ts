@@ -294,6 +294,15 @@ import {
   type RunConfigurationLimitRuleInfo,
 } from "../../shared/run-configuration-limit-info.ts";
 import {
+  LANGUAGE_SERVER_LIMIT_CATEGORY_VALUES,
+  LANGUAGE_SERVER_LIMIT_LIMITS,
+  LANGUAGE_SERVER_LIMIT_RULES,
+  LANGUAGE_SERVER_LIMIT_RULE_FIELDS,
+  languageServerLimitRuleForId,
+  type LanguageServerLimitCategoryId,
+  type LanguageServerLimitRuleInfo,
+} from "../../shared/language-server-limit-info.ts";
+import {
   PERMISSION_LIMIT_CATEGORY_VALUES,
   PERMISSION_LIMIT_LIMITS,
   PERMISSION_LIMIT_RULES,
@@ -4303,6 +4312,63 @@ export type ExtensionRunConfigurationLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 言語サーバー制限まわりの規則の一覧。 */
+export type ExtensionLanguageServerLimitRuleListResult = {
+  rules: LanguageServerLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 言語サーバー制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionLanguageServerLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: LanguageServerLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 言語サーバー制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionLanguageServerLimitCounts = {
+  total: number;
+  byCategory: Record<LanguageServerLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の言語サーバーの参照可否と件数・上限。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionLanguageServerLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseLanguageFeatureLimitInfo: boolean;
+  canUseLanguageLimitInfo: boolean;
+  canUseLanguageServerLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  capabilityCatalogCount: number;
+  serversPerWorkspace: number;
+  serverSearchDepth: number;
+  bufferBytes: number;
+  requestTimeoutMs: number;
+  shutdownTimeoutMs: number;
+  completionItems: number;
+  requestMethods: number;
+  diagnosticSeverities: number;
+  operationCountInWindow: number;
+  operationRemainingInWindow: number;
+  operationsPerWindow: number;
+  operationWindowMs: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 権限制限まわりの規則の一覧。 */
 export type ExtensionPermissionLimitRuleListResult = {
   rules: PermissionLimitRuleInfo[];
@@ -5971,6 +6037,11 @@ const MAX_RUN_CONFIGURATION_LIMIT_RULES_RETURNED =
 const MAX_RUN_CONFIGURATION_LIMIT_RULE_ID_CHARS =
   RUN_CONFIGURATION_LIMIT_LIMITS.ruleIdChars;
 const MAX_RUN_CONFIGURATION_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_LANGUAGE_SERVER_LIMIT_RULES_RETURNED =
+  LANGUAGE_SERVER_LIMIT_LIMITS.rulesReturned;
+const MAX_LANGUAGE_SERVER_LIMIT_RULE_ID_CHARS =
+  LANGUAGE_SERVER_LIMIT_LIMITS.ruleIdChars;
+const MAX_LANGUAGE_SERVER_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_KEYBINDING_SNIPPET_RETURNED = 100;
 const MAX_SNIPPET_LANGUAGE_COUNTS = 50;
 const MAX_THEME_INFO_RETURNED = 100;
@@ -20474,6 +20545,214 @@ function getRunConfigurationLimitSelf(
   };
 }
 
+/** 💡 言語サーバー制限まわりの規則を公開用に整える。 */
+function asLanguageServerLimitRuleInfo(
+  rule: LanguageServerLimitRuleInfo,
+): LanguageServerLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_LANGUAGE_SERVER_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_LANGUAGE_SERVER_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 言語サーバー制限まわりの規則の一覧上限を検証する。 */
+function languageServerLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_LANGUAGE_SERVER_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_LANGUAGE_SERVER_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `言語サーバー制限まわりの規則の上限は1〜${MAX_LANGUAGE_SERVER_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 言語サーバー制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getLanguageServerLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionLanguageServerLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageServerLimitInfo",
+  );
+  const maxResults = languageServerLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: LanguageServerLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = LANGUAGE_SERVER_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as LanguageServerLimitCategoryId)
+    ) {
+      throw new Error(
+        "言語サーバー制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as LanguageServerLimitCategoryId;
+  }
+  const filtered = LANGUAGE_SERVER_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asLanguageServerLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで言語サーバー制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getLanguageServerLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): LanguageServerLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageServerLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_LANGUAGE_SERVER_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "言語サーバー制限まわりの規則のIDが不正です。");
+  }
+  const rule = languageServerLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asLanguageServerLimitRuleInfo(rule);
+}
+
+/** 💡 言語サーバー制限まわりの形式と上限を返す。 */
+function getLanguageServerLimitFormat(
+  entry: RunningExtension,
+): ExtensionLanguageServerLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageServerLimitInfo",
+  );
+  return {
+    fields: LANGUAGE_SERVER_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: LANGUAGE_SERVER_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_LANGUAGE_SERVER_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_LANGUAGE_SERVER_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 言語サーバー制限まわりの規則の件数を分類で集計する。 */
+function getLanguageServerLimitCounts(
+  entry: RunningExtension,
+): ExtensionLanguageServerLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageServerLimitInfo",
+  );
+  const counts: ExtensionLanguageServerLimitCounts = {
+    total: LANGUAGE_SERVER_LIMIT_RULES.length,
+    byCategory: {
+      server: 0, document: 0, completion: 0,
+      diagnostics: 0, request: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of LANGUAGE_SERVER_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の言語サーバーの参照可否と件数・上限を返す。
+ * 💡 パス・本文・設定値・秘密情報・他の拡張の状態は返さない。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getLanguageServerLimitSelf(
+  entry: RunningExtension,
+): ExtensionLanguageServerLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.languageServerLimitInfo",
+  );
+  const remaining = (limit: number, count: number): number =>
+    Math.max(0, limit - count);
+  const L = LANGUAGE_SERVER_LIMIT_LIMITS;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseLanguageFeatureLimitInfo: entry.info.capabilities.includes(
+      "workbench.languageFeatureLimitInfo",
+    ),
+    canUseLanguageLimitInfo: entry.info.capabilities.includes(
+      "workbench.languageLimitInfo",
+    ),
+    canUseLanguageServerLimitInfo:
+      entry.info.capabilities.includes(
+        "workbench.languageServerLimitInfo",
+      ),
+    ruleCount: L.ruleCount,
+    categoryCount: L.categoryCount,
+    capabilityCatalogCount: L.capabilityCatalogCount,
+    serversPerWorkspace: L.serversPerWorkspace,
+    serverSearchDepth: L.serverSearchDepth,
+    bufferBytes: L.bufferBytes,
+    requestTimeoutMs: L.requestTimeoutMs,
+    shutdownTimeoutMs: L.shutdownTimeoutMs,
+    completionItems: L.completionItems,
+    requestMethods: L.requestMethods,
+    diagnosticSeverities: L.diagnosticSeverities,
+    operationCountInWindow: entry.workbenchOperationTimes.length,
+    operationRemainingInWindow: remaining(
+      L.operationsPerWindow,
+      entry.workbenchOperationTimes.length,
+    ),
+    operationsPerWindow: L.operationsPerWindow,
+    operationWindowMs: L.operationWindowMs,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 権限制限まわりの規則を公開用に整える。 */
 function asPermissionLimitRuleInfo(
   rule: PermissionLimitRuleInfo,
@@ -27316,6 +27595,21 @@ async function handleApiCall(
     }
     case "workbench.getRunConfigurationLimitSelf": {
       return getRunConfigurationLimitSelf(entry);
+    }
+    case "workbench.getLanguageServerLimitRules": {
+      return getLanguageServerLimitRules(entry, args);
+    }
+    case "workbench.getLanguageServerLimitRule": {
+      return getLanguageServerLimitRule(entry, args);
+    }
+    case "workbench.getLanguageServerLimitFormat": {
+      return getLanguageServerLimitFormat(entry);
+    }
+    case "workbench.getLanguageServerLimitCounts": {
+      return getLanguageServerLimitCounts(entry);
+    }
+    case "workbench.getLanguageServerLimitSelf": {
+      return getLanguageServerLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);

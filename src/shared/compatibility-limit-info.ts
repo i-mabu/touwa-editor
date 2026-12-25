@@ -103,7 +103,7 @@ export const COMPATIBILITY_LIMIT_RULES:
   readonly CompatibilityLimitRuleInfo[] = [
   { id: "target.engine", title: "本体版の照合対象",
     description: "マニフェストの engines.touwa は現在の本体版へ照合する。宣言は上限文字以内のバージョン範囲だけを受け付け、満たさない、または解釈できない拡張は起動しない",
-    category: "target", pattern: "\"engines\": { \"touwa\": \">=1.106.0 <2.0.0\" }",
+    category: "target", pattern: "\"engines\": { \"touwa\": \">=1.107.0 <2.0.0\" }",
     examples: [],
     limits: [clLimit("versionRequirementChars", L.versionRequirementChars, "chars", "互換要件の文字数"),
       clLimit("targetCount", L.targetCount, "count", "照合する対象の件数")],

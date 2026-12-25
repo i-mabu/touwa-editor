@@ -8,6 +8,16 @@
 
 - 依存関係の安定化（#115）。CI にロック済み依存の監査（`npm audit --audit-level=high`）を追加し、Dependabot を週次化して minor/patch を生態系ごとにグループ化した（major は個別 PR のまま）。更新・戻し手順を CONTRIBUTING（英日）に明記。ロック内容とバージョン表記は不変
 
+## [1.107.0] - 2026-12-25
+
+### 追加
+
+- 拡張APIのさらなる拡大（拡張API `1.99.0`）: `workbench.languageServerLimitInfo` 権限に対応する言語サーバー制限の情報の追随APIを追加（#121）。既存の情報APIと制限情報APIを棚卸しし、未整備だった言語サーバー（LSP）まわりを新権限・名前空間で補う判断とし、言語機能制限の情報の参照（`workbench.languageFeatureLimitInfo`）・言語制限の情報の参照（`workbench.languageLimitInfo`）とは分離した。`touwa.languageServerLimitInfo.getAll(options?)` は拡張の言語サーバー制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.languageServerLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.languageServerLimitInfo.getSelf()` はこの拡張自身の言語サーバー参照可否・件数・上限を返す。規則はワークスペースごとのサーバー件数・入口の探索・起動と停止、文書の同期とワークスペース境界、補完候補の件数と写像・ホバーとシグネチャヘルプ、診断の写像と深刻度、要求の種類・応答待ち・受信バッファ・一覧とIDの入力検証、権限ごとの分離と参照のみで、パス・本文・設定値・秘密情報や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは119件
+
+### 変更
+
+- 言語サーバー制限まわりの上限を `src/shared/language-server-limit-info.ts` へ集約し、受信バッファ・要求と停止の応答待ち・補完候補・入口探索の階層の上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.107.0`・拡張API `~1.99.0` へ追随
+
 ## [1.106.0] - 2026-12-25
 
 ### 追加

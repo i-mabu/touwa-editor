@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Diagnostic } from "../diagnostics/diagnostics-service.ts";
 import { SessionManager } from "../process/session-manager.ts";
 import { languageServerIdForPath } from "../../shared/language-info.ts";
+import { LANGUAGE_SERVER_LIMIT_LIMITS } from "../../shared/language-server-limit-info.ts";
 import { LspClient } from "./lsp-client.ts";
 
 export type LspRange = {
@@ -54,7 +55,7 @@ export type LspDiagnosticsListener = (
   diagnostics: Diagnostic[],
 ) => void;
 
-const MAX_COMPLETIONS = 200;
+const MAX_COMPLETIONS = LANGUAGE_SERVER_LIMIT_LIMITS.completionItems;
 const SERVER_ENTRY = path.join(
   "node_modules",
   "typescript-language-server",
@@ -265,7 +266,11 @@ export function findServerEntry(workspaceRoot: string): string | null {
   const bases = [workspaceRoot, path.dirname(fileURLToPath(import.meta.url))];
   for (const base of bases) {
     let dir = path.resolve(base);
-    for (let depth = 0; depth < 6; depth += 1) {
+    for (
+      let depth = 0;
+      depth < LANGUAGE_SERVER_LIMIT_LIMITS.serverSearchDepth;
+      depth += 1
+    ) {
       const candidate = unpackedAsarPath(path.join(dir, SERVER_ENTRY));
       if (existsSync(candidate)) return candidate;
       const parent = path.dirname(dir);
