@@ -4,8 +4,15 @@
 
 ## [Unreleased]
 
+## [1.86.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.79.0`）: `workbench.inputBoxLimitInfo` 権限に対応する入力ボックス制限の情報の追随APIを追加。既存の制限情報API群の順序（権限・マニフェスト・互換・有効化・隔離・起動・応答・保存・ファイル操作・検索・言語機能・診断・タスク実行・デバッグ実行・ターミナル・出力・通知・進捗・クイックピックの制限情報）で次に来る入力ボックス側は未整備だったため、重複ではなく新権限・名前空間で補う判断とし、入力ボックスの情報（`workbench.inputBoxInfo`）とは分離した。`touwa.inputBoxLimitInfo.getAll(options?)` は拡張の入力ボックス制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.inputBoxLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.inputBoxLimitInfo.getSelf()` はこの拡張自身の入力ボックスの表示・参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseInputBoxInfo, canUseInputBoxLimitInfo, ruleCount, categoryCount, canShowInputBox, pendingCount, pendingPassword, promptChars, placeHolderChars, initialValueChars, resultChars, pendingPerWindow, timeoutMs, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則は案内文の上限・プレースホルダーの上限・初期値の上限、パスワード指定・入力結果の秘匿、入力結果の上限・空入力の扱い・結果の返し方、所有ウィンドウへの配信・モーダルの同時表示の上限、入力待ちの上限・キャンセルの扱い・無効化・終了時の片付け、権限ごとの分離と参照のみ・所有の分離・利用できない環境で、案内文・初期値・入力結果や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは99件
+
 ### Changed
 
+- 入力ボックス制限まわりの上限（入力ボックスまわりの規則・分類・案内文とパスワードと結果と配信と終了・片付けと分離の件数・案内文とプレースホルダーと初期値と入力結果の文字数・同時表示の件数・入力待ちの時間・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/inputbox-limit-info.ts` へ集約し、入力ボックス・権限カタログ・ワークベンチ操作の正本と同じ値を参照するよう統一。入力ボックスの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.86.0`・拡張API `~1.79.0` / `1.79.x` へ追随
 - README・CONTRIBUTING・SECURITY を英日二本立てにした（英語 `README.md` 等／日本語 `*.ja.md`、冒頭に言語切替リンク）。`docs/` 入口（`docs/README.md` / `docs/README.ja.md`）も追加。陳腐化しやすい版数・テスト件数表記を README から外し、拡張API版の照合（verify-dist）は英語表記へ追随
 
 ### Fixed

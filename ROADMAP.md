@@ -108,7 +108,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.notificationLimitInfo` 権限の拡張の通知制限まわりの規則と自身の表示・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.76.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.progressLimitInfo` 権限の拡張の進捗制限まわりの規則と自身の表示・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.77.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.quickPickLimitInfo` 権限の拡張のクイックピック制限まわりの規則と自身の表示・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.78.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.78.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.inputBoxLimitInfo` 権限の拡張の入力ボックス制限まわりの規則と自身の表示・参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.79.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.79.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

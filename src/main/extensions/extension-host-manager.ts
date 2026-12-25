@@ -497,6 +497,15 @@ import {
   type InputBoxRuleInfo,
 } from "../../shared/inputbox-info.ts";
 import {
+  INPUTBOX_LIMIT_CATEGORY_VALUES,
+  INPUTBOX_LIMIT_LIMITS,
+  INPUTBOX_LIMIT_RULES,
+  INPUTBOX_LIMIT_RULE_FIELDS,
+  inputBoxLimitRuleForId,
+  type InputBoxLimitCategoryId,
+  type InputBoxLimitRuleInfo,
+} from "../../shared/inputbox-limit-info.ts";
+import {
   STATUSBAR_CATEGORY_VALUES,
   STATUSBAR_LIMITS,
   STATUSBAR_RULES,
@@ -4001,6 +4010,57 @@ export type ExtensionQuickPickLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 入力ボックス制限まわりの規則の一覧。 */
+export type ExtensionInputBoxLimitRuleListResult = {
+  rules: InputBoxLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 入力ボックス制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionInputBoxLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: { id: InputBoxLimitCategoryId; description: string }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 入力ボックス制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionInputBoxLimitCounts = {
+  total: number;
+  byCategory: Record<InputBoxLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身の入力ボックスの表示・参照可否と件数・上限・
+ * 💡 宣言・登録の件数。案内文・初期値・入力結果・他の拡張の
+ * 💡 状態は含めない。参照のみで上限は変更できない。
+ */
+export type ExtensionInputBoxLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseInputBoxInfo: boolean;
+  canUseInputBoxLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canShowInputBox: boolean;
+  pendingCount: number;
+  pendingPassword: boolean;
+  promptChars: number;
+  placeHolderChars: number;
+  initialValueChars: number;
+  resultChars: number;
+  pendingPerWindow: number;
+  timeoutMs: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 エディタ操作の種類。アプリが決めたものだけを受け付ける。 */
 export type ExtensionEditorRequestKind =
   | "getActive"
@@ -4564,8 +4624,15 @@ const MAX_QUICKPICK_RULES_RETURNED =
 const MAX_QUICKPICK_RULE_ID_CHARS =
   QUICKPICK_LIMIT_LIMITS.ruleIdChars;
 const MAX_QUICKPICK_RULE_TEXT_CHARS = 512;
-const MAX_INPUTBOX_RULES_RETURNED = 100;
-const MAX_INPUTBOX_RULE_ID_CHARS = 64;
+const MAX_INPUTBOX_LIMIT_RULES_RETURNED =
+  INPUTBOX_LIMIT_LIMITS.rulesReturned;
+const MAX_INPUTBOX_LIMIT_RULE_ID_CHARS =
+  INPUTBOX_LIMIT_LIMITS.ruleIdChars;
+const MAX_INPUTBOX_LIMIT_RULE_TEXT_CHARS = 512;
+const MAX_INPUTBOX_RULES_RETURNED =
+  INPUTBOX_LIMIT_LIMITS.rulesReturned;
+const MAX_INPUTBOX_RULE_ID_CHARS =
+  INPUTBOX_LIMIT_LIMITS.ruleIdChars;
 const MAX_INPUTBOX_RULE_TEXT_CHARS = 512;
 const MAX_STATUSBAR_RULES_RETURNED = 100;
 const MAX_STATUSBAR_RULE_ID_CHARS = 64;
@@ -18724,6 +18791,192 @@ function getQuickPickLimitSelf(
   };
 }
 
+/** 💡 入力ボックス制限まわりの規則を公開用に整える。 */
+function asInputBoxLimitRuleInfo(
+  rule: InputBoxLimitRuleInfo,
+): InputBoxLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_INPUTBOX_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(0, MAX_INPUTBOX_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 入力ボックス制限まわりの規則の一覧上限を検証する。 */
+function inputBoxLimitRuleListLimit(value: unknown): number {
+  if (value === undefined || value === null) {
+    return MAX_INPUTBOX_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_INPUTBOX_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `入力ボックス制限まわりの規則の上限は1〜${MAX_INPUTBOX_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 入力ボックス制限まわりの規則の一覧を返す。分類で絞り込める。
+ * 💡 参照のみで上限は変更できない。
+ */
+function getInputBoxLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionInputBoxLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.inputBoxLimitInfo",
+  );
+  const maxResults = inputBoxLimitRuleListLimit(args.maxResults);
+  let category: InputBoxLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = INPUTBOX_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(args.category as InputBoxLimitCategoryId)
+    ) {
+      throw new Error("入力ボックス制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as InputBoxLimitCategoryId;
+  }
+  const filtered = INPUTBOX_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asInputBoxLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDで入力ボックス制限まわりの規則1件を返す。未知のIDは null、
+ * 💡 形式が不正なIDは拒否する。
+ */
+function getInputBoxLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): InputBoxLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.inputBoxLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_INPUTBOX_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error("入力ボックス制限まわりの規則のIDが不正です。");
+  }
+  const rule = inputBoxLimitRuleForId(id.trim());
+  return rule === null ? null : asInputBoxLimitRuleInfo(rule);
+}
+
+/** 💡 入力ボックス制限まわりの形式と上限を返す。 */
+function getInputBoxLimitFormat(
+  entry: RunningExtension,
+): ExtensionInputBoxLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.inputBoxLimitInfo",
+  );
+  return {
+    fields: INPUTBOX_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: INPUTBOX_LIMIT_CATEGORY_VALUES.map((value) => ({
+      ...value,
+    })),
+    maxRulesReturned: MAX_INPUTBOX_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_INPUTBOX_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 入力ボックス制限まわりの規則の件数を分類で集計する。 */
+function getInputBoxLimitCounts(
+  entry: RunningExtension,
+): ExtensionInputBoxLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.inputBoxLimitInfo",
+  );
+  const counts: ExtensionInputBoxLimitCounts = {
+    total: INPUTBOX_LIMIT_RULES.length,
+    byCategory: {
+      prompt: 0, password: 0, result: 0,
+      delivery: 0, lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of INPUTBOX_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身の入力ボックスの表示・参照可否と件数・上限・
+ * 💡 宣言・登録の件数を返す。案内文・初期値・入力結果・他の拡張の状態は
+ * 💡 返さない。参照のみで上限は変更できない。
+ */
+function getInputBoxLimitSelf(
+  entry: RunningExtension,
+): ExtensionInputBoxLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.inputBoxLimitInfo",
+  );
+  const pending = entry.pendingInputBox;
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseInputBoxInfo: entry.info.capabilities.includes(
+      "workbench.inputBoxInfo",
+    ),
+    canUseInputBoxLimitInfo: entry.info.capabilities.includes(
+      "workbench.inputBoxLimitInfo",
+    ),
+    ruleCount: INPUTBOX_LIMIT_LIMITS.ruleCount,
+    categoryCount: INPUTBOX_LIMIT_LIMITS.categoryCount,
+    canShowInputBox: entry.info.capabilities.includes("inputbox"),
+    pendingCount: pending === null ? 0 : 1,
+    pendingPassword: pending === null ? false : pending.password,
+    promptChars: INPUTBOX_LIMIT_LIMITS.promptChars,
+    placeHolderChars: INPUTBOX_LIMIT_LIMITS.placeHolderChars,
+    initialValueChars: INPUTBOX_LIMIT_LIMITS.initialValueChars,
+    resultChars: INPUTBOX_LIMIT_LIMITS.resultChars,
+    pendingPerWindow: INPUTBOX_LIMIT_LIMITS.pendingPerWindow,
+    timeoutMs: INPUTBOX_LIMIT_LIMITS.timeoutMs,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 async function handleApiCall(
   entry: RunningExtension,
   method: string,
@@ -20922,6 +21175,21 @@ async function handleApiCall(
     }
     case "workbench.getQuickPickLimitSelf": {
       return getQuickPickLimitSelf(entry);
+    }
+    case "workbench.getInputBoxLimitRules": {
+      return getInputBoxLimitRules(entry, args);
+    }
+    case "workbench.getInputBoxLimitRule": {
+      return getInputBoxLimitRule(entry, args);
+    }
+    case "workbench.getInputBoxLimitFormat": {
+      return getInputBoxLimitFormat(entry);
+    }
+    case "workbench.getInputBoxLimitCounts": {
+      return getInputBoxLimitCounts(entry);
+    }
+    case "workbench.getInputBoxLimitSelf": {
+      return getInputBoxLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
