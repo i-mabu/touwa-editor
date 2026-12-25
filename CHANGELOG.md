@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.94.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.87.0`）: `workbench.keybindingSnippetLimitInfo` 権限に対応するキーバインド・スニペット制限の情報の追随APIを追加。既存の情報APIと制限情報APIを棚卸しし、制限情報APIが未整備だったキーバインド・スニペット側を新権限・名前空間で補う判断とし、キーバインド・スニペットの情報（`workbench.keybindingSnippetInfo`）とは分離した。`touwa.keybindingSnippetLimitInfo.getAll(options?)` は拡張のキーバインド・スニペット制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.keybindingSnippetLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.keybindingSnippetLimitInfo.getSelf()` はこの拡張自身のキーバインド・スニペットの参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseKeybindingSnippetInfo, canUseKeybindingSnippetLimitInfo, ruleCount, categoryCount, canRegisterKeybindings, canRegisterSnippets, canRegisterCommands, declaredCommandCount, keybindingRegistrationCount, keybindingCount, keybindingRegistrationRemaining, keybindingRemaining, snippetRegistrationCount, snippetCount, snippetRegistrationRemaining, snippetRemaining, builtinKeybindingCount, builtinKeybindings, keybindingRegistrationsPerExtension, keybindingsPerRegistration, keybindingsPerExtension, keybindingKeyChars, keybindingKeyParts, keybindingWhenValues, keybindingArgs, keybindingArgChars, snippetRegistrationsPerExtension, snippetsPerRegistration, snippetsPerExtension, snippetLanguagesPerRegistration, snippetLabelChars, snippetPrefixChars, snippetBodyChars, snippetDescriptionChars, snippetDetailChars, registeredCommandCount, capabilityCount }` を返す。規則はキーの形式と長さの上限・修飾キーと有効な場面の上限・宣言済みコマンドだけ結び付けられること・引数の上限、対象言語・prefix と label・本文・説明と補足の上限、登録件数の上限・登録の破棄と所有・Main 側での再検証、本体キーとの競合・同じ拡張内での重なり、無効化・終了時の片付け、権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、キー・コマンドID・引数の値・prefix・本文や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは107件
+
+### Changed
+
+- キーバインド・スニペット制限まわりの上限（キーバインド・スニペット・登録・競合・終了・片付け・分離の規則と分類の件数・本体キーの件数・登録回数と登録件数と合計件数・キーと引数と prefix と label と本文と説明と補足の文字数・キーの要素数と when の値と対象言語の件数・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/keybinding-snippet-limit-info.ts` へ集約し、キーバインド・スニペット・ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。キーバインド・スニペットの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.94.0`・拡張API `~1.87.0` / `1.87.x` へ追随
+
 ## [1.93.0] - 2026-12-25
 
 ### Added

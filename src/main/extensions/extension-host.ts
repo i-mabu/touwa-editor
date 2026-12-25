@@ -3043,6 +3043,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getCommandLimitSelf", {});
       },
     }),
+    keybindingSnippetLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.keybindingSnippetLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getKeybindingSnippetLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.keybindingSnippetLimitInfo");
+        return callApi("workbench.getKeybindingSnippetLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.keybindingSnippetLimitInfo");
+        return callApi("workbench.getKeybindingSnippetLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.keybindingSnippetLimitInfo");
+        return callApi("workbench.getKeybindingSnippetLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.keybindingSnippetLimitInfo");
+        return callApi("workbench.getKeybindingSnippetLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

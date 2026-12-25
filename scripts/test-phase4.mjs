@@ -270,7 +270,7 @@ test("version ranges support caret, tilde, comparators, OR and wildcards", () =>
 });
 
 test("extension API version is independent and capabilities are catalogued", () => {
-  assert.equal(EXTENSION_API_VERSION, "1.86.0");
+  assert.equal(EXTENSION_API_VERSION, "1.87.0");
   assert.deepEqual(
     EXTENSION_CAPABILITIES.map((capability) => capability.id),
     [
@@ -380,6 +380,7 @@ test("extension API version is independent and capabilities are catalogued", () 
       "workbench.tabWorkspaceLimitInfo",
       "workbench.searchReplaceLimitInfo",
       "workbench.commandLimitInfo",
+      "workbench.keybindingSnippetLimitInfo",
     ],
   );
   assert.deepEqual(
@@ -892,6 +893,12 @@ test("extension API version is independent and capabilities are catalogued", () 
     ).map((capability) => capability.id),
     ["workbench.commandLimitInfo"],
   );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.87.0",
+    ).map((capability) => capability.id),
+    ["workbench.keybindingSnippetLimitInfo"],
+  );
 });
 
 test("manifest compatibility combines app and extension API requirements", () => {
@@ -926,7 +933,7 @@ test("manifest compatibility combines app and extension API requirements", () =>
   assert.equal(incompatible.compatibilityStatus, "incompatible");
   assert.equal(incompatible.compatibilityIssues.length, 2);
   assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
-  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.86.0/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.87.0/);
 
   assert.deepEqual(
     evaluateExtensionCompatibility({
@@ -5977,9 +5984,9 @@ test("extension and app info are read only and owner scoped", async () => {
     const app = await invokeExtensionCommand("user", "acme.info-ext", "info.app");
     assert.deepEqual(
       { name: app.name, version: app.version, extensionApiVersion: app.extensionApiVersion },
-      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.86.0" },
+      { name: "Touwa Editor", version: "1.32.0", extensionApiVersion: "1.87.0" },
     );
-    assert.equal(app.capabilities.at(-1).id, "workbench.commandLimitInfo");
+    assert.equal(app.capabilities.at(-1).id, "workbench.keybindingSnippetLimitInfo");
     const enabled = await invokeExtensionCommand("user", "acme.info-ext", "info.enabled");
     assert.equal(enabled.total, 2);
     assert.deepEqual(enabled.extensions.map((item) => item.id), ["acme.info-ext", "other-ext"]);
@@ -7519,7 +7526,7 @@ test("permission info is read only and sanitized", async () => {
   });
   try {
     const all = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.all");
-    assert.equal(all.total, 106);
+    assert.equal(all.total, 107);
     assert.equal(all.truncated, true);
     assert.equal(all.permissions.length, 100);
     assert.equal(all.permissions[0].id, "commands");
@@ -7530,7 +7537,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(all.permissions.at(-1).since, "1.80.0");
     assert.equal(all.permissions.at(-1).declared, false);
     const workbench = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.workbench");
-    assert.equal(workbench.total, 78);
+    assert.equal(workbench.total, 79);
     assert.equal(workbench.permissions.length, 2);
     assert.equal(workbench.truncated, true);
     const since = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.since");
@@ -7558,10 +7565,10 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(format.maxPermissionsReturned, 100);
     assert.equal(format.maxPermissionIdChars, 64);
     const counts = await invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.counts");
-    assert.equal(counts.total, 106);
+    assert.equal(counts.total, 107);
     assert.deepEqual(counts.byCategory, {
       contribution: 8, workspace: 5, window: 8, execution: 2,
-      storage: 2, editor: 3, workbench: 78,
+      storage: 2, editor: 3, workbench: 79,
     });
     assert.equal(counts.bySince["1.0.0"], 6);
     assert.equal(counts.bySince["1.30.0"], 1);
@@ -7621,6 +7628,7 @@ test("permission info is read only and sanitized", async () => {
     assert.equal(counts.bySince["1.84.0"], 1);
     assert.equal(counts.bySince["1.85.0"], 1);
     assert.equal(counts.bySince["1.86.0"], 1);
+    assert.equal(counts.bySince["1.87.0"], 1);
     assert.equal(counts.declaredCount, 2);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badLimit"), /上限は1〜100件/);
     await assert.rejects(invokeExtensionCommand("user", "permissioninfo-ext", "permissioninfo.badCategory"), /分類が不正/);
@@ -7891,7 +7899,7 @@ test("compatibility info is read only and sanitized", async () => {
     const self = await invokeExtensionCommand("user", "compatinfo-ext", "compatinfo.self");
     assert.deepEqual(self, {
       appVersion: "1.39.0",
-      extensionApiVersion: "1.86.0",
+      extensionApiVersion: "1.87.0",
       engineRequirement: ">=1.39.0 <2.0.0",
       apiVersionRequirement: "^1.32.0",
       compatible: true,
@@ -12349,7 +12357,7 @@ test("permission limit info is read only and sanitized", async () => {
     assert.equal(self.hasWorkspace, true);
     assert.equal(self.canUsePermissionInfo, true);
     assert.equal(self.canUsePermissionLimitInfo, true);
-    assert.equal(self.catalogCount, 106);
+    assert.equal(self.catalogCount, 107);
     assert.equal(self.categoryCount, 7);
     assert.equal(self.namespaceCount, 24);
     assert.equal(self.workbenchDeclaredCount, 2);
@@ -16622,5 +16630,220 @@ test("command limit info is capability gated separately from other permissions",
     await assert.rejects(invokeExtensionCommand("user", "nocmdlinfo-ext", "nocmdlinfo.self"), /workbench\.commandLimitInfo/);
   } finally {
     stopExtension("user", "nocmdlinfo-ext");
+  }
+});
+
+
+// ⌨️ キーバインド・スニペット制限の情報の追随（拡張API 1.87.0）。
+// ⌨️ 規則とこの拡張自身の参照可否・件数・上限・宣言・登録の
+// ⌨️ 件数の参照のみで、キー・コマンドID・引数の値・prefix・
+// ⌨️ 本文・他の拡張の状態は返さず、上限の変更もできないこと。
+test("keybinding snippet limit info is read only and sanitized", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "kslinfo-ext",
+    version: "1.0.0",
+    apiVersion: "^1.87.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "kslinfo.all", title: "All" },
+        { command: "kslinfo.registration", title: "Registration" },
+        { command: "kslinfo.one", title: "One" },
+        { command: "kslinfo.unknown", title: "Unknown" },
+        { command: "kslinfo.format", title: "Format" },
+        { command: "kslinfo.counts", title: "Counts" },
+        { command: "kslinfo.self", title: "Self" },
+        { command: "kslinfo.badLimit", title: "Bad Limit" },
+        { command: "kslinfo.badCategory", title: "Bad Category" },
+        { command: "kslinfo.badId", title: "Bad Id" },
+        { command: "kslinfo.run", title: "Run" },
+      ],
+    },
+    capabilities: [
+      "commands", "keybindings", "snippets",
+      "workbench.keybindingSnippetInfo",
+      "workbench.keybindingSnippetLimitInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = async () => {
+      await touwa.languages.registerSnippets("typescript", [
+        { prefix: "secretprefix", body: "secret-body-$1", description: "Secret" },
+        { label: "Second", prefix: "secondprefix", body: "second-body" },
+      ]);
+      await touwa.commands.registerKeybindings([
+        { key: "ctrl+shift+y", command: "kslinfo.run", args: ["secret-arg"] },
+        { key: "alt+f8", command: "kslinfo.run", when: "always" },
+      ]);
+      touwa.commands.registerCommand("kslinfo.all", async () => touwa.keybindingSnippetLimitInfo.getAll());
+      touwa.commands.registerCommand("kslinfo.registration", async () => touwa.keybindingSnippetLimitInfo.getAll({ category: "registration", maxResults: 2 }));
+      touwa.commands.registerCommand("kslinfo.one", async () => touwa.keybindingSnippetLimitInfo.get("registration.counts"));
+      touwa.commands.registerCommand("kslinfo.unknown", async () => touwa.keybindingSnippetLimitInfo.get("registration.unknown"));
+      touwa.commands.registerCommand("kslinfo.format", async () => touwa.keybindingSnippetLimitInfo.getFormat());
+      touwa.commands.registerCommand("kslinfo.counts", async () => touwa.keybindingSnippetLimitInfo.getCounts());
+      touwa.commands.registerCommand("kslinfo.self", async () => touwa.keybindingSnippetLimitInfo.getSelf());
+      touwa.commands.registerCommand("kslinfo.badLimit", async () => touwa.keybindingSnippetLimitInfo.getAll({ maxResults: 101 }));
+      touwa.commands.registerCommand("kslinfo.badCategory", async () => touwa.keybindingSnippetLimitInfo.getAll({ category: "view" }));
+      touwa.commands.registerCommand("kslinfo.badId", async () => touwa.keybindingSnippetLimitInfo.get(""));
+      touwa.commands.registerCommand("kslinfo.run", async () => "ran");
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.94.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 238,
+    onNotification: () => {},
+  });
+  try {
+    const all = await invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.all");
+    assert.equal(all.total, 16);
+    assert.equal(all.truncated, false);
+    assert.equal(all.rules.length, 16);
+    assert.equal(all.rules[0].id, "keybinding.key");
+    assert.equal(all.rules.at(-1).id, "access.isolation");
+    assert.deepEqual(Object.keys(all.rules[0]), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    const registration = await invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.registration");
+    assert.equal(registration.total, 3);
+    assert.equal(registration.rules.length, 2);
+    assert.equal(registration.truncated, true);
+    const one = await invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.one");
+    assert.equal(one.category, "registration");
+    assert.deepEqual(one.limits.map((limit) => [limit.name, limit.value]), [
+      ["keybindingRegistrationsPerExtension", 4],
+      ["keybindingsPerRegistration", 50],
+      ["keybindingsPerExtension", 100],
+      ["snippetRegistrationsPerExtension", 4],
+      ["snippetsPerRegistration", 100],
+      ["snippetsPerExtension", 200],
+      ["registrationRuleCount", 3],
+    ]);
+    assert.equal(
+      await invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.unknown"),
+      null,
+    );
+    const format = await invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.format");
+    assert.deepEqual(format.fields.map((field) => field.name), [
+      "id", "title", "description", "category", "pattern", "examples",
+      "limits", "fields",
+    ]);
+    assert.deepEqual(format.categories.map((item) => item.id), [
+      "keybinding", "snippet", "registration", "conflict",
+      "lifecycle", "access",
+    ]);
+    assert.equal(format.maxRulesReturned, 100);
+    assert.equal(format.maxRuleIdChars, 64);
+    const counts = await invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.counts");
+    assert.equal(counts.total, 16);
+    assert.deepEqual(counts.byCategory, {
+      keybinding: 4, snippet: 4, registration: 3,
+      conflict: 2, lifecycle: 1, access: 2,
+    });
+    assert.equal(counts.totalLimits, 32);
+    assert.equal(counts.totalExamples, 4);
+    const self = await invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.self");
+    assert.deepEqual(Object.keys(self), [
+      "scope", "ready", "running", "hasWorkspace",
+      "canUseKeybindingSnippetInfo", "canUseKeybindingSnippetLimitInfo",
+      "ruleCount", "categoryCount",
+      "canRegisterKeybindings", "canRegisterSnippets", "canRegisterCommands",
+      "declaredCommandCount",
+      "keybindingRegistrationCount", "keybindingCount",
+      "keybindingRegistrationRemaining", "keybindingRemaining",
+      "snippetRegistrationCount", "snippetCount",
+      "snippetRegistrationRemaining", "snippetRemaining",
+      "builtinKeybindingCount", "builtinKeybindings",
+      "keybindingRegistrationsPerExtension", "keybindingsPerRegistration",
+      "keybindingsPerExtension", "keybindingKeyChars", "keybindingKeyParts",
+      "keybindingWhenValues", "keybindingArgs", "keybindingArgChars",
+      "snippetRegistrationsPerExtension", "snippetsPerRegistration",
+      "snippetsPerExtension", "snippetLanguagesPerRegistration",
+      "snippetLabelChars", "snippetPrefixChars", "snippetBodyChars",
+      "snippetDescriptionChars", "snippetDetailChars",
+      "registeredCommandCount", "capabilityCount",
+    ]);
+    assert.equal(self.scope, "user");
+    assert.equal(self.ready, true);
+    assert.equal(self.running, true);
+    assert.equal(self.hasWorkspace, true);
+    assert.equal(self.canUseKeybindingSnippetInfo, true);
+    assert.equal(self.canUseKeybindingSnippetLimitInfo, true);
+    assert.equal(self.ruleCount, 16);
+    assert.equal(self.categoryCount, 6);
+    assert.equal(self.canRegisterKeybindings, true);
+    assert.equal(self.canRegisterSnippets, true);
+    assert.equal(self.canRegisterCommands, true);
+    assert.equal(self.declaredCommandCount, 11);
+    assert.equal(self.keybindingRegistrationCount, 1);
+    assert.equal(self.keybindingCount, 2);
+    assert.equal(self.keybindingRegistrationRemaining, 3);
+    assert.equal(self.keybindingRemaining, 98);
+    assert.equal(self.snippetRegistrationCount, 1);
+    assert.equal(self.snippetCount, 2);
+    assert.equal(self.snippetRegistrationRemaining, 3);
+    assert.equal(self.snippetRemaining, 198);
+    assert.equal(self.builtinKeybindingCount, 17);
+    assert.equal(self.builtinKeybindings, 17);
+    assert.equal(self.keybindingRegistrationsPerExtension, 4);
+    assert.equal(self.keybindingsPerRegistration, 50);
+    assert.equal(self.keybindingsPerExtension, 100);
+    assert.equal(self.keybindingKeyChars, 64);
+    assert.equal(self.keybindingKeyParts, 5);
+    assert.equal(self.keybindingWhenValues, 2);
+    assert.equal(self.keybindingArgs, 8);
+    assert.equal(self.keybindingArgChars, 1024);
+    assert.equal(self.snippetRegistrationsPerExtension, 4);
+    assert.equal(self.snippetsPerRegistration, 100);
+    assert.equal(self.snippetsPerExtension, 200);
+    assert.equal(self.snippetLanguagesPerRegistration, 8);
+    assert.equal(self.snippetLabelChars, 64);
+    assert.equal(self.snippetPrefixChars, 64);
+    assert.equal(self.snippetBodyChars, 4096);
+    assert.equal(self.snippetDescriptionChars, 256);
+    assert.equal(self.snippetDetailChars, 256);
+    assert.equal(self.registeredCommandCount, 11);
+    assert.equal(self.capabilityCount, 5);
+    assert.equal(JSON.stringify(all).includes(base), false);
+    assert.equal(JSON.stringify(self).includes(base), false);
+    assert.equal(JSON.stringify(all).includes("secret"), false);
+    assert.equal(JSON.stringify(self).includes("secret"), false);
+    assert.equal(JSON.stringify(self).includes("ctrl+shift+y"), false);
+    await assert.rejects(invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.badLimit"), /上限は1〜100件/);
+    await assert.rejects(invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.badCategory"), /分類が不正/);
+    await assert.rejects(invokeExtensionCommand("user", "kslinfo-ext", "kslinfo.badId"), /IDが不正/);
+  } finally {
+    stopExtension("user", "kslinfo-ext");
+  }
+});
+
+test("keybinding snippet limit info is capability gated separately from other permissions", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nokslinfo-ext", version: "1.0.0", apiVersion: "^1.87.0", main: "main.js",
+    contributes: { commands: [
+      { command: "nokslinfo.all", title: "All" },
+      { command: "nokslinfo.self", title: "Self" },
+    ] },
+    capabilities: [
+      "commands", "keybindings", "snippets",
+      "workbench.keybindingSnippetInfo",
+    ],
+  };
+  const dir = writeExtension(base, manifest, `const touwa = require("touwa");
+    exports.activate = () => {
+      touwa.commands.registerCommand("nokslinfo.all", async () => touwa.keybindingSnippetLimitInfo.getAll());
+      touwa.commands.registerCommand("nokslinfo.self", async () => touwa.keybindingSnippetLimitInfo.getSelf());
+    };`);
+  await startExtension({
+    info: parseExtensionManifest(JSON.stringify(manifest), "user", manifest.name, "1.94.0"),
+    extensionDir: dir, workspaceRoot: base, ownerId: 239,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(invokeExtensionCommand("user", "nokslinfo-ext", "nokslinfo.all"), /workbench\.keybindingSnippetLimitInfo/);
+    await assert.rejects(invokeExtensionCommand("user", "nokslinfo-ext", "nokslinfo.self"), /workbench\.keybindingSnippetLimitInfo/);
+  } finally {
+    stopExtension("user", "nokslinfo-ext");
   }
 });
