@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [1.93.0] - 2026-12-25
+
+### Added
+
+- 拡張APIのさらなる拡大（拡張API `1.86.0`）: `workbench.commandLimitInfo` 権限に対応するコマンド制限の情報の追随APIを追加。ターミナル制限の情報は拡張API `1.74.0` で実装済みのため重複させず、未整備だったコマンド側を新権限・名前空間で補う判断とし、コマンドの情報（`workbench.commandInfo`）とは分離した。`touwa.commandLimitInfo.getAll(options?)` は拡張のコマンド制限まわりの規則16件の一覧 `{ rules, truncated, total }`（各項目は `{ id, title, description, category, pattern, examples, limits, fields }`、分類で絞り込み可）を返し、`touwa.commandLimitInfo.get(id)` / `getFormat()` / `getCounts()` はIDで1件（未知のIDは `null`）・形式（項目説明・分類の説明と上限）・分類別の件数集計を、`touwa.commandLimitInfo.getSelf()` はこの拡張自身のコマンドの参照可否・件数・上限・宣言・登録の件数 `{ scope, ready, running, hasWorkspace, canUseCommandInfo, canUseCommandLimitInfo, ruleCount, categoryCount, canRegisterCommands, canExecuteWorkbenchCommands, unregisteredCommandCount, workbenchCommandCount, declaredCommands, statusBarCommandChars, workbenchCommands, workbenchCommandIdChars, invokeTimeoutMs, keybindingArgs, keybindingArgChars, treeCommandArgs, treeCommandArgChars, notificationActions, declaredCommandCount, registeredCommandCount, capabilityCount }` を返す。規則はマニフェストでの宣言の上限・宣言済みコマンドだけ登録できること・ステータスバー項目のコマンド指定の上限、ハンドラーの登録・二重登録の拒否と破棄・Main 側での再検証、登録済みコマンドの実行・実行のタイムアウト上限・本体コマンドの許可リストの上限・実行契機での再検証、キーバインドとツリービュー項目の引数の上限・通知ボタンのコマンドの上限、無効化・終了時の片付け、権限ごとの分離と参照のみ・所有の分離と Main 側の検証で、コマンド名・表示名・引数や他の拡張の状態は返さない。参照のみで上限は変更できない。権限カタログは106件
+
+### Changed
+
+- コマンド制限まわりの上限（コマンドまわりの規則・分類・宣言と登録と実行と引数と終了・片付けと分離の件数・宣言できるコマンドと本体コマンドと引数と通知ボタンの件数・コマンドIDと引数の文字数・実行結果の待ち時間・権限カタログの件数・参照頻度・一覧と規則IDの上限）を `src/shared/command-limit-info.ts` へ集約し、コマンド・ワークベンチ操作・権限カタログの正本と同じ値を参照するよう統一。コマンドの情報で返す一覧と規則IDの上限もこの正本を参照するよう統一。互換判定の情報の例を本体 `1.93.0`・拡張API `~1.86.0` / `1.86.x` へ追随
+
 ## [1.92.0] - 2026-12-25
 
 ### Added

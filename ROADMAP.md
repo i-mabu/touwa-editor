@@ -115,7 +115,8 @@
 - ✅ 拡張APIのさらなる拡大（`workbench.configurationSecretsLimitInfo` 権限の拡張の設定・シークレット制限まわりの規則と自身の参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.83.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.tabWorkspaceLimitInfo` 権限の拡張のワークスペース・ファイル制限まわりの規則と自身の参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.84.0`）
 - ✅ 拡張APIのさらなる拡大（`workbench.searchReplaceLimitInfo` 権限の拡張の検索・置換制限まわりの規則と自身の参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.85.0`）
-- ✅ 拡張 API のバージョニング（拡張API `1.85.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
+- ✅ 拡張APIのさらなる拡大（`workbench.commandLimitInfo` 権限の拡張のコマンド制限まわりの規則と自身の参照可否・件数・上限・宣言・登録の件数の参照、拡張API `1.86.0`）
+- ✅ 拡張 API のバージョニング（拡張API `1.86.0`、`apiVersion` と `engines.touwa` の互換判定・理由表示）
 
 ## 将来の検討事項
 

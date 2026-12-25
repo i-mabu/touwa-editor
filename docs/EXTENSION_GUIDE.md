@@ -34,7 +34,7 @@ extensions/
 
 ## バージョン宣言
 
-- 現在の拡張APIは `1.85.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
+- 現在の拡張APIは `1.86.0` です。新しい拡張では `apiVersion` に要求範囲（通常は `"^1.0.0"`）を明示してください
 - 本体版にも下限・上限がある場合だけ、`engines.touwa` へ本体版の範囲を書いてください。拡張APIの互換性は `apiVersion` で表します
 - `apiVersion` 未指定のマニフェストは「従来形式」として互換扱いになり、有効化もできますが、明示宣言を推奨します
 - 範囲記法と互換状態の詳細は [EXTENSIONS.md](EXTENSIONS.md) を参照してください
@@ -147,6 +147,7 @@ extensions/
 - `workbench.configurationSecretsLimitInfo` 権限（拡張API 1.83.0）では `await touwa.configurationSecretsLimitInfo.getAll()` で拡張の設定・シークレット制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.configurationSecretsLimitInfo.get("secrets.entries")` で1件を、`await touwa.configurationSecretsLimitInfo.getFormat()` / `getCounts()` で形式と件数集計を、`await touwa.configurationSecretsLimitInfo.getSelf()` でこの拡張自身の設定・シークレットの参照可否・件数・上限・宣言・登録の件数（規則・分類・参照可否・保管と暗号化の利用可否・設定とシークレットの件数・上限・宣言／登録コマンドの件数など）を参照できます。設定値・シークレット値・キー・他の拡張の状態は返らず、上限の変更もできません
 - `workbench.tabWorkspaceLimitInfo` 権限（拡張API 1.84.0）では `await touwa.tabWorkspaceLimitInfo.getAll()` で拡張のワークスペース・ファイル制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.tabWorkspaceLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` でIDで1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限・宣言・登録の件数を参照できます。ファイルパス・内容・ワークスペース名・他の拡張の状態は返らず、上限は変更できません
 - `workbench.searchReplaceLimitInfo` 権限（拡張API 1.85.0）では `await touwa.searchReplaceLimitInfo.getAll()` で拡張の検索・置換制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.searchReplaceLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限・宣言・登録の件数を参照できます。検索語・置換文字列・ファイルパス・他の拡張の状態は返らず、上限の変更もできません
+- `workbench.commandLimitInfo` 権限（拡張API 1.86.0）では `await touwa.commandLimitInfo.getAll()` で拡張のコマンド制限まわりの規則16件の一覧（分類で絞り込み可、最大100件）を、`await touwa.commandLimitInfo.get(id)` / `getFormat()` / `getCounts()` / `getSelf()` で1件・形式・分類別の件数集計・この拡張自身の参照可否・件数・上限・宣言・登録の件数を参照できます。コマンド名・表示名・引数・他の拡張の状態は返らず、上限の変更もできません
 - `notifications` 権限では `showWarningMessage` / `showErrorMessage` も使え、ボタン `{ title, command }` を付けられます（`commands` 権限も必要）。実行できるのはマニフェスト宣言済みコマンドだけで、選ばれたボタンが戻り値で返ります
 
 使えるAPIの一覧と例は [EXTENSIONS.md](EXTENSIONS.md) を参照してください。

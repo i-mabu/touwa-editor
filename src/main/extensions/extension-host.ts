@@ -3013,6 +3013,36 @@ globalThis.__touwaBootstrap = (bridge, metaJson) => {
         return callApi("workbench.getSearchReplaceLimitSelf", {});
       },
     }),
+    commandLimitInfo: Object.freeze({
+      getAll: (options) => {
+        requireCapability("workbench.commandLimitInfo");
+        const opts =
+          options && typeof options === "object" ? options : {};
+        return callApi("workbench.getCommandLimitRules", {
+          maxResults: opts.maxResults,
+          category:
+            opts.category === undefined ? undefined : String(opts.category),
+        });
+      },
+      get: (id) => {
+        requireCapability("workbench.commandLimitInfo");
+        return callApi("workbench.getCommandLimitRule", {
+          id: String(id ?? ""),
+        });
+      },
+      getFormat: () => {
+        requireCapability("workbench.commandLimitInfo");
+        return callApi("workbench.getCommandLimitFormat", {});
+      },
+      getCounts: () => {
+        requireCapability("workbench.commandLimitInfo");
+        return callApi("workbench.getCommandLimitCounts", {});
+      },
+      getSelf: () => {
+        requireCapability("workbench.commandLimitInfo");
+        return callApi("workbench.getCommandLimitSelf", {});
+      },
+    }),
     window: Object.freeze({
       showInformationMessage: (message, ...actions) =>
         showMessage("information", message, actions),

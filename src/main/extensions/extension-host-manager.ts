@@ -168,6 +168,15 @@ import {
   type SearchReplaceLimitRuleInfo,
 } from "../../shared/search-replace-limit-info.ts";
 import {
+  COMMAND_LIMIT_CATEGORY_VALUES,
+  COMMAND_LIMIT_LIMITS,
+  COMMAND_LIMIT_RULES,
+  COMMAND_LIMIT_RULE_FIELDS,
+  commandLimitRuleForId,
+  type CommandLimitCategoryId,
+  type CommandLimitRuleInfo,
+} from "../../shared/command-limit-info.ts";
+import {
   WORKBENCH_OPERATION_CATEGORY_VALUES,
   WORKBENCH_OPERATION_LIMITS,
   WORKBENCH_OPERATION_RULES,
@@ -3239,6 +3248,64 @@ export type ExtensionSearchReplaceLimitSelfInfo = {
   capabilityCount: number;
 };
 
+/** 💡 コマンド制限まわりの規則の一覧。 */
+export type ExtensionCommandLimitRuleListResult = {
+  rules: CommandLimitRuleInfo[];
+  truncated: boolean;
+  total: number;
+};
+
+/** 💡 コマンド制限まわりの形式の情報。分類の説明と上限つき。 */
+export type ExtensionCommandLimitFormatInfo = {
+  fields: RegistrationFieldInfo[];
+  categories: {
+    id: CommandLimitCategoryId; description: string;
+  }[];
+  maxRulesReturned: number;
+  maxRuleIdChars: number;
+};
+
+/** 💡 コマンド制限まわりの規則の件数集計。分類別と上限の合計。 */
+export type ExtensionCommandLimitCounts = {
+  total: number;
+  byCategory: Record<CommandLimitCategoryId, number>;
+  totalLimits: number;
+  totalExamples: number;
+};
+
+/**
+ * 💡 この拡張自身のコマンドの参照可否と件数・上限・宣言・登録の件数。
+ * 💡 コマンド名・表示名・引数・他の拡張の状態は含めない。
+ * 💡 参照のみで上限は変更できない。
+ */
+export type ExtensionCommandLimitSelfInfo = {
+  scope: "user" | "workspace";
+  ready: boolean;
+  running: boolean;
+  hasWorkspace: boolean;
+  canUseCommandInfo: boolean;
+  canUseCommandLimitInfo: boolean;
+  ruleCount: number;
+  categoryCount: number;
+  canRegisterCommands: boolean;
+  canExecuteWorkbenchCommands: boolean;
+  unregisteredCommandCount: number;
+  workbenchCommandCount: number;
+  declaredCommands: number;
+  statusBarCommandChars: number;
+  workbenchCommands: number;
+  workbenchCommandIdChars: number;
+  invokeTimeoutMs: number;
+  keybindingArgs: number;
+  keybindingArgChars: number;
+  treeCommandArgs: number;
+  treeCommandArgChars: number;
+  notificationActions: number;
+  declaredCommandCount: number;
+  registeredCommandCount: number;
+  capabilityCount: number;
+};
+
 /** 💡 ワークベンチ操作制限まわりの規則の一覧。 */
 export type ExtensionWorkbenchOperationRuleListResult = {
   rules: WorkbenchOperationRuleInfo[];
@@ -5079,8 +5146,15 @@ const MAX_CONFIGURATION_SECRETS_RULES_RETURNED =
 const MAX_CONFIGURATION_SECRETS_RULE_ID_CHARS =
   CONFIGURATION_SECRETS_LIMIT_LIMITS.ruleIdChars;
 const MAX_CONFIGURATION_SECRETS_RULE_TEXT_CHARS = 512;
-const MAX_COMMAND_RULES_RETURNED = 100;
-const MAX_COMMAND_RULE_ID_CHARS = 64;
+const MAX_COMMAND_RULES_RETURNED =
+  COMMAND_LIMIT_LIMITS.rulesReturned;
+const MAX_COMMAND_RULE_ID_CHARS =
+  COMMAND_LIMIT_LIMITS.ruleIdChars;
+const MAX_COMMAND_LIMIT_RULES_RETURNED =
+  COMMAND_LIMIT_LIMITS.rulesReturned;
+const MAX_COMMAND_LIMIT_RULE_ID_CHARS =
+  COMMAND_LIMIT_LIMITS.ruleIdChars;
+const MAX_COMMAND_LIMIT_RULE_TEXT_CHARS = 512;
 const MAX_COMMAND_RULE_TEXT_CHARS = 512;
 const MAX_KEYBINDING_SNIPPET_RULES_RETURNED = 100;
 const MAX_KEYBINDING_SNIPPET_RULE_ID_CHARS = 64;
@@ -16148,6 +16222,214 @@ function getSearchReplaceLimitSelf(
 }
 
 
+/** 💡 コマンド制限まわりの規則を公開用に整える。 */
+function asCommandLimitRuleInfo(
+  rule: CommandLimitRuleInfo,
+): CommandLimitRuleInfo {
+  const clean = (value: string): string =>
+    sanitizeStatusBarText(
+      value,
+      MAX_COMMAND_LIMIT_RULE_TEXT_CHARS,
+    ).trim();
+  return {
+    id: rule.id.slice(
+      0, MAX_COMMAND_LIMIT_RULE_ID_CHARS),
+    title: clean(rule.title),
+    description: clean(rule.description),
+    category: rule.category,
+    pattern: rule.pattern === null ? null : clean(rule.pattern),
+    examples: rule.examples.slice(0, 8).map((example) => clean(example)),
+    limits: rule.limits.map((limit) => ({ ...limit })),
+    fields: rule.fields.map((field) => ({ ...field })),
+  };
+}
+
+/** 💡 コマンド制限まわりの規則の一覧上限を検証する。 */
+function commandLimitRuleListLimit(
+  value: unknown,
+): number {
+  if (value === undefined || value === null) {
+    return MAX_COMMAND_LIMIT_RULES_RETURNED;
+  }
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > MAX_COMMAND_LIMIT_RULES_RETURNED
+  ) {
+    throw new Error(
+      `コマンド制限まわりの規則の上限は1〜${MAX_COMMAND_LIMIT_RULES_RETURNED}件で指定してください。`,
+    );
+  }
+  return value;
+}
+
+/**
+ * 💡 コマンド制限まわりの規則の一覧を返す。
+ * 💡 分類で絞り込める。参照のみで上限は変更できない。
+ */
+function getCommandLimitRules(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): ExtensionCommandLimitRuleListResult {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.commandLimitInfo",
+  );
+  const maxResults = commandLimitRuleListLimit(
+    args.maxResults,
+  );
+  let category: CommandLimitCategoryId | null = null;
+  if (args.category !== undefined && args.category !== null) {
+    const allowed = COMMAND_LIMIT_CATEGORY_VALUES.map(
+      (value) => value.id,
+    );
+    if (
+      typeof args.category !== "string" ||
+      !allowed.includes(
+        args.category as CommandLimitCategoryId)
+    ) {
+      throw new Error(
+        "コマンド制限まわりの規則の分類が不正です。");
+    }
+    category = args.category as CommandLimitCategoryId;
+  }
+  const filtered = COMMAND_LIMIT_RULES.filter(
+    (rule) => category === null || rule.category === category,
+  ).map((rule) => asCommandLimitRuleInfo(rule));
+  return {
+    rules: filtered.slice(0, maxResults),
+    truncated: filtered.length > maxResults,
+    total: filtered.length,
+  };
+}
+
+/**
+ * 💡 IDでコマンド制限まわりの規則1件を返す。
+ * 💡 未知のIDは null、形式が不正なIDは拒否する。
+ */
+function getCommandLimitRule(
+  entry: RunningExtension,
+  args: Record<string, unknown>,
+): CommandLimitRuleInfo | null {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.commandLimitInfo",
+  );
+  const id = args.id;
+  if (
+    typeof id !== "string" ||
+    id.trim() === "" ||
+    id.length > MAX_COMMAND_LIMIT_RULE_ID_CHARS ||
+    /[\u0000-\u001f\u007f]/.test(id)
+  ) {
+    throw new Error(
+      "コマンド制限まわりの規則のIDが不正です。");
+  }
+  const rule = commandLimitRuleForId(id.trim());
+  return rule === null
+    ? null
+    : asCommandLimitRuleInfo(rule);
+}
+
+/** 💡 コマンド制限まわりの形式と上限を返す。 */
+function getCommandLimitFormat(
+  entry: RunningExtension,
+): ExtensionCommandLimitFormatInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.commandLimitInfo",
+  );
+  return {
+    fields: COMMAND_LIMIT_RULE_FIELDS.map((field) => ({
+      ...field,
+    })),
+    categories: COMMAND_LIMIT_CATEGORY_VALUES.map(
+      (value) => ({ ...value }),
+    ),
+    maxRulesReturned: MAX_COMMAND_LIMIT_RULES_RETURNED,
+    maxRuleIdChars: MAX_COMMAND_LIMIT_RULE_ID_CHARS,
+  };
+}
+
+/** 💡 コマンド制限まわりの規則の件数を分類で集計する。 */
+function getCommandLimitCounts(
+  entry: RunningExtension,
+): ExtensionCommandLimitCounts {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.commandLimitInfo",
+  );
+  const counts: ExtensionCommandLimitCounts = {
+    total: COMMAND_LIMIT_RULES.length,
+    byCategory: {
+      declaration: 0, registration: 0, execution: 0,
+      arguments: 0, lifecycle: 0, access: 0,
+    },
+    totalLimits: 0,
+    totalExamples: 0,
+  };
+  for (const rule of COMMAND_LIMIT_RULES) {
+    counts.byCategory[rule.category] += 1;
+    counts.totalLimits += rule.limits.length;
+    counts.totalExamples += rule.examples.length;
+  }
+  return counts;
+}
+
+/**
+ * 💡 この拡張自身のコマンドの参照可否と件数・上限・宣言・登録の
+ * 💡 件数を返す。コマンド名・表示名・引数・他の拡張の状態は
+ * 💡 返さない。参照のみで上限は変更できない。
+ */
+function getCommandLimitSelf(
+  entry: RunningExtension,
+): ExtensionCommandLimitSelfInfo {
+  requireWorkbenchInfoOperation(
+    entry,
+    "workbench.commandLimitInfo",
+  );
+  return {
+    scope: entry.info.scope,
+    ready: entry.ready,
+    running: entry.ready,
+    hasWorkspace: entry.workspaceRoot !== null,
+    canUseCommandInfo: entry.info.capabilities.includes(
+      "workbench.commandInfo",
+    ),
+    canUseCommandLimitInfo: entry.info.capabilities.includes(
+      "workbench.commandLimitInfo",
+    ),
+    ruleCount: COMMAND_LIMIT_LIMITS.ruleCount,
+    categoryCount: COMMAND_LIMIT_LIMITS.categoryCount,
+    canRegisterCommands:
+      entry.info.capabilities.includes("commands"),
+    canExecuteWorkbenchCommands: entry.info.capabilities.includes(
+      "workbench.commands",
+    ),
+    unregisteredCommandCount: Math.max(
+      0,
+      entry.info.commands.length - entry.registeredCommands.size,
+    ),
+    workbenchCommandCount: COMMAND_LIMIT_LIMITS.workbenchCommands,
+    declaredCommands: COMMAND_LIMIT_LIMITS.declaredCommands,
+    statusBarCommandChars:
+      COMMAND_LIMIT_LIMITS.statusBarCommandChars,
+    workbenchCommands: COMMAND_LIMIT_LIMITS.workbenchCommands,
+    workbenchCommandIdChars:
+      COMMAND_LIMIT_LIMITS.workbenchCommandIdChars,
+    invokeTimeoutMs: COMMAND_LIMIT_LIMITS.invokeTimeoutMs,
+    keybindingArgs: COMMAND_LIMIT_LIMITS.keybindingArgs,
+    keybindingArgChars: COMMAND_LIMIT_LIMITS.keybindingArgChars,
+    treeCommandArgs: COMMAND_LIMIT_LIMITS.treeCommandArgs,
+    treeCommandArgChars: COMMAND_LIMIT_LIMITS.treeCommandArgChars,
+    notificationActions: COMMAND_LIMIT_LIMITS.notificationActions,
+    declaredCommandCount: entry.info.commands.length,
+    registeredCommandCount: entry.registeredCommands.size,
+    capabilityCount: entry.info.capabilities.length,
+  };
+}
+
 /** 💡 ワークベンチ操作制限まわりの規則を公開用に整える。 */
 function asWorkbenchOperationRuleInfo(
   rule: WorkbenchOperationRuleInfo,
@@ -22951,6 +23233,21 @@ async function handleApiCall(
     }
     case "workbench.getSearchReplaceLimitSelf": {
       return getSearchReplaceLimitSelf(entry);
+    }
+    case "workbench.getCommandLimitRules": {
+      return getCommandLimitRules(entry, args);
+    }
+    case "workbench.getCommandLimitRule": {
+      return getCommandLimitRule(entry, args);
+    }
+    case "workbench.getCommandLimitFormat": {
+      return getCommandLimitFormat(entry);
+    }
+    case "workbench.getCommandLimitCounts": {
+      return getCommandLimitCounts(entry);
+    }
+    case "workbench.getCommandLimitSelf": {
+      return getCommandLimitSelf(entry);
     }
     default:
       throw new Error(`未知の拡張 API です: ${method}`);
