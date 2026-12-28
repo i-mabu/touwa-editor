@@ -13,7 +13,7 @@ in a single app.
 | --- | --- |
 | Status | In development (Phases 1–4 complete) |
 | Runs on | Local (Windows desktop app; Linux AppImage builds also exist) |
-| Implementation | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.52 |
+| Implementation | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.58 |
 
 The Japanese README ([README.ja.md](README.ja.md)) carries the full
 feature list, including every extension API area. This page is the
