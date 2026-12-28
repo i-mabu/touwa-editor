@@ -36,7 +36,7 @@
     "node-pty": "^1.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "^5.9.3",
+    "typescript": "^7.1.2",
     "typescript-language-server": "^6.1.0"
   },
   "description": "A secure, extensible desktop code editor foundation.",
