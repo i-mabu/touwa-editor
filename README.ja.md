@@ -10,7 +10,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 | ---------- | ------------------------------------------------------------ |
 | 状態       | 開発中（Phase 1〜4 完了）                  |
 | 稼働先     | ローカル（Windows デスクトップアプリ）                       |
-| 実装       | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.52 |
+| 実装       | Electron 45 / React 19 / TypeScript 5.9 / Monaco Editor 0.58 |
 
 ## 特徴
 

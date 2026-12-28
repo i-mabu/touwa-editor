@@ -86,7 +86,8 @@ type PaneId =
 type PanelId = "problems" | "tasks" | "terminal";
 
 type EditorInstance = Parameters<OnMount>[0];
-type MonacoApi = Parameters<OnMount>[1];
+// 💡 monaco-editor 0.58では@monaco-editor/react経由の型推論が切れるため、本体の型を正とする
+type MonacoApi = typeof Monaco;
 
 type PendingJump = {
   relativePath: string;

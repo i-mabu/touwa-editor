@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 
+- monaco-editor 0.52.2 → 0.58.0（#117 の minor-and-patch グループ更新、electron 45.8.2・@types/react 19.3.4 を含む）へ追随。0.58 の exports 仕様変更で worker の import パス（`esm/vs/` 省略）と `@monaco-editor/react` 経由の型推論が切れたため、worker パスと `MonacoApi` 型定義（本体型を正とする）を修正した
 - Issue・Pull Requestテンプレートの重複（旧Markdown形式と汎用PRテンプレート）を整理し、タスク用をIssueフォーム形式へそろえた（全リポジトリCI・設定再確認、2026-12-28）
 
 ### 追加
