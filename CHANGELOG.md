@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Issue・Pull Requestテンプレートの重複（旧Markdown形式と汎用PRテンプレート）を整理し、タスク用をIssueフォーム形式へそろえた（全リポジトリCI・設定再確認、2026-12-28）
+
 ### 追加
 
 - 依存関係の安定化（#115）。CI にロック済み依存の監査（`npm audit --audit-level=high`）を追加し、Dependabot を週次化して minor/patch を生態系ごとにグループ化した（major は個別 PR のまま）。更新・戻し手順を CONTRIBUTING（英日）に明記。ロック内容とバージョン表記は不変
