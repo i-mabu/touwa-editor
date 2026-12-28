@@ -1,0 +1,23 @@
+name: タスク
+description: 作業項目（リファクタリング、ドキュメント、調査など）
+title: "task: "
+labels: ["task"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 概要
+    validations:
+      required: true
+  - type: textarea
+    id: work
+    attributes:
+      label: 作業内容
+    validations:
+      required: true
+  - type: textarea
+    id: completion
+    attributes:
+      label: 完了条件
+    validations:
+      required: true
