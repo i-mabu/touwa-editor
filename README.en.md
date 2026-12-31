@@ -85,7 +85,7 @@ English overview.
   workspace boundary (including real-path resolution) before it runs
 - Processes always run with `shell: false`, bare executable names
   only, and arguments passed as an array
-- See [SECURITY.md](SECURITY.md) and
+- See [SECURITY.en.md](SECURITY.en.md) and
   [docs/IPC_API.md](docs/IPC_API.md) (Japanese) for details
 
 ## Development
@@ -119,9 +119,9 @@ the [docs index](docs/README.en.md).
 - [DEVELOPMENT.md](DEVELOPMENT.md) — development procedure
 - [TESTING.md](TESTING.md) — tests and verification
 - [ROADMAP.md](ROADMAP.md) — phase plan
-- [SECURITY.md](SECURITY.md) ([日本語](SECURITY.ja.md)) — security
+- [SECURITY.en.md](SECURITY.en.md) ([日本語](SECURITY.md)) — security
   model
-- [CONTRIBUTING.md](CONTRIBUTING.md) ([日本語](CONTRIBUTING.ja.md)) —
+- [CONTRIBUTING.en.md](CONTRIBUTING.en.md) ([日本語](CONTRIBUTING.md)) —
   contribution procedure
 - [RELEASE.md](RELEASE.md) — release procedure
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — user guide

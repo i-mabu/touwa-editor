@@ -33,7 +33,7 @@
 - [DEVELOPMENT.md](../DEVELOPMENT.md) — 開発手順
 - [TESTING.md](../TESTING.md) — テストと検証の内容
 - [ROADMAP.md](../ROADMAP.md) — フェーズ計画
-- [SECURITY.ja.md](../SECURITY.ja.md) — セキュリティモデル
-- [CONTRIBUTING.ja.md](../CONTRIBUTING.ja.md) —
+- [SECURITY.md](../SECURITY.md) — セキュリティモデル
+- [CONTRIBUTING.md](../CONTRIBUTING.md) —
   コントリビューション手順
 - [RELEASE.md](../RELEASE.md) — リリース手順

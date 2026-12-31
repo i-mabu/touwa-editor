@@ -37,6 +37,6 @@ index is the English entry point. The project overview is in the
 - [DEVELOPMENT.md](../DEVELOPMENT.md) — development procedure
 - [TESTING.md](../TESTING.md) — tests and verification
 - [ROADMAP.md](../ROADMAP.md) — phase plan
-- [SECURITY.md](../SECURITY.md) — security model
-- [CONTRIBUTING.md](../CONTRIBUTING.md) — contribution procedure
+- [SECURITY.en.md](../SECURITY.en.md) — security model
+- [CONTRIBUTING.en.md](../CONTRIBUTING.en.md) — contribution procedure
 - [RELEASE.md](../RELEASE.md) — release procedure

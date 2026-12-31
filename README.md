@@ -32,7 +32,7 @@ Electron + React + Monaco Editor で構築した、ローカル完結型のエ�
 - レンダラーは `contextIsolation: true` / `nodeIntegration: false` / `sandbox: true` で動作し、Node.js API には一切触れません
 - ファイル操作はすべて Main プロセスでワークスペース境界（実パス解決を含む）を検証してから実行します
 - プロセス実行は `shell: false` 固定、コマンドは裸の実行ファイル名のみ、引数は配列で渡します
-- 詳細は [SECURITY.ja.md](SECURITY.ja.md) と [docs/IPC_API.md](docs/IPC_API.md) を参照してください
+- 詳細は [SECURITY.md](SECURITY.md) と [docs/IPC_API.md](docs/IPC_API.md) を参照してください
 
 ## 開発
 
@@ -62,8 +62,8 @@ build.bat      # Windows
 - [DEVELOPMENT.md](DEVELOPMENT.md) — 開発手順
 - [TESTING.md](TESTING.md) — テストと検証の内容
 - [ROADMAP.md](ROADMAP.md) — フェーズ計画
-- [SECURITY.ja.md](SECURITY.ja.md) — セキュリティモデル
-- [CONTRIBUTING.ja.md](CONTRIBUTING.ja.md) — コントリビューション手順
+- [SECURITY.md](SECURITY.md) — セキュリティモデル
+- [CONTRIBUTING.md](CONTRIBUTING.md) — コントリビューション手順
 - [RELEASE.md](RELEASE.md) — リリース手順
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — 使い方
 - [docs/IPC_API.md](docs/IPC_API.md) — IPC 契約
