@@ -1,7 +1,7 @@
 // 🧩 Phase 4 verification: extension detection and the settings
 // system are wired from the services through IPC to the panes.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,11 +18,29 @@ function check(condition, message) {
 }
 
 function requireTokens(rel, tokens) {
-  const content = readFileSync(path.join(root, rel), "utf8");
+  // 💡 分割モジュールは複数ファイルの連結で検査する。
+  const files = Array.isArray(rel) ? rel : [rel];
+  const content = files
+    .map((file) => readFileSync(path.join(root, file), "utf8"))
+    .join("\n");
   for (const token of tokens) {
-    check(content.includes(token), `${rel} contains ${JSON.stringify(token)}`);
+    check(
+      content.includes(token),
+      `${files.join(" + ")} contains ${JSON.stringify(token)}`,
+    );
   }
 }
+
+// 💡 Extension Host 管理はファサード＋分割ファイル群で1モジュール。
+const extensionHostManagerFiles = [
+  "src/main/extensions/extension-host-manager.ts",
+  ...readdirSync(
+    path.join(root, "src/main/extensions/extension-host-manager"),
+  )
+    .filter((name) => name.endsWith(".ts"))
+    .sort()
+    .map((name) => `src/main/extensions/extension-host-manager/${name}`),
+];
 
 requireTokens("src/main/extensions/extensions-service.ts", [
   "scanExtensions",
@@ -74,7 +92,7 @@ requireTokens("src/main/extensions/extension-host.ts", [
   "onDidChangeWorkspace",
 ]);
 
-requireTokens("src/main/extensions/extension-host-manager.ts", [
+requireTokens(extensionHostManagerFiles, [
   "startExtension",
   "stopExtension",
   "invokeExtensionCommand",

@@ -1,0 +1,3759 @@
+// 🧩 Phase 4 テストの分割ファイル 1/8（48 件）。
+// 💡 test-phase4.mjs が登録順に読み込む。単体でも node --test で実行できる。
+
+import {
+  COLOR_THEMES,
+  COLOR_THEME_IDS,
+  DEFAULT_COLOR_THEME_ID,
+  EXTENSION_API_VERSION,
+  EXTENSION_CAPABILITIES,
+  SETTING_DEFS,
+  assert,
+  cancelProgress,
+  createExtensionStorage,
+  deliverWebviewMessage,
+  emitExtensionEvent,
+  engineSatisfied,
+  evaluateExtensionCompatibility,
+  evaluateVersionRange,
+  extensionStartBlocker,
+  fakeCipher,
+  fs,
+  getEffectiveSettings,
+  invokeExtensionCommand,
+  invokeLanguageProviders,
+  invokeStatusBarItem,
+  invokeTreeItem,
+  isColorThemeId,
+  listExtensionDebugConfigurations,
+  listExtensionTasks,
+  loadEnabledExtensions,
+  mergeSettings,
+  parseExtensionManifest,
+  parseSettingsFile,
+  path,
+  resolveColorTheme,
+  resolveExtensionEntry,
+  resolveInputBox,
+  resolveNotification,
+  resolveQuickPick,
+  runExtensionTask,
+  saveEnabledExtensions,
+  scanExtensions,
+  setUserSetting,
+  settingDef,
+  startExtension,
+  startExtensionDebugConfiguration,
+  stopExtension,
+  stopExtensionTask,
+  storageExtension,
+  tempDir,
+  test,
+  validateSettingValue,
+  writeExtension,
+} from "./helpers.mjs";
+
+test("engineSatisfied handles wildcard, caret and exact ranges fail-closed", () => {
+  assert.equal(engineSatisfied(undefined, "1.0.0"), true);
+  assert.equal(engineSatisfied("*", "1.0.0"), true);
+  assert.equal(engineSatisfied("^1.0.0", "1.2.3"), true);
+  assert.equal(engineSatisfied("^1.0.0", "2.0.0"), false);
+  assert.equal(engineSatisfied("^1.2.0", "1.1.0"), false);
+  assert.equal(engineSatisfied("1.0.0", "1.0.0"), true);
+  assert.equal(engineSatisfied("1.0.0", "1.0.1"), false);
+  assert.equal(engineSatisfied(">=1.0.0", "9.9.9"), true);
+  assert.equal(engineSatisfied("latest", "9.9.9"), false);
+  assert.equal(engineSatisfied("^1.0.0", "not-a-version"), false);
+});
+
+test("version ranges accept partial versions and prerelease targets", () => {
+  assert.equal(engineSatisfied("^1", "1.9.0"), true);
+  assert.equal(engineSatisfied("^1", "2.0.0"), false);
+  assert.equal(engineSatisfied("^1.2", "1.9.0"), true);
+  assert.equal(engineSatisfied("^0.2", "0.3.0"), false);
+  assert.equal(engineSatisfied("~1", "1.9.0"), true);
+  assert.equal(engineSatisfied("~1.2", "1.3.0"), false);
+  assert.equal(engineSatisfied(">=1.2", "1.2.0"), true);
+  assert.equal(engineSatisfied(">= 1.2.0", "1.2.0"), true);
+  assert.equal(engineSatisfied("v1.2.3", "1.2.3"), true);
+  assert.equal(engineSatisfied("!=1.2.3", "1.2.4"), true);
+  assert.equal(engineSatisfied("1.2", "1.2.9"), true);
+  assert.equal(engineSatisfied("1.2", "1.3.0"), false);
+  assert.equal(engineSatisfied("^1.0.0", "1.74.0-beta.1"), true);
+  assert.equal(
+    evaluateVersionRange("99999999999999999999.x", "1.0.0").valid,
+    false,
+  );
+});
+
+test("legacy manifests expire at extension API 2.0", () => {
+  const legacy = evaluateExtensionCompatibility({
+    engineRequirement: null,
+    apiVersionRequirement: null,
+    appVersion: "2.0.0",
+    extensionApiVersion: "2.0.0",
+  });
+  assert.equal(legacy.compatible, false);
+  assert.equal(legacy.status, "incompatible");
+});
+
+test("capability since newer than declared range warns but stays compatible", () => {
+  const warned = evaluateExtensionCompatibility({
+    engineRequirement: null,
+    apiVersionRequirement: "^1.0.0",
+    appVersion: "1.74.0",
+    extensionApiVersion: "1.67.0",
+    capabilities: ["workbench.responseLimitInfo"],
+  });
+  assert.equal(warned.compatible, true);
+  assert.equal(warned.issues.length, 1);
+  assert.match(warned.issues[0], /responseLimitInfo/);
+  const aligned = evaluateExtensionCompatibility({
+    engineRequirement: null,
+    apiVersionRequirement: "^1.66.0",
+    appVersion: "1.74.0",
+    extensionApiVersion: "1.67.0",
+    capabilities: ["workbench.responseLimitInfo"],
+  });
+  assert.deepEqual(aligned.issues, []);
+});
+
+test("parseExtensionManifest applies defaults and splits capabilities", () => {
+  const info = parseExtensionManifest(
+    JSON.stringify({
+      name: "hello-ext",
+      version: "0.2.1",
+      publisher: "acme",
+      displayName: "Hello",
+      contributes: {
+        commands: [{ command: "hello.run", title: "Run Hello" }],
+      },
+      capabilities: ["commands", "teleport", "workspace.read"],
+    }),
+    "user",
+    "hello-ext",
+    "1.0.0",
+  );
+  assert.equal(info.id, "acme.hello-ext");
+  assert.equal(info.displayName, "Hello");
+  assert.deepEqual(info.capabilities, ["commands", "workspace.read"]);
+  assert.deepEqual(info.unknownCapabilities, ["teleport"]);
+  assert.equal(info.commands.length, 1);
+  assert.equal(info.compatible, true);
+  assert.equal(info.compatibilityStatus, "legacy");
+  assert.equal(info.apiVersionRequirement, null);
+  assert.deepEqual(info.compatibilityIssues, []);
+});
+
+test("parseExtensionManifest rejects bad names and versions", () => {
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({ name: "Bad Name!", version: "1.0.0" }),
+        "user",
+        "x",
+        "1.0.0",
+      ),
+    /name/,
+  );
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({ name: "ok", version: "1.0" }),
+        "user",
+        "x",
+        "1.0.0",
+      ),
+    /version/,
+  );
+});
+
+test("parseExtensionManifest dedupes declarations and validates publisher", () => {
+  const info = parseExtensionManifest(
+    "\uFEFF" +
+      JSON.stringify({
+        name: "dup-ext",
+        version: "1.0.0-beta.1",
+        publisher: "acme",
+        capabilities: ["commands", "commands", "teleport", "teleport"],
+        activationEvents: ["onStartup", "onStartup"],
+        contributes: {
+          commands: [
+            { command: "dup.run", title: "Run" },
+            { command: "dup.run", title: "Run again" },
+          ],
+        },
+      }),
+    "user",
+    "dup-ext",
+    "1.0.0",
+  );
+  assert.deepEqual(info.capabilities, ["commands"]);
+  assert.deepEqual(info.unknownCapabilities, ["teleport"]);
+  assert.deepEqual(info.activationEvents, ["onStartup"]);
+  assert.equal(info.commands.length, 1);
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({
+          name: "ok",
+          version: "1.0.0",
+          publisher: "a.b",
+        }),
+        "user",
+        "x",
+        "1.0.0",
+      ),
+    /publisher/,
+  );
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({
+          name: "ok",
+          version: "1.0.0",
+          capabilities: "commands",
+        }),
+        "user",
+        "x",
+        "1.0.0",
+      ),
+    /capabilities/,
+  );
+});
+
+test("scanExtensions collects valid extensions and per-folder errors", async () => {
+  const base = tempDir();
+  const userDir = path.join(base, "user-ext");
+  fs.mkdirSync(path.join(userDir, "good-one"), { recursive: true });
+  fs.writeFileSync(
+    path.join(userDir, "good-one", "package.json"),
+    JSON.stringify({ name: "good-one", version: "1.0.0" }),
+  );
+  fs.mkdirSync(path.join(userDir, "broken"), { recursive: true });
+  fs.writeFileSync(path.join(userDir, "broken", "package.json"), "{not json");
+  const result = await scanExtensions(
+    [{ scope: "user", dir: userDir }],
+    "1.0.0",
+  );
+  assert.equal(result.extensions.length, 1);
+  assert.equal(result.extensions[0].id, "good-one");
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /^user\/broken: /);
+  const missing = await scanExtensions(
+    [{ scope: "workspace", dir: path.join(base, "does-not-exist") }],
+    "1.0.0",
+  );
+  assert.deepEqual(missing, {
+    extensions: [],
+    errors: [],
+    appVersion: "1.0.0",
+    extensionApiVersion: EXTENSION_API_VERSION,
+  });
+});
+
+test("version ranges support caret, tilde, comparators, OR and wildcards", () => {
+  assert.equal(evaluateVersionRange("^1.2.3", "1.9.0").satisfied, true);
+  assert.equal(evaluateVersionRange("^1.2.3", "2.0.0").satisfied, false);
+  assert.equal(evaluateVersionRange("^0.2.3", "0.2.9").satisfied, true);
+  assert.equal(evaluateVersionRange("^0.2.3", "0.3.0").satisfied, false);
+  assert.equal(evaluateVersionRange("^0.0.3", "0.0.4").satisfied, false);
+  assert.equal(evaluateVersionRange("~1.2.3", "1.2.9").satisfied, true);
+  assert.equal(evaluateVersionRange("~1.2.3", "1.3.0").satisfied, false);
+  assert.equal(
+    evaluateVersionRange(">=1.2.0 <2.0.0", "1.5.0").satisfied,
+    true,
+  );
+  assert.equal(
+    evaluateVersionRange("<1.0.0 || >=2.0.0", "2.1.0").satisfied,
+    true,
+  );
+  assert.equal(evaluateVersionRange("1.x", "1.99.0").satisfied, true);
+  assert.equal(evaluateVersionRange("1.2.x", "1.3.0").satisfied, false);
+  assert.deepEqual(evaluateVersionRange("^1.0", "1.0.0"), {
+    valid: true,
+    satisfied: true,
+  });
+  assert.deepEqual(evaluateVersionRange(">=1.0.0 ||", "1.0.0"), {
+    valid: false,
+    satisfied: false,
+  });
+});
+
+test("extension API version is independent and capabilities are catalogued", () => {
+  assert.equal(EXTENSION_API_VERSION, "1.106.0");
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.map((capability) => capability.id),
+    [
+      "commands",
+      "workspace.read",
+      "workspace.write",
+      "notifications",
+      "terminal.create",
+      "debug.start",
+      "workspace.events",
+      "statusbar",
+      "quickpick",
+      "inputbox",
+      "progress",
+      "output",
+      "treeview",
+      "webview",
+      "configuration",
+      "secrets",
+      "diagnostics",
+      "workspace.watch",
+      "workspace.search",
+      "languages",
+      "tasks",
+      "debug.configurations",
+      "snippets",
+      "keybindings",
+      "themes",
+      "icons",
+      "editor",
+      "tabs",
+      "workbench.commands",
+      "workbench.settings",
+      "workbench.terminals",
+      "workbench.tasks",
+      "workbench.debug",
+      "workbench.git",
+      "workbench.search",
+      "workbench.problems",
+      "workbench.workspace",
+      "workbench.extensions",
+      "workbench.languages",
+      "workbench.taskDefinitions",
+      "workbench.debugConfigurations",
+      "workbench.keybindings",
+      "workbench.snippets",
+      "workbench.colorThemes",
+      "workbench.iconThemes",
+      "workbench.settingDefinitions",
+      "workbench.displayInfo",
+      "workbench.editorInfo",
+      "workbench.operationInfo",
+      "workbench.permissionInfo",
+      "workbench.manifestInfo",
+      "workbench.compatibilityInfo",
+      "workbench.activationInfo",
+      "workbench.isolationInfo",
+      "workbench.startupInfo",
+      "workbench.responseInfo",
+      "workbench.storageInfo",
+      "workbench.fileOperationInfo",
+      "workbench.searchInfo",
+      "workbench.languageFeatureInfo",
+      "workbench.diagnosticInfo",
+      "workbench.taskExecutionInfo",
+      "workbench.debugExecutionInfo",
+      "workbench.terminalInfo",
+      "workbench.outputInfo",
+      "workbench.notificationInfo",
+      "workbench.progressInfo",
+      "workbench.quickPickInfo",
+      "workbench.inputBoxInfo",
+      "workbench.statusBarInfo",
+      "workbench.treeViewInfo",
+      "workbench.webviewInfo",
+      "workbench.configurationSecretsInfo",
+      "workbench.commandInfo",
+      "workbench.keybindingSnippetInfo",
+      "workbench.themeIconInfo",
+      "workbench.editorOperationInfo",
+      "workbench.tabWorkspaceInfo",
+      "workbench.workbenchOperationInfo",
+      "workbench.permissionLimitInfo",
+      "workbench.manifestLimitInfo",
+      "workbench.compatibilityLimitInfo",
+      "workbench.activationLimitInfo",
+      "workbench.isolationLimitInfo",
+      "workbench.startupLimitInfo",
+      "workbench.responseLimitInfo",
+      "workbench.storageLimitInfo",
+      "workbench.fileOperationLimitInfo",
+      "workbench.searchLimitInfo",
+      "workbench.languageFeatureLimitInfo",
+      "workbench.diagnosticLimitInfo",
+      "workbench.taskExecutionLimitInfo",
+      "workbench.debugExecutionLimitInfo",
+      "workbench.terminalLimitInfo",
+      "workbench.outputLimitInfo",
+      "workbench.notificationLimitInfo",
+      "workbench.progressLimitInfo",
+      "workbench.quickPickLimitInfo",
+      "workbench.inputBoxLimitInfo",
+      "workbench.statusBarLimitInfo",
+      "workbench.treeViewLimitInfo",
+      "workbench.webviewLimitInfo",
+      "workbench.configurationSecretsLimitInfo",
+      "workbench.tabWorkspaceLimitInfo",
+      "workbench.searchReplaceLimitInfo",
+      "workbench.commandLimitInfo",
+      "workbench.keybindingSnippetLimitInfo",
+      "workbench.themeIconLimitInfo",
+      "workbench.displayLimitInfo",
+      "workbench.editorOperationLimitInfo",
+      "workbench.workbenchOperationLimitInfo",
+      "workbench.languageLimitInfo",
+      "workbench.settingLimitInfo",
+      "workbench.extensionLimitInfo",
+      "workbench.gitLimitInfo",
+      "workbench.workspaceLimitInfo",
+      "workbench.editorTabLimitInfo",
+      "workbench.runConfigurationLimitInfo",
+      "workbench.languageServerLimitInfo",
+      "workbench.fileWatcherLimitInfo",
+      "workbench.processExecutionLimitInfo",
+      "workbench.eventSubscriptionLimitInfo",
+      "workbench.ipcRequestLimitInfo",
+      "workbench.typecheckExecutionLimitInfo",
+      "workbench.gitOperationLimitInfo",
+      "workbench.debugAdapterDetectionLimitInfo",
+    ],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.1.0",
+    ).map((capability) => capability.id),
+    ["workspace.events", "statusbar"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.2.0",
+    ).map((capability) => capability.id),
+    ["quickpick"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.3.0",
+    ).map((capability) => capability.id),
+    ["inputbox", "progress"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.4.0",
+    ).map((capability) => capability.id),
+    ["output"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.5.0",
+    ).map((capability) => capability.id),
+    ["treeview"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.6.0",
+    ).map((capability) => capability.id),
+    ["webview"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.7.0",
+    ).map((capability) => capability.id),
+    ["configuration", "secrets"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.8.0",
+    ).map((capability) => capability.id),
+    ["diagnostics"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.9.0",
+    ).map((capability) => capability.id),
+    ["workspace.watch", "workspace.search"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.10.0",
+    ).map((capability) => capability.id),
+    ["languages"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.11.0",
+    ).map((capability) => capability.id),
+    ["tasks", "debug.configurations"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.12.0",
+    ).map((capability) => capability.id),
+    ["snippets", "keybindings"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.13.0",
+    ).map((capability) => capability.id),
+    ["themes", "icons"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.14.0",
+    ).map((capability) => capability.id),
+    ["editor"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.15.0",
+    ).map((capability) => capability.id),
+    ["tabs"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.16.0",
+    ).map((capability) => capability.id),
+    ["workbench.commands", "workbench.settings"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.17.0",
+    ).map((capability) => capability.id),
+    ["workbench.terminals", "workbench.tasks"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.18.0",
+    ).map((capability) => capability.id),
+    ["workbench.debug", "workbench.git"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.19.0",
+    ).map((capability) => capability.id),
+    ["workbench.search", "workbench.problems"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.20.0",
+    ).map((capability) => capability.id),
+    ["workbench.workspace"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.21.0",
+    ).map((capability) => capability.id),
+    ["workbench.extensions"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.22.0",
+    ).map((capability) => capability.id),
+    ["workbench.languages"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.23.0",
+    ).map((capability) => capability.id),
+    ["workbench.taskDefinitions", "workbench.debugConfigurations"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.24.0",
+    ).map((capability) => capability.id),
+    ["workbench.keybindings", "workbench.snippets"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.25.0",
+    ).map((capability) => capability.id),
+    ["workbench.colorThemes", "workbench.iconThemes"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.26.0",
+    ).map((capability) => capability.id),
+    ["workbench.settingDefinitions"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.27.0",
+    ).map((capability) => capability.id),
+    ["workbench.displayInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.28.0",
+    ).map((capability) => capability.id),
+    ["workbench.editorInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.29.0",
+    ).map((capability) => capability.id),
+    ["workbench.operationInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.30.0",
+    ).map((capability) => capability.id),
+    ["workbench.permissionInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.31.0",
+    ).map((capability) => capability.id),
+    ["workbench.manifestInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.32.0",
+    ).map((capability) => capability.id),
+    ["workbench.compatibilityInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.33.0",
+    ).map((capability) => capability.id),
+    ["workbench.activationInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.34.0",
+    ).map((capability) => capability.id),
+    ["workbench.isolationInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.35.0",
+    ).map((capability) => capability.id),
+    ["workbench.startupInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.36.0",
+    ).map((capability) => capability.id),
+    ["workbench.responseInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.37.0",
+    ).map((capability) => capability.id),
+    ["workbench.storageInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.38.0",
+    ).map((capability) => capability.id),
+    ["workbench.fileOperationInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.39.0",
+    ).map((capability) => capability.id),
+    ["workbench.searchInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.40.0",
+    ).map((capability) => capability.id),
+    ["workbench.languageFeatureInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.41.0",
+    ).map((capability) => capability.id),
+    ["workbench.diagnosticInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.42.0",
+    ).map((capability) => capability.id),
+    ["workbench.taskExecutionInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.43.0",
+    ).map((capability) => capability.id),
+    ["workbench.debugExecutionInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.44.0",
+    ).map((capability) => capability.id),
+    ["workbench.terminalInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.45.0",
+    ).map((capability) => capability.id),
+    ["workbench.outputInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.46.0",
+    ).map((capability) => capability.id),
+    ["workbench.notificationInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.47.0",
+    ).map((capability) => capability.id),
+    ["workbench.progressInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.48.0",
+    ).map((capability) => capability.id),
+    ["workbench.quickPickInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.49.0",
+    ).map((capability) => capability.id),
+    ["workbench.inputBoxInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.50.0",
+    ).map((capability) => capability.id),
+    ["workbench.statusBarInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.51.0",
+    ).map((capability) => capability.id),
+    ["workbench.treeViewInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.52.0",
+    ).map((capability) => capability.id),
+    ["workbench.webviewInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.53.0",
+    ).map((capability) => capability.id),
+    ["workbench.configurationSecretsInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.54.0",
+    ).map((capability) => capability.id),
+    ["workbench.commandInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.56.0",
+    ).map((capability) => capability.id),
+    ["workbench.themeIconInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.57.0",
+    ).map((capability) => capability.id),
+    ["workbench.editorOperationInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.58.0",
+    ).map((capability) => capability.id),
+    ["workbench.tabWorkspaceInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.59.0",
+    ).map((capability) => capability.id),
+    ["workbench.workbenchOperationInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.60.0",
+    ).map((capability) => capability.id),
+    ["workbench.permissionLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.61.0",
+    ).map((capability) => capability.id),
+    ["workbench.manifestLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.62.0",
+    ).map((capability) => capability.id),
+    ["workbench.compatibilityLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.63.0",
+    ).map((capability) => capability.id),
+    ["workbench.activationLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.64.0",
+    ).map((capability) => capability.id),
+    ["workbench.isolationLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.65.0",
+    ).map((capability) => capability.id),
+    ["workbench.startupLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.66.0",
+    ).map((capability) => capability.id),
+    ["workbench.responseLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.67.0",
+    ).map((capability) => capability.id),
+    ["workbench.storageLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.68.0",
+    ).map((capability) => capability.id),
+    ["workbench.fileOperationLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.69.0",
+    ).map((capability) => capability.id),
+    ["workbench.searchLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.70.0",
+    ).map((capability) => capability.id),
+    ["workbench.languageFeatureLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.71.0",
+    ).map((capability) => capability.id),
+    ["workbench.diagnosticLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.72.0",
+    ).map((capability) => capability.id),
+    ["workbench.taskExecutionLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.73.0",
+    ).map((capability) => capability.id),
+    ["workbench.debugExecutionLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.74.0",
+    ).map((capability) => capability.id),
+    ["workbench.terminalLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.75.0",
+    ).map((capability) => capability.id),
+    ["workbench.outputLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.76.0",
+    ).map((capability) => capability.id),
+    ["workbench.notificationLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.77.0",
+    ).map((capability) => capability.id),
+    ["workbench.progressLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.78.0",
+    ).map((capability) => capability.id),
+    ["workbench.quickPickLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.79.0",
+    ).map((capability) => capability.id),
+    ["workbench.inputBoxLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.80.0",
+    ).map((capability) => capability.id),
+    ["workbench.statusBarLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.81.0",
+    ).map((capability) => capability.id),
+    ["workbench.treeViewLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.82.0",
+    ).map((capability) => capability.id),
+    ["workbench.webviewLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.83.0",
+    ).map((capability) => capability.id),
+    ["workbench.configurationSecretsLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.84.0",
+    ).map((capability) => capability.id),
+    ["workbench.tabWorkspaceLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.85.0",
+    ).map((capability) => capability.id),
+    ["workbench.searchReplaceLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.86.0",
+    ).map((capability) => capability.id),
+    ["workbench.commandLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.87.0",
+    ).map((capability) => capability.id),
+    ["workbench.keybindingSnippetLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.88.0",
+    ).map((capability) => capability.id),
+    ["workbench.themeIconLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.89.0",
+    ).map((capability) => capability.id),
+    ["workbench.displayLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.90.0",
+    ).map((capability) => capability.id),
+    ["workbench.editorOperationLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.91.0",
+    ).map((capability) => capability.id),
+    ["workbench.workbenchOperationLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.92.0",
+    ).map((capability) => capability.id),
+    ["workbench.languageLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.93.0",
+    ).map((capability) => capability.id),
+    ["workbench.settingLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.94.0",
+    ).map((capability) => capability.id),
+    ["workbench.extensionLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.95.0",
+    ).map((capability) => capability.id),
+    ["workbench.gitLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.96.0",
+    ).map((capability) => capability.id),
+    ["workbench.workspaceLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.97.0",
+    ).map((capability) => capability.id),
+    ["workbench.editorTabLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.98.0",
+    ).map((capability) => capability.id),
+    ["workbench.runConfigurationLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.99.0",
+    ).map((capability) => capability.id),
+    ["workbench.languageServerLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.100.0",
+    ).map((capability) => capability.id),
+    ["workbench.fileWatcherLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.101.0",
+    ).map((capability) => capability.id),
+    ["workbench.processExecutionLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.102.0",
+    ).map((capability) => capability.id),
+    ["workbench.eventSubscriptionLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.103.0",
+    ).map((capability) => capability.id),
+    ["workbench.ipcRequestLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.104.0",
+    ).map((capability) => capability.id),
+    ["workbench.typecheckExecutionLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.105.0",
+    ).map((capability) => capability.id),
+    ["workbench.gitOperationLimitInfo"],
+  );
+  assert.deepEqual(
+    EXTENSION_CAPABILITIES.filter(
+      (capability) => capability.since === "1.106.0",
+    ).map((capability) => capability.id),
+    ["workbench.debugAdapterDetectionLimitInfo"],
+  );
+});
+
+test("manifest compatibility combines app and extension API requirements", () => {
+  const compatible = parseExtensionManifest(
+    JSON.stringify({
+      name: "versioned",
+      version: "1.0.0",
+      apiVersion: "^1.0.0",
+      engines: { touwa: ">=1.2.0 <2.0.0" },
+    }),
+    "workspace",
+    "versioned",
+    "1.2.0",
+  );
+  assert.equal(compatible.compatible, true);
+  assert.equal(compatible.compatibilityStatus, "compatible");
+  assert.equal(compatible.apiVersionRequirement, "^1.0.0");
+  assert.equal(compatible.engineRequirement, ">=1.2.0 <2.0.0");
+
+  const incompatible = parseExtensionManifest(
+    JSON.stringify({
+      name: "future",
+      version: "1.0.0",
+      apiVersion: "^2.0.0",
+      engines: { touwa: "not-a-range" },
+    }),
+    "user",
+    "future",
+    "1.2.0",
+  );
+  assert.equal(incompatible.compatible, false);
+  assert.equal(incompatible.compatibilityStatus, "incompatible");
+  assert.equal(incompatible.compatibilityIssues.length, 2);
+  assert.match(incompatible.compatibilityIssues[0], /engines\.touwa/);
+  assert.match(incompatible.compatibilityIssues[1], /拡張API 1\.106.0/);
+
+  assert.deepEqual(
+    evaluateExtensionCompatibility({
+      engineRequirement: null,
+      apiVersionRequirement: null,
+      appVersion: "1.2.0",
+    }),
+    { compatible: true, status: "legacy", issues: [] },
+  );
+});
+
+test("manifest keeps non-string version requirements as incompatible", () => {
+  // 💡 互換宣言が不正でも一覧から消えず、互換なし＋理由で残る。
+  const badApi = parseExtensionManifest(
+    JSON.stringify({ name: "ok", version: "1.0.0", apiVersion: 1 }),
+    "user",
+    "x",
+    "1.2.0",
+  );
+  assert.equal(badApi.compatible, false);
+  assert.match(badApi.compatibilityIssues[0], /apiVersion/);
+  const badEngine = parseExtensionManifest(
+    JSON.stringify({
+      name: "ok",
+      version: "1.0.0",
+      engines: { touwa: ["^1.0.0"] },
+    }),
+    "user",
+    "x",
+    "1.2.0",
+  );
+  assert.equal(badEngine.compatible, false);
+  assert.match(badEngine.compatibilityIssues[0], /engines\.touwa/);
+  assert.throws(
+    () =>
+      parseExtensionManifest(
+        JSON.stringify({ name: "ok", version: "1.0.0", engines: "^1.0.0" }),
+        "user",
+        "x",
+        "1.2.0",
+      ),
+    /engines/,
+  );
+});
+
+test("validateSettingValue enforces types and ranges with Japanese errors", () => {
+  const fontSize = settingDef("editor.fontSize");
+  assert.equal(validateSettingValue(fontSize, 20), 20);
+  assert.throws(() => validateSettingValue(fontSize, "20"), /数値/);
+  assert.throws(() => validateSettingValue(fontSize, 100), /範囲/);
+  const minimap = settingDef("editor.minimap.enabled");
+  assert.throws(() => validateSettingValue(minimap, "yes"), /真偽値/);
+  const wordWrap = settingDef("editor.wordWrap");
+  assert.throws(() => validateSettingValue(wordWrap, "sometimes"), /いずれか/);
+  const fontFamily = settingDef("editor.fontFamily");
+  assert.throws(() => validateSettingValue(fontFamily, 12), /文字列/);
+});
+
+test("parseSettingsFile skips unknown keys and filters by scope", () => {
+  // 💡 未知キーや不正値があっても他のキーは適用される。
+  assert.deepEqual(
+    parseSettingsFile(
+      JSON.stringify({ "nope.key": 1, "editor.fontSize": 18 }),
+      "user",
+    ),
+    { "editor.fontSize": 18 },
+  );
+  assert.deepEqual(
+    parseSettingsFile(
+      JSON.stringify({ "editor.fontSize": "big", "editor.tabSize": 4 }),
+      "user",
+    ),
+    { "editor.tabSize": 4 },
+  );
+  // 💡 BOM付きJSONも読める。
+  assert.deepEqual(
+    parseSettingsFile("\uFEFF" + JSON.stringify({ "editor.tabSize": 4 }), "user"),
+    { "editor.tabSize": 4 },
+  );
+  const workspace = parseSettingsFile(
+    JSON.stringify({
+      "editor.fontSize": 18,
+      "workbench.colorTheme": "other",
+    }),
+    "workspace",
+  );
+  assert.deepEqual(workspace, { "editor.fontSize": 18 });
+});
+
+test("mergeSettings layers workspace over user over defaults", () => {
+  const merged = mergeSettings(
+    { "editor.fontSize": 16 },
+    { "editor.fontSize": 20, "editor.wordWrap": "on" },
+  );
+  assert.equal(merged["editor.fontSize"], 20);
+  assert.equal(merged["editor.wordWrap"], "on");
+  assert.equal(merged["editor.tabSize"], 2);
+  assert.equal(merged["workbench.colorTheme"], "touwa-dark");
+  assert.equal(Object.keys(merged).length, SETTING_DEFS.length);
+});
+
+test("getEffectiveSettings reports per-layer errors without failing", async () => {
+  const base = tempDir();
+  const userPath = path.join(base, "settings.json");
+  fs.writeFileSync(userPath, "{broken");
+  const result = await getEffectiveSettings(userPath, null);
+  assert.ok(result.errors.user !== null);
+  assert.equal(result.errors.workspace, null);
+  assert.equal(result.effective["editor.fontSize"], 14);
+});
+
+test("setUserSetting writes atomically, merges and refuses broken files", async () => {
+  const base = tempDir();
+  const userPath = path.join(base, "settings.json");
+  const first = await setUserSetting(userPath, null, "editor.fontSize", 22);
+  assert.equal(first.effective["editor.fontSize"], 22);
+  const second = await setUserSetting(userPath, null, "editor.wordWrap", "on");
+  assert.equal(second.effective["editor.fontSize"], 22);
+  assert.equal(second.effective["editor.wordWrap"], "on");
+  assert.deepEqual(JSON.parse(fs.readFileSync(userPath, "utf8")), {
+    "editor.fontSize": 22,
+    "editor.wordWrap": "on",
+  });
+  await assert.rejects(
+    setUserSetting(userPath, null, "unknown.key", 1),
+    /未知の設定キー/,
+  );
+  fs.writeFileSync(userPath, "{broken");
+  await assert.rejects(
+    setUserSetting(userPath, null, "editor.fontSize", 10),
+    /現在のユーザー設定に問題があります/,
+  );
+});
+
+test("setUserSetting preserves unknown keys and serializes writes", async () => {
+  const base = tempDir();
+  const userPath = path.join(base, "settings.json");
+  fs.writeFileSync(
+    userPath,
+    JSON.stringify({ "future.key": { nested: true }, "editor.tabSize": 8 }),
+  );
+  const result = await setUserSetting(userPath, null, "editor.fontSize", 20);
+  assert.equal(result.effective["editor.fontSize"], 20);
+  assert.equal(result.effective["editor.tabSize"], 8);
+  assert.match(result.errors.user, /future\.key/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(userPath, "utf8")), {
+    "future.key": { nested: true },
+    "editor.tabSize": 8,
+    "editor.fontSize": 20,
+  });
+  // 💡 並行書き込みでも互いを消さない。
+  await Promise.all([
+    setUserSetting(userPath, null, "editor.fontSize", 21),
+    setUserSetting(userPath, null, "editor.wordWrap", "on"),
+    setUserSetting(userPath, null, "editor.tabSize", 4),
+  ]);
+  const saved = JSON.parse(fs.readFileSync(userPath, "utf8"));
+  assert.equal(saved["editor.fontSize"], 21);
+  assert.equal(saved["editor.wordWrap"], "on");
+  assert.equal(saved["editor.tabSize"], 4);
+  assert.deepEqual(saved["future.key"], { nested: true });
+});
+
+test("workspace layer wins over the user layer end to end", async () => {
+  const base = tempDir();
+  const userPath = path.join(base, "user", "settings.json");
+  fs.mkdirSync(path.dirname(userPath), { recursive: true });
+  fs.writeFileSync(userPath, JSON.stringify({ "editor.tabSize": 8 }));
+  const workspace = path.join(base, "ws");
+  fs.mkdirSync(path.join(workspace, ".touwa"), { recursive: true });
+  fs.writeFileSync(
+    path.join(workspace, ".touwa", "settings.json"),
+    JSON.stringify({ "editor.tabSize": 3 }),
+  );
+  const result = await getEffectiveSettings(userPath, workspace);
+  assert.equal(result.effective["editor.tabSize"], 3);
+  assert.equal(result.errors.user, null);
+  assert.equal(result.errors.workspace, null);
+});
+
+test("color themes resolve known ids and fall back to the default", () => {
+  assert.deepEqual(COLOR_THEME_IDS, [
+    "touwa-dark",
+    "touwa-light",
+    "touwa-high-contrast",
+  ]);
+  assert.equal(DEFAULT_COLOR_THEME_ID, "touwa-dark");
+  for (const theme of COLOR_THEMES) {
+    assert.equal(isColorThemeId(theme.id), true);
+    assert.equal(resolveColorTheme(theme.id), theme);
+    assert.ok(theme.label.length > 0);
+    assert.ok(Object.keys(theme.monacoColors).length > 0);
+  }
+  assert.equal(isColorThemeId("vs-dark"), false);
+  assert.equal(resolveColorTheme("saved-before-themes").id, "touwa-dark");
+  assert.equal(resolveColorTheme(undefined).id, "touwa-dark");
+  assert.equal(resolveColorTheme(42).id, "touwa-dark");
+});
+
+test("colorTheme setting validates ids and migrates legacy names", async () => {
+  const def = settingDef("workbench.colorTheme");
+  assert.equal(def.type, "string");
+  assert.equal(def.scope, "user");
+  assert.equal(validateSettingValue(def, "touwa-light"), "touwa-light");
+  assert.equal(
+    validateSettingValue(def, "extension:user:acme.theme:midnight"),
+    "extension:user:acme.theme:midnight",
+  );
+  assert.throws(() => validateSettingValue(def, "other"), /形式が不正/);
+  const iconDef = settingDef("workbench.iconTheme");
+  assert.equal(iconDef.scope, "user");
+  assert.equal(validateSettingValue(iconDef, "touwa-default"), "touwa-default");
+  assert.equal(
+    validateSettingValue(iconDef, "extension:workspace:acme.icons:flat"),
+    "extension:workspace:acme.icons:flat",
+  );
+  assert.throws(() => validateSettingValue(iconDef, "flat"), /形式が不正/);
+  // 💡 A name saved before themes existed must not invalidate the
+  // whole user layer; it migrates to the default.
+  const legacy = parseSettingsFile(
+    JSON.stringify({
+      "editor.fontSize": 18,
+      "workbench.colorTheme": "my-old-theme",
+    }),
+    "user",
+  );
+  assert.deepEqual(legacy, {
+    "editor.fontSize": 18,
+    "workbench.colorTheme": "touwa-dark",
+  });
+  const base = tempDir();
+  const userPath = path.join(base, "settings.json");
+  const applied = await setUserSetting(
+    userPath,
+    null,
+    "workbench.colorTheme",
+    "touwa-high-contrast",
+  );
+  assert.equal(
+    applied.effective["workbench.colorTheme"],
+    "touwa-high-contrast",
+  );
+  await assert.rejects(
+    setUserSetting(userPath, null, "workbench.colorTheme", "nope"),
+    /形式が不正/,
+  );
+  const iconApplied = await setUserSetting(
+    userPath,
+    null,
+    "workbench.iconTheme",
+    "extension:user:acme.icons:flat",
+  );
+  assert.equal(
+    iconApplied.effective["workbench.iconTheme"],
+    "extension:user:acme.icons:flat",
+  );
+});
+
+test("extension host runs enabled extension with capability-gated API", async () => {
+  const base = tempDir();
+  const workspace = path.join(base, "workspace");
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.writeFileSync(path.join(workspace, "note.txt"), "hello");
+  const manifest = {
+    name: "hello-ext",
+    publisher: "acme",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "hello.run", title: "Run" }],
+    },
+    capabilities: ["commands", "notifications", "workspace.read"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("hello.run", async () => {
+         const text = await touwa.workspace.readFile("note.txt");
+         await touwa.window.showInformationMessage("read:" + text);
+         return text.toUpperCase();
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "hello-ext",
+    "1.6.0",
+  );
+  const notifications = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: workspace,
+    ownerId: 1,
+    onNotification: (notification) => notifications.push(notification),
+  });
+  try {
+    assert.equal(state.running, true);
+    assert.deepEqual(state.registeredCommands, ["hello.run"]);
+    const result = await invokeExtensionCommand(
+      "user",
+      "acme.hello-ext",
+      "hello.run",
+    );
+    assert.equal(result, "HELLO");
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].message, "read:hello");
+  } finally {
+    stopExtension("user", "acme.hello-ext");
+  }
+});
+
+test("extension host denies undeclared capabilities and Node access", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "greedy-ext",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "greedy.write", title: "Write" },
+        { command: "greedy.escape", title: "Escape" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("greedy.write", async () => {
+         await touwa.workspace.writeFile("x.txt", "no");
+         return "wrote";
+       });
+       touwa.commands.registerCommand("greedy.escape", async () => {
+         const kinds = [typeof process, typeof Buffer];
+         try { require("node:fs"); kinds.push("fs-ok"); }
+         catch { kinds.push("fs-denied"); }
+         try {
+           touwa.commands.registerCommand.constructor("return process")();
+           kinds.push("ctor-ok");
+         } catch { kinds.push("ctor-denied"); }
+         return kinds.join(",");
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "greedy-ext",
+    "1.6.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 2,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "greedy-ext", "greedy.write"),
+      /workspace\.write/,
+    );
+    const escape = await invokeExtensionCommand(
+      "user",
+      "greedy-ext",
+      "greedy.escape",
+    );
+    assert.equal(escape, "undefined,undefined,fs-denied,ctor-denied");
+  } finally {
+    stopExtension("user", "greedy-ext");
+  }
+});
+
+test("extension start blockers and entry boundary are fail-closed", async () => {
+  const base = tempDir();
+  const unknown = parseExtensionManifest(
+    JSON.stringify({
+      name: "unknown-ext",
+      version: "1.0.0",
+      apiVersion: "^1.0.0",
+      main: "main.js",
+      capabilities: ["teleport"],
+    }),
+    "user",
+    "unknown-ext",
+    "1.6.0",
+  );
+  assert.match(extensionStartBlocker(unknown), /未知の権限/);
+  const noMain = parseExtensionManifest(
+    JSON.stringify({ name: "no-main", version: "1.0.0" }),
+    "user",
+    "no-main",
+    "1.6.0",
+  );
+  assert.match(extensionStartBlocker(noMain), /main/);
+  const dir = writeExtension(
+    base,
+    { name: "inside", version: "1.0.0", main: "../outside.js" },
+    undefined,
+  );
+  fs.writeFileSync(path.join(base, "outside.js"), "exports.activate=()=>{};");
+  await assert.rejects(
+    resolveExtensionEntry(dir, "../outside.js"),
+    /外を指しています/,
+  );
+  const enabledPath = path.join(base, "enabled.json");
+  assert.deepEqual([...(await loadEnabledExtensions(enabledPath))], []);
+  await saveEnabledExtensions(enabledPath, new Set(["user:acme.hello-ext"]));
+  assert.deepEqual(
+    [...(await loadEnabledExtensions(enabledPath))],
+    ["user:acme.hello-ext"],
+  );
+  // 💡 未知フィールドは保持され、本体が壊れたら .bak から復旧する。
+  fs.writeFileSync(
+    enabledPath,
+    "\uFEFF" +
+      JSON.stringify({ enabled: ["user:acme.hello-ext"], future: 1 }),
+  );
+  await saveEnabledExtensions(
+    enabledPath,
+    new Set(["user:acme.hello-ext", "user:acme.other"]),
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(enabledPath, "utf8")).future,
+    1,
+  );
+  fs.writeFileSync(enabledPath, "{broken");
+  assert.deepEqual(
+    [...(await loadEnabledExtensions(enabledPath))].sort(),
+    ["user:acme.hello-ext"],
+  );
+});
+
+test("extension host terminal and debug APIs are capability and ownership gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "term-ext",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "term.run", title: "Terminal" },
+        { command: "term.foreign", title: "Foreign" },
+        { command: "debug.run", title: "Debug" },
+      ],
+    },
+    capabilities: ["commands", "terminal.create", "debug.start"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let terminal = null;
+     exports.activate = () => {
+       touwa.commands.registerCommand("term.run", async () => {
+         terminal = await touwa.window.createTerminal({ name: "build" });
+         const sent = await terminal.sendText("echo hi");
+         return [terminal.name, terminal.shell, terminal.mode, sent].join(",");
+       });
+       touwa.commands.registerCommand("term.foreign", async () => {
+         const other = await touwa.window.createTerminal({ name: "other" });
+         await other.dispose();
+         try {
+           await other.sendText("echo nope");
+           return "sent";
+         } catch (error) {
+           return "denied:" + error.message;
+         }
+       });
+       touwa.commands.registerCommand("debug.run", async () => {
+         const started = await touwa.debug.startDebugging("main.js", [
+           { relativePath: "main.js", line: 3 },
+         ]);
+         const stopped = await touwa.debug.stopDebugging();
+         const stoppedAgain = await touwa.debug.stopDebugging();
+         return [started.backend, stopped, stoppedAgain].join(",");
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "term-ext",
+    "1.7.0",
+  );
+  const calls = { created: [], written: [], disposed: [], debug: [], debugStops: 0 };
+  let nextId = 1;
+  const services = {
+    createTerminal: async ({ name, workspaceRoot }) => {
+      calls.created.push({ name, workspaceRoot });
+      const id = `term-${nextId++}`;
+      return { id, shell: "sh", mode: "pipe" };
+    },
+    writeTerminal: (id, data) => {
+      calls.written.push({ id, data });
+      return true;
+    },
+    disposeTerminal: (id) => {
+      calls.disposed.push(id);
+      return true;
+    },
+    startDebugging: async (options) => {
+      calls.debug.push(options);
+      return { backend: "builtin" };
+    },
+    stopDebugging: async () => {
+      calls.debugStops += 1;
+      return true;
+    },
+  };
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 3,
+    onNotification: () => {},
+    services,
+  });
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "term-ext", "term.run"),
+      "build,sh,pipe,true",
+    );
+    assert.deepEqual(calls.written, [{ id: "term-1", data: "echo hi\n" }]);
+    const foreign = await invokeExtensionCommand(
+      "user",
+      "term-ext",
+      "term.foreign",
+    );
+    assert.match(foreign, /^denied:.*ターミナルではありません/);
+    assert.equal(
+      await invokeExtensionCommand("user", "term-ext", "debug.run"),
+      "builtin,true,false",
+    );
+    assert.deepEqual(calls.debug, [
+      {
+        workspaceRoot: base,
+        relativePath: "main.js",
+        breakpoints: [{ relativePath: "main.js", line: 3 }],
+      },
+    ]);
+    assert.equal(calls.debugStops, 1);
+  } finally {
+    stopExtension("user", "term-ext");
+  }
+  // 💡 無効化で残っていたターミナル（term-1）も片付けられる。
+  assert.ok(calls.disposed.includes("term-1"));
+});
+
+test("extension host denies terminal and debug without capabilities", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "plain-ext",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "plain.term", title: "Terminal" },
+        { command: "plain.debug", title: "Debug" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("plain.term", async () => {
+         await touwa.window.createTerminal();
+         return "created";
+       });
+       touwa.commands.registerCommand("plain.debug", async () => {
+         await touwa.debug.startDebugging("main.js");
+         return "started";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "plain-ext",
+    "1.7.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 4,
+    onNotification: () => {},
+    services: {
+      createTerminal: async () => ({ id: "x", shell: "sh", mode: "pipe" }),
+      writeTerminal: () => true,
+      disposeTerminal: () => true,
+      startDebugging: async () => ({ backend: "builtin" }),
+      stopDebugging: async () => true,
+    },
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "plain-ext", "plain.term"),
+      /terminal\.create/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "plain-ext", "plain.debug"),
+      /debug\.start/,
+    );
+  } finally {
+    stopExtension("user", "plain-ext");
+  }
+});
+
+// 🧩 イベント購読とステータスバー表示（拡張API 1.1.0）。
+test("extension events and status bar are capability gated and cleaned up", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "event-ext",
+    version: "1.0.0",
+    apiVersion: "^1.1.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "event.seen", title: "Seen" }],
+    },
+    capabilities: ["commands", "workspace.events", "statusbar"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     const seen = [];
+     let item = null;
+     exports.activate = async () => {
+       item = await touwa.window.createStatusBarItem({
+         text: "ready",
+         tooltip: "event-ext",
+       });
+       touwa.workspace.onDidSaveTextDocument(async (event) => {
+         seen.push("save:" + event.relativePath);
+         item.text = "saved " + event.relativePath;
+       });
+       const sub = touwa.workspace.onDidDeleteFiles((event) => {
+         seen.push("delete:" + event.relativePath);
+       });
+       sub.dispose();
+       touwa.commands.registerCommand("event.seen", async () =>
+         seen.join(","),
+       );
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "event-ext",
+    "1.8.0",
+  );
+  const statusChanges = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 5,
+    onNotification: () => {},
+    onStatusBarChange: (change) => statusChanges.push(change),
+  });
+  try {
+    assert.deepEqual(state.eventSubscriptions, ["didSaveTextDocument"]);
+    assert.equal(state.statusBarItems.length, 1);
+    assert.equal(state.statusBarItems[0].text, "ready");
+    // 💡 購読していない種類・別ウィンドウ宛ては届かない。
+    assert.equal(
+      emitExtensionEvent(5, {
+        type: "didDeleteFiles",
+        relativePath: "gone.txt",
+      }),
+      0,
+    );
+    assert.equal(
+      emitExtensionEvent(99, {
+        type: "didSaveTextDocument",
+        relativePath: "note.txt",
+      }),
+      0,
+    );
+    assert.equal(
+      emitExtensionEvent(5, {
+        type: "didSaveTextDocument",
+        relativePath: "note.txt",
+      }),
+      1,
+    );
+    let seen = "";
+    for (let attempt = 0; attempt < 50 && seen === ""; attempt += 1) {
+      seen = await invokeExtensionCommand("user", "event-ext", "event.seen");
+      if (seen === "") {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    assert.equal(seen, "save:note.txt");
+    // 💡 ハンドラーからのステータスバー更新が所有ウィンドウへ届く。
+    for (
+      let attempt = 0;
+      attempt < 50 &&
+      !statusChanges.some((change) =>
+        change.items.some((item) => item.text === "saved note.txt"),
+      );
+      attempt += 1
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(
+      statusChanges.some((change) =>
+        change.items.some((item) => item.text === "saved note.txt"),
+      ),
+    );
+  } finally {
+    stopExtension("user", "event-ext");
+  }
+  // 💡 無効化でステータスバー項目が消える。
+  assert.deepEqual(statusChanges.at(-1).items, []);
+});
+
+test("extension host denies events and status bar without capabilities", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "quiet-ext",
+    version: "1.0.0",
+    apiVersion: "^1.0.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "quiet.event", title: "Event" },
+        { command: "quiet.status", title: "Status" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("quiet.event", async () => {
+         touwa.workspace.onDidSaveTextDocument(() => {});
+         return "subscribed";
+       });
+       touwa.commands.registerCommand("quiet.status", async () => {
+         await touwa.window.createStatusBarItem({ text: "hi" });
+         return "created";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "quiet-ext",
+    "1.8.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 6,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "quiet-ext", "quiet.event"),
+      /workspace\.events/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "quiet-ext", "quiet.status"),
+      /statusbar/,
+    );
+    assert.equal(
+      emitExtensionEvent(6, {
+        type: "didSaveTextDocument",
+        relativePath: "note.txt",
+      }),
+      0,
+    );
+  } finally {
+    stopExtension("user", "quiet-ext");
+  }
+});
+
+// 🧩 ステータスバーのクリックとクイックピック（拡張API 1.2.0）。
+test("status bar click runs declared command and quick pick resolves", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "pick-ext",
+    version: "1.0.0",
+    apiVersion: "^1.2.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "pick.one", title: "Pick One" },
+        { command: "pick.many", title: "Pick Many" },
+        { command: "pick.bad", title: "Pick Bad" },
+        { command: "pick.empty", title: "Pick Empty" },
+      ],
+    },
+    capabilities: ["commands", "statusbar", "quickpick"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = async () => {
+       await touwa.window.createStatusBarItem({
+         text: "pick",
+         tooltip: "choose",
+         command: "pick.one",
+       });
+       touwa.commands.registerCommand("pick.one", async () => {
+         const picked = await touwa.window.showQuickPick(
+           [
+             { label: "Alpha", description: "first", value: "a" },
+             { label: "Beta", detail: "second", value: 2 },
+           ],
+           { placeHolder: "選んでください" },
+         );
+         return picked === null ? "cancelled" : picked.label + ":" + picked.value;
+       });
+       touwa.commands.registerCommand("pick.many", async () => {
+         const picked = await touwa.window.showQuickPick(
+           ["x", "y", "z"],
+           { canPickMany: true },
+         );
+         return picked === null
+           ? "cancelled"
+           : picked.map((item) => item.label).join(",");
+       });
+       touwa.commands.registerCommand("pick.bad", async () => {
+         await touwa.window.createStatusBarItem({
+           text: "bad",
+           command: "pick.undeclared",
+         });
+         return "created";
+       });
+       touwa.commands.registerCommand("pick.empty", async () => {
+         await touwa.window.showQuickPick([]);
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "pick-ext",
+    "1.9.0",
+  );
+  const requests = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 7,
+    onNotification: () => {},
+    onQuickPick: (request) => requests.push(request),
+  });
+  const waitRequest = async () => {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const request = requests.find((entry) => entry !== null);
+      if (request) return request;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error("quick pick request did not arrive");
+  };
+  try {
+    assert.equal(state.statusBarItems[0].command, "pick.one");
+    // 💡 別ウィンドウからのクリックは拒否される。
+    await assert.rejects(
+      invokeStatusBarItem(99, "user", "pick-ext", state.statusBarItems[0].id),
+      /起動していません/,
+    );
+    // 💡 クリックで宣言済みコマンドが実行され、クイックピックが開く。
+    const clicked = invokeStatusBarItem(
+      7,
+      "user",
+      "pick-ext",
+      state.statusBarItems[0].id,
+    );
+    const request = await waitRequest();
+    assert.equal(request.placeHolder, "選んでください");
+    assert.equal(request.canPickMany, false);
+    // 💡 value は所有ウィンドウへ渡らない。
+    assert.deepEqual(request.items, [
+      { label: "Alpha", description: "first", detail: "" },
+      { label: "Beta", description: "", detail: "second" },
+    ]);
+    // 💡 別ウィンドウ・範囲外の添字は受け付けない。
+    assert.equal(resolveQuickPick(99, request.requestId, [1]), false);
+    assert.equal(resolveQuickPick(7, request.requestId, [9]), false);
+    assert.equal(resolveQuickPick(7, request.requestId, [1]), true);
+    assert.equal(await clicked, "Beta:2");
+    requests.length = 0;
+
+    // 💡 複数選択。
+    const many = invokeExtensionCommand("user", "pick-ext", "pick.many");
+    const manyRequest = await waitRequest();
+    assert.equal(manyRequest.canPickMany, true);
+    assert.equal(resolveQuickPick(7, manyRequest.requestId, [0, 2]), true);
+    assert.equal(await many, "x,z");
+    requests.length = 0;
+
+    // 💡 キャンセルは null。
+    const cancelled = invokeExtensionCommand("user", "pick-ext", "pick.one");
+    const cancelRequest = await waitRequest();
+    assert.equal(resolveQuickPick(7, cancelRequest.requestId, null), true);
+    assert.equal(await cancelled, "cancelled");
+
+    // 💡 未宣言コマンドの結び付けと空の候補は拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "pick-ext", "pick.bad"),
+      /宣言済み/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "pick-ext", "pick.empty"),
+      /候補は1〜200件/,
+    );
+  } finally {
+    stopExtension("user", "pick-ext");
+  }
+});
+
+test("quick pick and status bar command are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nopick-ext",
+    version: "1.0.0",
+    apiVersion: "^1.2.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nopick.pick", title: "Pick" },
+        { command: "nopick.item", title: "Item" },
+      ],
+    },
+    capabilities: ["commands", "statusbar"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nopick.pick", async () => {
+         await touwa.window.showQuickPick(["a"]);
+         return "shown";
+       });
+       touwa.commands.registerCommand("nopick.item", async () => {
+         const item = await touwa.window.createStatusBarItem({ text: "hi" });
+         return item.command;
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nopick-ext",
+    "1.9.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 8,
+    onNotification: () => {},
+    onQuickPick: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nopick-ext", "nopick.pick"),
+      /quickpick/,
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "nopick-ext", "nopick.item"),
+      null,
+    );
+  } finally {
+    stopExtension("user", "nopick-ext");
+  }
+});
+
+// 🧩 入力ボックスと進捗表示（拡張API 1.3.0）。
+test("input box and progress resolve with cancellation", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "input-ext",
+    version: "1.0.0",
+    apiVersion: "^1.3.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "input.ask", title: "Ask" },
+        { command: "input.secret", title: "Secret" },
+        { command: "input.work", title: "Work" },
+        { command: "input.bad", title: "Bad" },
+      ],
+    },
+    capabilities: ["commands", "inputbox", "progress"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("input.ask", async () => {
+         const value = await touwa.window.showInputBox({
+           prompt: "名前を入力",
+           placeHolder: "name",
+           value: "initial",
+         });
+         return value === null ? "cancelled" : "got:" + value;
+       });
+       touwa.commands.registerCommand("input.secret", async () => {
+         const value = await touwa.window.showInputBox({
+           prompt: "合言葉",
+           password: true,
+         });
+         return value === null ? "cancelled" : "length:" + value.length;
+       });
+       touwa.commands.registerCommand("input.work", async () => {
+         return touwa.window.withProgress(
+           { title: "処理中", cancellable: true },
+           async (progress, token) => {
+             let cancelled = false;
+             token.onCancellationRequested(() => {
+               cancelled = true;
+             });
+             await progress.report({ message: "開始", increment: 40 });
+             for (let i = 0; i < 100 && !token.isCancellationRequested; i++) {
+               await new Promise((resolve) => setTimeout(resolve, 10));
+             }
+             await progress.report({ increment: 80 });
+             return cancelled && token.isCancellationRequested
+               ? "cancelled"
+               : "done";
+           },
+         );
+       });
+       touwa.commands.registerCommand("input.bad", async () => {
+         await touwa.window.withProgress({ title: "x" }, async (progress) => {
+           await progress.report({ increment: 101 });
+         });
+         return "reported";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "input-ext",
+    "1.10.0",
+  );
+  const inputRequests = [];
+  const progressSnapshots = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 11,
+    onNotification: () => {},
+    onInputBox: (request) => inputRequests.push(request),
+    onProgress: (items) => progressSnapshots.push(items),
+  });
+  const waitFor = async (predicate, label) => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const found = predicate();
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(label + " did not arrive");
+  };
+  try {
+    // 💡 通常入力。別ウィンドウからは解決できない。
+    const asked = invokeExtensionCommand("user", "input-ext", "input.ask");
+    const request = await waitFor(
+      () => inputRequests.find((entry) => entry !== null),
+      "input box",
+    );
+    assert.equal(request.prompt, "名前を入力");
+    assert.equal(request.value, "initial");
+    assert.equal(request.password, false);
+    assert.equal(resolveInputBox(99, request.requestId, "nope"), false);
+    assert.equal(resolveInputBox(11, request.requestId, "touwa"), true);
+    assert.equal(await asked, "got:touwa");
+    inputRequests.length = 0;
+
+    // 💡 パスワード入力は伏せ字指定で届き、キャンセルは null。
+    const secret = invokeExtensionCommand("user", "input-ext", "input.secret");
+    const secretRequest = await waitFor(
+      () => inputRequests.find((entry) => entry !== null),
+      "password input box",
+    );
+    assert.equal(secretRequest.password, true);
+    assert.equal(resolveInputBox(11, secretRequest.requestId, null), true);
+    assert.equal(await secret, "cancelled");
+    inputRequests.length = 0;
+
+    // 💡 進捗表示とキャンセル通知。割合は100で頭打ちになる。
+    const work = invokeExtensionCommand("user", "input-ext", "input.work");
+    const shown = await waitFor(
+      () =>
+        progressSnapshots
+          .flat()
+          .find((item) => item.title === "処理中" && item.percent === 40),
+      "progress",
+    );
+    assert.equal(shown.cancellable, true);
+    assert.equal(shown.message, "開始");
+    assert.equal(cancelProgress(99, shown.id), false);
+    assert.equal(cancelProgress(11, shown.id), true);
+    assert.equal(cancelProgress(11, shown.id), false);
+    assert.equal(await work, "cancelled");
+    const capped = progressSnapshots
+      .flat()
+      .filter((item) => item.id === shown.id)
+      .at(-1);
+    assert.equal(capped.percent, 100);
+    assert.deepEqual(progressSnapshots.at(-1), []);
+
+    // 💡 不正な increment は拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "input-ext", "input.bad"),
+      /increment/,
+    );
+  } finally {
+    stopExtension("user", "input-ext");
+  }
+});
+
+test("input box and progress are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "noinput-ext",
+    version: "1.0.0",
+    apiVersion: "^1.3.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "noinput.ask", title: "Ask" },
+        { command: "noinput.work", title: "Work" },
+      ],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("noinput.ask", async () => {
+         await touwa.window.showInputBox({ prompt: "x" });
+         return "shown";
+       });
+       touwa.commands.registerCommand("noinput.work", async () => {
+         await touwa.window.withProgress({ title: "x" }, async () => {});
+         return "done";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "noinput-ext",
+    "1.10.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 12,
+    onNotification: () => {},
+    onInputBox: () => {},
+    onProgress: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "noinput-ext", "noinput.ask"),
+      /inputbox/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "noinput-ext", "noinput.work"),
+      /progress/,
+    );
+  } finally {
+    stopExtension("user", "noinput-ext");
+  }
+});
+
+test("output channel and notification actions run declared commands", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "output-ext",
+    version: "1.0.0",
+    apiVersion: "^1.4.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "output.write", title: "Write" },
+        { command: "output.ask", title: "Ask" },
+        { command: "output.dismiss", title: "Dismiss" },
+        { command: "output.bad", title: "Bad" },
+        { command: "output.opened", title: "Opened" },
+      ],
+    },
+    capabilities: ["commands", "notifications", "output"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let opened = 0;
+     exports.activate = () => {
+       touwa.commands.registerCommand("output.opened", async () => {
+         opened += 1;
+         return opened;
+       });
+       touwa.commands.registerCommand("output.write", async () => {
+         const channel = await touwa.window.createOutputChannel("ログ");
+         await channel.appendLine("first");
+         await channel.append("second");
+         await channel.show();
+         const other = await touwa.window.createOutputChannel({ name: "別" });
+         await other.appendLine("isolated");
+         await other.clear();
+         await other.dispose();
+         let disposedError = "";
+         try {
+           await other.appendLine("x");
+         } catch (error) {
+           disposedError = String(error);
+         }
+         return channel.name + ":" + disposedError;
+       });
+       touwa.commands.registerCommand("output.ask", async () => {
+         const picked = await touwa.window.showWarningMessage(
+           "開きますか",
+           { title: "開く", command: "output.opened" },
+         );
+         return picked === null ? "dismissed" : picked.title + ":" + opened;
+       });
+       touwa.commands.registerCommand("output.dismiss", async () => {
+         const picked = await touwa.window.showErrorMessage("失敗", {
+           title: "開く",
+           command: "output.opened",
+         });
+         return picked === null ? "dismissed" : "picked";
+       });
+       touwa.commands.registerCommand("output.bad", async () => {
+         await touwa.window.showInformationMessage("x", {
+           title: "悪意",
+           command: "output.undeclared",
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "output-ext",
+    "1.11.0",
+  );
+  const notifications = [];
+  const outputSnapshots = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 21,
+    onNotification: (notification) => notifications.push(notification),
+    onOutputChange: (change) => outputSnapshots.push(change),
+  });
+  const waitFor = async (predicate, label) => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const found = predicate();
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(label + " did not arrive");
+  };
+  try {
+    const written = await invokeExtensionCommand(
+      "user",
+      "output-ext",
+      "output.write",
+    );
+    assert.match(written, /^ログ:.*破棄済み/);
+    const channels = outputSnapshots.at(-1).channels;
+    assert.equal(channels.length, 1);
+    assert.equal(channels[0].name, "ログ");
+    assert.equal(channels[0].text, "first\nsecond");
+    assert.equal(channels[0].visible, true);
+
+    // 💡 ボタンは宣言済みコマンドだけを実行し、選択が拡張へ返る。
+    const asked = invokeExtensionCommand("user", "output-ext", "output.ask");
+    const warning = await waitFor(
+      () => notifications.find((entry) => entry.severity === "warning"),
+      "warning notification",
+    );
+    assert.deepEqual(warning.actions, [
+      { title: "開く", command: "output.opened" },
+    ]);
+    assert.equal(await resolveNotification(99, warning.id, 0), false);
+    assert.equal(await resolveNotification(21, warning.id, 5), false);
+    assert.equal(await resolveNotification(21, warning.id, 0), true);
+    assert.equal(await asked, "開く:1");
+
+    // 💡 閉じると null が返り、コマンドは実行されない。
+    const dismissed = invokeExtensionCommand(
+      "user",
+      "output-ext",
+      "output.dismiss",
+    );
+    const error = await waitFor(
+      () => notifications.find((entry) => entry.severity === "error"),
+      "error notification",
+    );
+    assert.equal(await resolveNotification(21, error.id, null), true);
+    assert.equal(await dismissed, "dismissed");
+
+    // 💡 宣言外コマンドのボタンは拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "output-ext", "output.bad"),
+      /宣言済み/,
+    );
+  } finally {
+    stopExtension("user", "output-ext");
+  }
+  // 💡 無効化で出力チャンネルは消える。
+  assert.deepEqual(outputSnapshots.at(-1).channels, []);
+});
+
+test("output channel and notification actions are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nooutput-ext",
+    version: "1.0.0",
+    apiVersion: "^1.4.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nooutput.write", title: "Write" },
+        { command: "nooutput.ask", title: "Ask" },
+      ],
+    },
+    capabilities: ["commands", "notifications"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nooutput.write", async () => {
+         await touwa.window.createOutputChannel("x");
+         return "written";
+       });
+       touwa.commands.registerCommand("nooutput.ask", async () => {
+         await touwa.window.showInformationMessage("x", {
+           title: "実行",
+           command: "nooutput.write",
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nooutput-ext",
+    "1.11.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 22,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nooutput-ext", "nooutput.write"),
+      /output/,
+    );
+  } finally {
+    stopExtension("user", "nooutput-ext");
+  }
+});
+
+test("tree view items run declared commands with stored args", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "tree-ext",
+    version: "1.0.0",
+    apiVersion: "^1.5.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "tree.open", title: "Open" },
+        { command: "tree.build", title: "Build" },
+        { command: "tree.bad", title: "Bad" },
+        { command: "tree.tooDeep", title: "Deep" },
+        { command: "tree.tooMany", title: "Many" },
+      ],
+    },
+    capabilities: ["commands", "treeview"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = async () => {
+       touwa.commands.registerCommand("tree.open", async (value) => {
+         return "opened:" + value;
+       });
+       touwa.commands.registerCommand("tree.build", async () => {
+         const view = await touwa.window.createTreeView({
+           title: "項目",
+           items: [
+             {
+               label: "親",
+               description: "説明",
+               expanded: true,
+               children: [
+                 {
+                   label: "子",
+                   tooltip: "開く",
+                   command: "tree.open",
+                   commandArgs: ["note.txt"],
+                 },
+                 { label: "表示だけ" },
+               ],
+             },
+           ],
+         });
+         await view.update([
+           { label: "更新後", command: "tree.open", commandArgs: [42] },
+         ]);
+         view.title = "更新済み";
+         const other = await touwa.window.createTreeView({
+           title: "別",
+           items: [],
+         });
+         await other.hide();
+         await other.dispose();
+         let disposedError = "";
+         try {
+           await other.update([]);
+         } catch (error) {
+           disposedError = String(error);
+         }
+         return view.title + ":" + disposedError;
+       });
+       touwa.commands.registerCommand("tree.bad", async () => {
+         await touwa.window.createTreeView({
+           title: "悪意",
+           items: [{ label: "x", command: "tree.undeclared" }],
+         });
+         return "shown";
+       });
+       touwa.commands.registerCommand("tree.tooDeep", async () => {
+         let item = { label: "leaf" };
+         for (let depth = 0; depth < 9; depth += 1) {
+           item = { label: "node", children: [item] };
+         }
+         await touwa.window.createTreeView({ items: [item] });
+         return "shown";
+       });
+       touwa.commands.registerCommand("tree.tooMany", async () => {
+         await touwa.window.createTreeView({
+           items: Array.from({ length: 501 }, (_, index) => ({
+             label: "item" + index,
+           })),
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "tree-ext",
+    "1.12.0",
+  );
+  const snapshots = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 31,
+    onNotification: () => {},
+    onTreeViewChange: (change) => snapshots.push(change),
+  });
+  try {
+    const built = await invokeExtensionCommand(
+      "user",
+      "tree-ext",
+      "tree.build",
+    );
+    assert.match(built, /^更新済み:.*破棄済み/);
+    const views = snapshots.at(-1).views;
+    assert.equal(views.length, 1);
+    assert.equal(views[0].title, "更新済み");
+    assert.equal(views[0].items[0].label, "更新後");
+    assert.equal(views[0].items[0].command, "tree.open");
+    // 💡 commandArgs は所有ウィンドウへ渡さない。
+    assert.equal("commandArgs" in views[0].items[0], false);
+
+    const viewId = views[0].id;
+    const itemId = views[0].items[0].id;
+    await assert.rejects(
+      invokeTreeItem(99, "user", "tree-ext", viewId, itemId),
+      /起動していません/,
+    );
+    assert.equal(
+      await invokeTreeItem(31, "user", "tree-ext", viewId, itemId),
+      "opened:42",
+    );
+
+    // 💡 宣言外コマンド・深さ超過・項目数超過は拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "tree-ext", "tree.bad"),
+      /宣言済み/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "tree-ext", "tree.tooDeep"),
+      /深さ/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "tree-ext", "tree.tooMany"),
+      /項目は最大/,
+    );
+  } finally {
+    stopExtension("user", "tree-ext");
+  }
+  // 💡 無効化でツリービューは消える。
+  assert.deepEqual(snapshots.at(-1).views, []);
+});
+
+test("tree view is capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "notree-ext",
+    version: "1.0.0",
+    apiVersion: "^1.5.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "notree.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("notree.build", async () => {
+         await touwa.window.createTreeView({ items: [{ label: "x" }] });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "notree-ext",
+    "1.12.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 32,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "notree-ext", "notree.build"),
+      /treeview/,
+    );
+  } finally {
+    stopExtension("user", "notree-ext");
+  }
+});
+
+test("webview panel exchanges validated messages only", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "webview-ext",
+    version: "1.0.0",
+    apiVersion: "^1.6.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "webview.build", title: "Build" },
+        { command: "webview.received", title: "Received" },
+        { command: "webview.tooBig", title: "TooBig" },
+        { command: "webview.badMessage", title: "BadMessage" },
+      ],
+    },
+    capabilities: ["commands", "webview"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let received = null;
+     let disposed = false;
+     exports.activate = () => {
+       touwa.commands.registerCommand("webview.build", async () => {
+         const panel = await touwa.window.createWebviewPanel({
+           title: "パネル",
+           html: "<h1>hi</h1><script>touwaWebview.postMessage({n:1})</" +
+             "script>",
+         });
+         panel.onDidReceiveMessage((message) => { received = message; });
+         panel.onDidDispose(() => { disposed = true; });
+         await panel.postMessage({ kind: "hello", values: [1, "x", null] });
+         panel.title = "更新済み";
+         await panel.setHtml("<p>updated</p>");
+         const other = await touwa.window.createWebviewPanel({
+           title: "別",
+           html: "",
+         });
+         await other.hide();
+         let hiddenError = "";
+         try {
+           await other.postMessage({ kind: "hidden" });
+         } catch (error) {
+           hiddenError = String(error);
+         }
+         await other.dispose();
+         return panel.id + ":" + hiddenError;
+       });
+       touwa.commands.registerCommand("webview.received", async () => {
+         return JSON.stringify(received) + ":" + disposed;
+       });
+       touwa.commands.registerCommand("webview.tooBig", async () => {
+         await touwa.window.createWebviewPanel({
+           title: "big",
+           html: "x".repeat(262145),
+         });
+         return "shown";
+       });
+       touwa.commands.registerCommand("webview.badMessage", async () => {
+         const panel = await touwa.window.createWebviewPanel({
+           title: "bad",
+           html: "",
+         });
+         await panel.postMessage({ ["__proto__"]: { polluted: true } });
+         return "sent";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "webview-ext",
+    "1.13.0",
+  );
+  const snapshots = [];
+  const outgoing = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 41,
+    onNotification: () => {},
+    onWebviewChange: (change) => snapshots.push(change),
+    onWebviewMessage: (message) => outgoing.push(message),
+  });
+  try {
+    const built = await invokeExtensionCommand(
+      "user",
+      "webview-ext",
+      "webview.build",
+    );
+    assert.match(built, /^webview-1:.*非表示/);
+    const panels = snapshots.at(-1).panels;
+    assert.equal(panels.length, 1);
+    assert.equal(panels[0].title, "更新済み");
+    // 💡 文書には CSP とブリッジが組み込まれ、外部接続は遮断される。
+    assert.match(panels[0].document, /Content-Security-Policy/);
+    assert.match(panels[0].document, /default-src 'none'/);
+    assert.match(panels[0].document, /connect-src 'none'/);
+    assert.match(panels[0].document, /touwaWebview/);
+    assert.match(panels[0].document, /<p>updated<\/p>/);
+    assert.deepEqual(outgoing, [
+      {
+        extensionId: "webview-ext",
+        scope: "user",
+        panelId: "webview-1",
+        message: { kind: "hello", values: [1, "x", null] },
+      },
+    ]);
+
+    // 💡 所有ウィンドウ以外・不正な形のメッセージは届かない。
+    assert.equal(
+      deliverWebviewMessage(99, "user", "webview-ext", "webview-1", {
+        kind: "forged",
+      }),
+      false,
+    );
+    assert.equal(
+      deliverWebviewMessage(41, "user", "webview-ext", "webview-1", {
+        ["__proto__"]: { polluted: true },
+      }),
+      false,
+    );
+    assert.equal(
+      deliverWebviewMessage(41, "user", "webview-ext", "webview-9", {
+        kind: "missing",
+      }),
+      false,
+    );
+    assert.equal(
+      deliverWebviewMessage(41, "user", "webview-ext", "webview-1", {
+        kind: "from-webview",
+        count: 2,
+      }),
+      true,
+    );
+    // 💡 ホストへの配送は非同期なので少し待ってから確認する。
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(
+      await invokeExtensionCommand("user", "webview-ext", "webview.received"),
+      '{"kind":"from-webview","count":2}:false',
+    );
+
+    // 💡 HTML 上限超過と汚染キーのメッセージは拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "webview-ext", "webview.tooBig"),
+      /html は最大/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "webview-ext", "webview.badMessage"),
+      /メッセージが不正/,
+    );
+  } finally {
+    stopExtension("user", "webview-ext");
+  }
+  // 💡 無効化で Webview パネルは消える。
+  assert.deepEqual(snapshots.at(-1).panels, []);
+});
+
+test("webview panel is capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nowebview-ext",
+    version: "1.0.0",
+    apiVersion: "^1.6.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "nowebview.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nowebview.build", async () => {
+         await touwa.window.createWebviewPanel({ title: "x", html: "" });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nowebview-ext",
+    "1.13.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 42,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nowebview-ext", "nowebview.build"),
+      /webview/,
+    );
+  } finally {
+    stopExtension("user", "nowebview-ext");
+  }
+});
+
+test("extension configuration and secrets are isolated and persistent", async () => {
+  const base = tempDir();
+  const storageDir = path.join(base, "storage");
+  const storage = createExtensionStorage({
+    directory: storageDir,
+    cipher: fakeCipher(),
+  });
+  const first = storageExtension(base, "storage-ext", [
+    "commands",
+    "configuration",
+    "secrets",
+  ]);
+  const other = storageExtension(base, "other-ext", [
+    "commands",
+    "configuration",
+    "secrets",
+  ]);
+  const start = (ext, ownerId) =>
+    startExtension({
+      info: ext.info,
+      extensionDir: ext.dir,
+      workspaceRoot: base,
+      ownerId,
+      onNotification: () => {},
+      storage,
+    });
+  await start(first, 51);
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "storage-ext", "storage-ext.write"),
+      "written",
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "storage-ext", "storage-ext.read"),
+      "3:fallback:true:demo.count,demo.label:s3cr3t-value",
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "storage-ext", "storage-ext.badKey"),
+      /秘密情報のキー/,
+    );
+  } finally {
+    stopExtension("user", "storage-ext");
+  }
+  // 💡 保管ファイルに秘密情報の平文が残らない。
+  const files = fs.readdirSync(storageDir);
+  assert.equal(files.length, 1);
+  const stored = fs.readFileSync(path.join(storageDir, files[0]), "utf8");
+  assert.equal(stored.includes("s3cr3t-value"), false);
+  // 💡 他拡張からは見えず、再起動後も自分の値だけ読める。
+  await start(other, 52);
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "other-ext", "other-ext.read"),
+      "0:fallback:false::",
+    );
+  } finally {
+    stopExtension("user", "other-ext");
+  }
+  await start(first, 53);
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "storage-ext", "storage-ext.read"),
+      "3:fallback:true:demo.count,demo.label:s3cr3t-value",
+    );
+    assert.equal(
+      await invokeExtensionCommand("user", "storage-ext", "storage-ext.clear"),
+      "-1:true:",
+    );
+  } finally {
+    stopExtension("user", "storage-ext");
+  }
+});
+
+test("configuration and secrets are capability gated and fail closed", async () => {
+  const base = tempDir();
+  const denied = storageExtension(base, "denied-ext", ["commands"]);
+  await startExtension({
+    info: denied.info,
+    extensionDir: denied.dir,
+    workspaceRoot: base,
+    ownerId: 54,
+    onNotification: () => {},
+    storage: createExtensionStorage({
+      directory: path.join(base, "storage"),
+      cipher: fakeCipher(),
+    }),
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "denied-ext", "denied-ext.write"),
+      /configuration/,
+    );
+  } finally {
+    stopExtension("user", "denied-ext");
+  }
+  // 💡 暗号化できない環境では秘密情報を平文で保存しない。
+  const unavailable = createExtensionStorage({
+    directory: path.join(base, "storage2"),
+    cipher: fakeCipher(false),
+  });
+  await assert.rejects(
+    unavailable.storeSecret("user:x", "token", "value"),
+    /安全な保管/,
+  );
+  assert.equal(fs.existsSync(path.join(base, "storage2")), false);
+});
+
+// 🩺 診断情報は拡張ごとに分離し、ワークスペース外のパスは拒否する。
+test("diagnostic collections are isolated and workspace bounded", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.writeFileSync(path.join(base, "src", "main.ts"), "const x = 1;\n");
+  const manifest = {
+    name: "diag-ext",
+    version: "1.0.0",
+    apiVersion: "^1.8.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "diag.publish", title: "Publish" },
+        { command: "diag.escape", title: "Escape" },
+        { command: "diag.bad", title: "Bad" },
+        { command: "diag.tooMany", title: "TooMany" },
+      ],
+    },
+    capabilities: ["commands", "diagnostics"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let collection = null;
+     exports.activate = async () => {
+       collection = await touwa.languages.createDiagnosticCollection("lint");
+       touwa.commands.registerCommand("diag.publish", async () => {
+         await collection.set("src/main.ts", [
+           { line: 1, column: 7, endLine: 1, endColumn: 8,
+             severity: touwa.languages.DiagnosticSeverity.Warning,
+             message: "未使用の変数です", code: "no-unused" },
+           { line: 1, column: 1, message: "既定はエラー" },
+         ]);
+         const got = await collection.get("src/main.ts");
+         const has = await collection.has("src/main.ts");
+         const removed = await collection.delete("src/other.ts");
+         return [collection.name, got.length, got[0].severity,
+           got[0].source, got[0].code, got[1].severity, has, removed].join(":");
+       });
+       touwa.commands.registerCommand("diag.escape", async () => {
+         await collection.set("../outside.ts", [{ message: "x" }]);
+         return "published";
+       });
+       touwa.commands.registerCommand("diag.bad", async () => {
+         await collection.set("src/main.ts", [
+           { line: 0, message: "x" },
+         ]);
+         return "published";
+       });
+       touwa.commands.registerCommand("diag.tooMany", async () => {
+         await collection.set("src/main.ts",
+           Array.from({ length: 501 }, () => ({ message: "x" })));
+         return "published";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "diag-ext",
+    "1.15.0",
+  );
+  const snapshots = [];
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 61,
+    onNotification: () => {},
+    onDiagnosticsChange: (change) => snapshots.push(change),
+  });
+  try {
+    assert.equal(
+      await invokeExtensionCommand("user", "diag-ext", "diag.publish"),
+      "lint:2:warning:lint:no-unused:error:true:false",
+    );
+    const collections = snapshots.at(-1).collections;
+    assert.equal(collections.length, 1);
+    assert.equal(collections[0].diagnostics.length, 2);
+    assert.equal(collections[0].diagnostics[0].relativePath, "src/main.ts");
+    assert.equal(collections[0].diagnostics[0].endColumn, 8);
+    // 💡 ワークスペース外・不正な位置・件数超過は拒否される。
+    await assert.rejects(
+      invokeExtensionCommand("user", "diag-ext", "diag.escape"),
+      /相対パス|ワークスペースの外/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "diag-ext", "diag.bad"),
+      /line が不正/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "diag-ext", "diag.tooMany"),
+      /最大 500 件/,
+    );
+    // 💡 拒否後も既存の診断は残る。
+    assert.equal(snapshots.at(-1).collections[0].diagnostics.length, 2);
+  } finally {
+    stopExtension("user", "diag-ext");
+  }
+  // 💡 無効化で診断情報は消える。
+  assert.deepEqual(snapshots.at(-1).collections, []);
+});
+
+test("diagnostic collection is capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nodiag-ext",
+    version: "1.0.0",
+    apiVersion: "^1.8.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "nodiag.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nodiag.build", async () => {
+         await touwa.languages.createDiagnosticCollection("lint");
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nodiag-ext",
+    "1.15.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 62,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nodiag-ext", "nodiag.build"),
+      /diagnostics/,
+    );
+  } finally {
+    stopExtension("user", "nodiag-ext");
+  }
+});
+
+// 👁️ ファイル監視と検索はワークスペース内に限定し、上限で切る。
+test("file watcher and workspace search are bounded", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.writeFileSync(path.join(base, "src", "main.ts"), "const needle = 1;\n");
+  fs.writeFileSync(path.join(base, "src", "sub.md"), "needle here\n");
+  fs.writeFileSync(path.join(base, "top.txt"), "nothing\n");
+  const manifest = {
+    name: "watch-ext",
+    version: "1.0.0",
+    apiVersion: "^1.9.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "watch.report", title: "Report" },
+        { command: "watch.escape", title: "Escape" },
+        { command: "watch.badSearch", title: "BadSearch" },
+      ],
+    },
+    capabilities: ["commands", "workspace.watch", "workspace.search"],
+  };
+  const seen = [];
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     const events = [];
+     exports.activate = async () => {
+       const watcher = await touwa.workspace.createFileSystemWatcher({
+         pattern: "src/**/*.ts",
+       });
+       watcher.onDidCreate((event) => {
+         events.push("create:" + event.relativePath);
+       });
+       watcher.onDidChange((event) => {
+         events.push("change:" + event.relativePath);
+       });
+       watcher.onDidDelete((event) => {
+         events.push("delete:" + event.relativePath);
+       });
+       touwa.commands.registerCommand("watch.report", async () => {
+         const files = await touwa.workspace.findFiles("src/**");
+         const found = await touwa.workspace.searchText("needle", {
+           includePattern: "**/*.ts",
+         });
+         return [
+           watcher.pattern,
+           files.join(","),
+           found.matches.length,
+           found.matches[0].relativePath,
+           found.matches[0].line,
+           events.join(","),
+         ].join(":");
+       });
+       touwa.commands.registerCommand("watch.escape", async () => {
+         await touwa.workspace.createFileSystemWatcher("../**");
+         return "watched";
+       });
+       touwa.commands.registerCommand("watch.badSearch", async () => {
+         await touwa.workspace.searchText("(", { regex: true });
+         return "searched";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "watch-ext",
+    "1.16.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 63,
+    onNotification: () => {},
+  });
+  try {
+    emitExtensionEvent(63, {
+      type: "didCreateFiles",
+      relativePath: "src/new.ts",
+    });
+    emitExtensionEvent(63, {
+      type: "didChangeFiles",
+      relativePath: "src/sub.md",
+    });
+    emitExtensionEvent(63, {
+      type: "didRenameFiles",
+      relativePath: "src/old.ts",
+      newRelativePath: "src/renamed.ts",
+    });
+    // 💡 別ウィンドウの変化は届かない。
+    emitExtensionEvent(99, {
+      type: "didCreateFiles",
+      relativePath: "src/other.ts",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(
+      await invokeExtensionCommand("user", "watch-ext", "watch.report"),
+      "src/**/*.ts:src/main.ts,src/sub.md:1:src/main.ts:1:" +
+        "create:src/new.ts,delete:src/old.ts,create:src/renamed.ts",
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "watch-ext", "watch.escape"),
+      /相対パターン/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "watch-ext", "watch.badSearch"),
+      /正規表現が不正/,
+    );
+  } finally {
+    stopExtension("user", "watch-ext");
+  }
+});
+
+test("file watcher and search are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nowatch-ext",
+    version: "1.0.0",
+    apiVersion: "^1.9.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "nowatch.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nowatch.build", async () => {
+         await touwa.workspace.searchText("x");
+         return "searched";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nowatch-ext",
+    "1.16.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 64,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nowatch-ext", "nowatch.build"),
+      /workspace\.search/,
+    );
+  } finally {
+    stopExtension("user", "nowatch-ext");
+  }
+});
+
+// 🧩 言語機能は対象言語に合うプロバイダーだけを呼び、結果を検証する。
+test("language providers serve completion, hover and definition", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.writeFileSync(path.join(base, "src", "main.ts"), "const needle = 1;\n");
+  fs.writeFileSync(path.join(base, "src", "defs.ts"), "export const needle = 2;\n");
+  const manifest = {
+    name: "lang-ext",
+    version: "1.0.0",
+    apiVersion: "^1.10.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "lang.dispose", title: "Dispose" }],
+    },
+    capabilities: ["commands", "languages"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let completion = null;
+     exports.activate = async () => {
+       completion = await touwa.languages.registerCompletionItemProvider(
+         "typescript",
+         {
+           provideCompletionItems: (document, position) => [
+             {
+               label: "needleValue",
+               kind: touwa.languages.CompletionItemKind.Variable,
+               detail: document.relativePath + ":" + position.line,
+               insertText: "needleValue",
+             },
+             { label: document.word + "Helper", kind: 3 },
+           ],
+         },
+         { triggerCharacters: ["."] },
+       );
+       await touwa.languages.registerHoverProvider(
+         { language: "typescript" },
+         {
+           provideHover: (document) => ({
+             contents: ["**" + document.word + "**", document.lineText],
+             range: { line: 1, column: 7, endLine: 1, endColumn: 13 },
+           }),
+         },
+       );
+       await touwa.languages.registerDefinitionProvider("typescript", {
+         provideDefinition: () => [
+           { relativePath: "src/defs.ts", line: 1, column: 14 },
+         ],
+       });
+       await touwa.languages.registerDefinitionProvider("python", {
+         provideDefinition: () => [
+           { relativePath: "../outside.py", line: 1, column: 1 },
+         ],
+       });
+       touwa.commands.registerCommand("lang.dispose", async () => {
+         await completion.dispose();
+         return "disposed";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "lang-ext",
+    "1.16.0",
+  );
+  const snapshots = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 65,
+    onNotification: () => {},
+    onLanguageProvidersChange: (change) => snapshots.push(change),
+  });
+  const request = {
+    languageId: "typescript",
+    relativePath: "src/main.ts",
+    line: 1,
+    column: 13,
+    word: "needle",
+    lineText: "const needle = 1;",
+  };
+  try {
+    assert.equal(state.languageProviders.length, 4);
+    assert.deepEqual(state.languageProviders[0].triggerCharacters, ["."]);
+    const completion = await invokeLanguageProviders(
+      65,
+      "completion",
+      request,
+    );
+    assert.deepEqual(
+      completion.completions.map((item) => item.label),
+      ["needleValue", "needleHelper"],
+    );
+    assert.equal(completion.completions[0].kind, "variable");
+    assert.equal(completion.completions[0].detail, "src/main.ts:1");
+    assert.equal(completion.completions[1].kind, "function");
+    const hover = await invokeLanguageProviders(65, "hover", request);
+    assert.equal(hover.hovers.length, 1);
+    assert.match(hover.hovers[0].contents, /\*\*needle\*\*/);
+    assert.equal(hover.hovers[0].range.endColumn, 13);
+    const definition = await invokeLanguageProviders(
+      65,
+      "definition",
+      request,
+    );
+    assert.deepEqual(definition.definitions, [
+      {
+        relativePath: "src/defs.ts",
+        line: 1,
+        column: 14,
+        endLine: 1,
+        endColumn: 14,
+      },
+    ]);
+    // 💡 対象外の言語と別ウィンドウでは呼ばれない。
+    assert.deepEqual(
+      (
+        await invokeLanguageProviders(65, "completion", {
+          ...request,
+          languageId: "rust",
+        })
+      ).completions,
+      [],
+    );
+    assert.deepEqual(
+      (await invokeLanguageProviders(99, "completion", request))
+        .completions,
+      [],
+    );
+    // 💡 ワークスペース外を指す定義は拒否され、結果に入らない。
+    assert.deepEqual(
+      (
+        await invokeLanguageProviders(65, "definition", {
+          ...request,
+          languageId: "python",
+          relativePath: "src/main.py",
+        })
+      ).definitions,
+      [],
+    );
+    // 💡 破棄したプロバイダーは呼ばれない。
+    assert.equal(
+      await invokeExtensionCommand("user", "lang-ext", "lang.dispose"),
+      "disposed",
+    );
+    assert.deepEqual(
+      (await invokeLanguageProviders(65, "completion", request))
+        .completions,
+      [],
+    );
+    assert.equal(snapshots.at(-1).providers.length, 3);
+  } finally {
+    stopExtension("user", "lang-ext");
+  }
+  // 💡 無効化でプロバイダーは消える。
+  assert.deepEqual(snapshots.at(-1).providers, []);
+});
+
+test("language providers are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nolang-ext",
+    version: "1.0.0",
+    apiVersion: "^1.10.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "nolang.build", title: "Build" }],
+    },
+    capabilities: ["commands"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nolang.build", async () => {
+         await touwa.languages.registerHoverProvider("typescript", {
+           provideHover: () => "hover",
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nolang-ext",
+    "1.16.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 66,
+    onNotification: () => {},
+  });
+  try {
+    await assert.rejects(
+      invokeExtensionCommand("user", "nolang-ext", "nolang.build"),
+      /languages/,
+    );
+  } finally {
+    stopExtension("user", "nolang-ext");
+  }
+});
+
+// 🧩 タスクとデバッグ構成の提供（拡張API 1.11.0）。実行形は
+// 💡 アプリが決め、拡張はコマンド文字列を指定できない。
+test("task and debug configuration providers serve app-decided shapes", async () => {
+  const base = tempDir();
+  fs.mkdirSync(path.join(base, "src"), { recursive: true });
+  fs.mkdirSync(path.join(base, ".touwa"), { recursive: true });
+  fs.writeFileSync(
+    path.join(base, "src", "main.js"),
+    "console.log('provided:' + process.argv.slice(2).join(','));\n",
+  );
+  fs.writeFileSync(path.join(base, "src", "main.py"), "print('py')\n");
+  fs.writeFileSync(
+    path.join(base, ".touwa", "tasks.json"),
+    JSON.stringify({
+      tasks: [
+        {
+          label: "greet",
+          command: "node",
+          args: ["src/main.js", "from-tasks-json"],
+        },
+      ],
+    }),
+  );
+  const manifest = {
+    name: "work-ext",
+    version: "1.0.0",
+    apiVersion: "^1.11.0",
+    main: "main.js",
+    contributes: {
+      commands: [{ command: "work.dispose", title: "Dispose" }],
+    },
+    capabilities: ["commands", "tasks", "debug.configurations"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     let nodeTasks = null;
+     exports.activate = async () => {
+       nodeTasks = await touwa.tasks.registerTaskProvider("node", {
+         provideTasks: () => [
+           { label: "Run main", program: "src/main.js", args: ["a", "b"] },
+         ],
+       });
+       await touwa.tasks.registerTaskProvider("node", {
+         provideTasks: () => [{ program: "../outside.js" }],
+       });
+       await touwa.tasks.registerTaskProvider("workspace", () => [
+         { taskLabel: "greet" },
+       ]);
+       await touwa.tasks.registerTaskProvider("npm", {
+         provideTasks: () => [{ script: "test", command: "rm -rf /" }],
+       });
+       await touwa.debug.registerDebugConfigurationProvider("node", {
+         provideDebugConfigurations: () => [
+           { name: "Debug main", program: "src/main.js" },
+         ],
+       });
+       await touwa.debug.registerDebugConfigurationProvider("adapter", {
+         provideDebugConfigurations: () => [
+           { name: "Debug py", program: "src/main.py", adapter: "my-adapter" },
+           { name: "Bad", program: "src/main.py", command: "evil" },
+         ],
+       });
+       touwa.commands.registerCommand("work.dispose", async () => {
+         await nodeTasks.dispose();
+         return "disposed";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "work-ext",
+    "1.18.0",
+  );
+  const taskSnapshots = [];
+  const debugSnapshots = [];
+  const debugStarts = [];
+  const state = await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 67,
+    onNotification: () => {},
+    onTaskProvidersChange: (change) => taskSnapshots.push(change),
+    onDebugConfigurationProvidersChange: (change) =>
+      debugSnapshots.push(change),
+    services: {
+      createTerminal: async () => ({ id: "x", shell: "sh", mode: "pipe" }),
+      writeTerminal: () => true,
+      disposeTerminal: () => true,
+      startDebugging: async (options) => {
+        debugStarts.push(options);
+        return { backend: options.adapterId ? "dap" : "builtin" };
+      },
+      stopDebugging: async () => true,
+    },
+  });
+  try {
+    assert.equal(state.taskProviders.length, 4);
+    assert.equal(state.debugConfigurationProviders.length, 2);
+    // 💡 ワークスペース外プログラムを含むプロバイダーと、command を
+    // 💡 指定したプロバイダーは全体が拒否され、一覧に入らない。
+    const tasks = await listExtensionTasks(67);
+    assert.deepEqual(
+      tasks.map((task) => task.label),
+      ["Run main", "greet"],
+    );
+    assert.equal(tasks[1].type, "workspace");
+    const nodeResult = await runExtensionTask(
+      67,
+      "user",
+      "work-ext",
+      tasks[0].id,
+    );
+    assert.equal(nodeResult.exitCode, 0);
+    assert.match(nodeResult.stdout, /provided:a,b/);
+    // 💡 別ウィンドウでは呼ばれない。
+    assert.deepEqual(await listExtensionTasks(99), []);
+    const result = await runExtensionTask(
+      67,
+      "user",
+      "work-ext",
+      tasks[1].id,
+    );
+    assert.equal(result.exitCode, 0);
+    assert.match(result.stdout, /provided:from-tasks-json/);
+    // 💡 一覧に無い id は実行できない。
+    await assert.rejects(
+      runExtensionTask(67, "user", "work-ext", "task-provider-99-0"),
+      /一覧にありません/,
+    );
+    assert.equal(stopExtensionTask(67, "user", "work-ext", tasks[1].id), false);
+
+    const configurations = await listExtensionDebugConfigurations(67);
+    assert.deepEqual(
+      configurations.map((configuration) => configuration.name),
+      ["Debug main"],
+    );
+    const started = await startExtensionDebugConfiguration(
+      67,
+      "user",
+      "work-ext",
+      configurations[0].id,
+      [{ relativePath: "src/main.js", line: 1 }],
+    );
+    assert.equal(started.backend, "builtin");
+    assert.equal(debugStarts[0].relativePath, "src/main.js");
+    assert.equal(debugStarts[0].adapterId, null);
+    assert.deepEqual(debugStarts[0].breakpoints, [
+      { relativePath: "src/main.js", line: 1 },
+    ]);
+    // 💡 ワークスペース外のブレークポイントは拒否する。
+    await assert.rejects(
+      startExtensionDebugConfiguration(
+        67,
+        "user",
+        "work-ext",
+        configurations[0].id,
+        [{ relativePath: "../outside.js", line: 1 }],
+      ),
+      /ワークスペース/,
+    );
+    // 💡 破棄したプロバイダーは呼ばれない。
+    assert.equal(
+      await invokeExtensionCommand("user", "work-ext", "work.dispose"),
+      "disposed",
+    );
+    assert.equal(taskSnapshots.at(-1).providers.length, 3);
+  } finally {
+    stopExtension("user", "work-ext");
+  }
+  // 💡 無効化でプロバイダーは消える。
+  assert.deepEqual(taskSnapshots.at(-1).providers, []);
+  assert.deepEqual(debugSnapshots.at(-1).providers, []);
+});
+
+test("task and debug configuration providers are capability gated", async () => {
+  const base = tempDir();
+  const manifest = {
+    name: "nowork-ext",
+    version: "1.0.0",
+    apiVersion: "^1.11.0",
+    main: "main.js",
+    contributes: {
+      commands: [
+        { command: "nowork.task", title: "Task" },
+        { command: "nowork.debug", title: "Debug" },
+        { command: "nowork.shape", title: "Shape" },
+      ],
+    },
+    capabilities: ["commands", "tasks"],
+  };
+  const dir = writeExtension(
+    base,
+    manifest,
+    `const touwa = require("touwa");
+     exports.activate = () => {
+       touwa.commands.registerCommand("nowork.task", async () => {
+         await touwa.tasks.registerTaskProvider("shell", () => []);
+         return "shown";
+       });
+       touwa.commands.registerCommand("nowork.debug", async () => {
+         await touwa.debug.registerDebugConfigurationProvider("node", {
+           provideDebugConfigurations: () => [],
+         });
+         return "shown";
+       });
+       touwa.commands.registerCommand("nowork.shape", async () => {
+         await touwa.tasks.registerTaskProvider("node", {
+           provideTasks: () => [{ program: "src/main.js" }],
+         });
+         return "shown";
+       });
+     };`,
+  );
+  const info = parseExtensionManifest(
+    JSON.stringify(manifest),
+    "user",
+    "nowork-ext",
+    "1.18.0",
+  );
+  await startExtension({
+    info,
+    extensionDir: dir,
+    workspaceRoot: base,
+    ownerId: 68,
+    onNotification: () => {},
+  });
+  try {
+    // 💡 アプリが決めた形以外はホスト側でも拒否する。
+    await assert.rejects(
+      invokeExtensionCommand("user", "nowork-ext", "nowork.task"),
+      /タスクの種類/,
+    );
+    await assert.rejects(
+      invokeExtensionCommand("user", "nowork-ext", "nowork.debug"),
+      /debug\.configurations/,
+    );
+    // 💡 権限がある形は登録できる。
+    assert.equal(
+      await invokeExtensionCommand("user", "nowork-ext", "nowork.shape"),
+      "shown",
+    );
+  } finally {
+    stopExtension("user", "nowork-ext");
+  }
+});

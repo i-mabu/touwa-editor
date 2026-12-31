@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 巨大ファイルを分割: `src/main/extensions/extension-host-manager.ts`（約1.0MB）を宣言順のまま `extension-host-manager/part-01.ts`〜`part-09.ts` へ切り出し、従来ファイルは公開API（474件）をそのまま再輸出するファサードにした。`scripts/test-phase4.mjs`（約0.92MB）も登録順のまま `scripts/test-phase4/part-01.mjs`〜`part-08.mjs` と共通部 `helpers.mjs` へ切り出し、入口は順に読み込むだけにした。動作・公開API・テスト内容は不変（要求ID採番カウンタ5件は共有ホルダー経由に変更し、子プロセス入口 `extension-host` の解決は分割後の階層にも追随させた）。`scripts/verify-phase4.mjs` のトークン検査はファサード＋分割ファイル全体を見る形へ更新した。
+
 - CONTRIBUTING・SECURITYを日本語正本化し（日本語 `*.md`／英語 `*.en.md`）、言語切替リンク・参照・文書言語規約の記述を更新した。
 
 - ドキュメント構成を最適化: 日本語READMEを正本（`README.md`）とし、英語版を `README.en.md` へ移した（言語切替リンクと参照を更新）。
