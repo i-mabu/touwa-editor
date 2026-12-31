@@ -1,42 +1,39 @@
-# Touwa Editor documentation
+# Touwa Editor ドキュメント
 
-[English](README.md) | [日本語](README.ja.md)
+[日本語](README.md) | [English](README.en.md)
 
-The documents in this folder are currently written in Japanese; this
-index is the English entry point. The project overview is in the
-[README](../README.md).
+このフォルダの文書は現在日本語で書かれています。プロジェクトの概要は
+[README.md](../README.md) を参照してください。
 
-## User-facing
+## 利用者向け
 
-- [USER_GUIDE.md](USER_GUIDE.md) — how to use the editor
-- [SETTINGS.md](SETTINGS.md) — settings reference
-- [KEYBOARD_SHORTCUTS.md](KEYBOARD_SHORTCUTS.md) — shortcut list
-- [TASKS.md](TASKS.md) — task definitions (`.touwa/tasks.json`)
-- [DEBUGGING.md](DEBUGGING.md) — debugging features
-- [KNOWN_ISSUES.md](KNOWN_ISSUES.md) — known limitations
+- [USER_GUIDE.md](USER_GUIDE.md) — 使い方
+- [SETTINGS.md](SETTINGS.md) — 設定リファレンス
+- [KEYBOARD_SHORTCUTS.md](KEYBOARD_SHORTCUTS.md) — ショートカット一覧
+- [TASKS.md](TASKS.md) — タスク定義（`.touwa/tasks.json`）
+- [DEBUGGING.md](DEBUGGING.md) — デバッグ機能
+- [KNOWN_ISSUES.md](KNOWN_ISSUES.md) — 既知の制約
 
-## Extensions
+## 拡張機能
 
-- [EXTENSIONS.md](EXTENSIONS.md) — extension API catalog and
-  permission list
-- [EXTENSION_GUIDE.md](EXTENSION_GUIDE.md) — writing an extension
+- [EXTENSIONS.md](EXTENSIONS.md) — 拡張APIカタログと権限一覧
+- [EXTENSION_GUIDE.md](EXTENSION_GUIDE.md) — 拡張機能の作り方
 
-## Internals
+## 内部仕様
 
-- [IPC_API.md](IPC_API.md) — IPC contract between Main, Preload and
-  Renderer
+- [IPC_API.md](IPC_API.md) — Main / Preload / Renderer 間の IPC 契約
 - [adr/](adr/) — Architecture Decision Records
-- [RELEASE_NOTES_1.0.0.md](RELEASE_NOTES_1.0.0.md) — 1.0.0 release
-  notes (historical)
+- [RELEASE_NOTES_1.0.0.md](RELEASE_NOTES_1.0.0.md) — 1.0.0
+  リリースノート（過去分）
 
-## Repository-level documents
+## リポジトリ直下の文書
 
-- [ARCHITECTURE.md](../ARCHITECTURE.md) — structure and design
-  decisions
-- [DESIGN.md](../DESIGN.md) — parity list and decision log
-- [DEVELOPMENT.md](../DEVELOPMENT.md) — development procedure
-- [TESTING.md](../TESTING.md) — tests and verification
-- [ROADMAP.md](../ROADMAP.md) — phase plan
-- [SECURITY.md](../SECURITY.md) — security model
-- [CONTRIBUTING.md](../CONTRIBUTING.md) — contribution procedure
-- [RELEASE.md](../RELEASE.md) — release procedure
+- [ARCHITECTURE.md](../ARCHITECTURE.md) — 構成と設計判断
+- [DESIGN.md](../DESIGN.md) — パリティ一覧と判断記録
+- [DEVELOPMENT.md](../DEVELOPMENT.md) — 開発手順
+- [TESTING.md](../TESTING.md) — テストと検証の内容
+- [ROADMAP.md](../ROADMAP.md) — フェーズ計画
+- [SECURITY.ja.md](../SECURITY.ja.md) — セキュリティモデル
+- [CONTRIBUTING.ja.md](../CONTRIBUTING.ja.md) —
+  コントリビューション手順
+- [RELEASE.md](../RELEASE.md) — リリース手順

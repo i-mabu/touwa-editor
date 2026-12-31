@@ -35,8 +35,9 @@ Thank you for contributing.
   check
 - Child processes go through the shared runner (keep
   `shell: false`)
-- README, CONTRIBUTING and SECURITY are bilingual (English in
-  `README.md` etc., Japanese in `*.ja.md`, with a language switcher
+- README is Japanese-first (`README.md`) with an English version
+  (`README.en.md`); CONTRIBUTING and SECURITY are bilingual (English in
+  `*.md`, Japanese in `*.ja.md`), with a language switcher
   at the top). Keep both sides in step when you change one. Other
   documents are unified in Japanese
 

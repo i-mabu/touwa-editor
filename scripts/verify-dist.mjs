@@ -102,7 +102,7 @@ const apiSource = readFileSync(
 );
 const apiVersion = /EXTENSION_API_VERSION = "([^"]+)"/.exec(apiSource)?.[1];
 for (const [doc, pattern] of [
-  ["README.md", /extension API is versioned independently as `([^`]+)`/],
+  ["README.en.md", /extension API is versioned independently as `([^`]+)`/],
   ["docs/EXTENSIONS.md", /拡張APIの現在のバージョンは \*\*([^*]+)\*\*/],
   ["docs/EXTENSION_GUIDE.md", /現在の拡張APIは `([^`]+)`/],
 ]) {
